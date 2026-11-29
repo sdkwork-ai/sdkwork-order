@@ -2091,7 +2091,9 @@ async fn submit_points_recharge_order(
                 "packageId": command.package_id,
                 "clientRequestNo": command.client_request_no,
                 "source": command.source,
-                "paymentPassword": request.payment_password(),
+                // The payment password is a credential and is never persisted in
+                // the durable attempt payload; balance authorization belongs to
+                // the account capability's own request.
             })
             .to_string();
             let pay_command = match PayOwnerOrderCommand::new(PayOwnerOrderCommandInput {
@@ -2494,7 +2496,11 @@ fn build_create_coupon_recharge_command(
     let token = stable_hex_token(&seed);
     let order_no = format!("CP{}", token);
     let out_trade_no = format!("COUPON{}", token);
-    let payment_required = input.amount.as_str() != "0" || input.method.is_some();
+    // A zero-amount coupon has nothing to collect. A client that also supplies a
+    // payment method must not turn a free redemption into a zero-amount provider
+    // payment: the payment store rejects a non-positive amount, which would fail
+    // the redemption instead of granting the coupon benefit.
+    let payment_required = input.amount.as_str() != "0";
     let mut command = CreateCouponRechargeOrderCommand::new_with_benefit(
         &input.subject.tenant_id,
         input.subject.organization_id.as_deref(),
@@ -2618,7 +2624,9 @@ fn recharge_pricing_decision(subject: AccountValueOrderSubject) -> RechargePrici
 
 fn account_value_callback_payload(
     command: &CreateAccountRechargeOrderCommand,
-    payment_password: Option<&str>,
+    // Accepted for wire compatibility only. The payment password is a credential:
+    // it must never be written into the durable attempt `callback_payload`.
+    _payment_password: Option<&str>,
 ) -> String {
     serde_json::json!({
         "subject": command.subject.as_str(),
@@ -2630,14 +2638,14 @@ fn account_value_callback_payload(
         "planCode": command.plan_code,
         "planPeriod": command.plan_period.map(TokenBankPlanPeriod::as_str),
         "clientRequestNo": command.client_request_no,
-        "paymentPassword": payment_password,
     })
     .to_string()
 }
 
 fn coupon_recharge_callback_payload(
     command: &CreateCouponRechargeOrderCommand,
-    payment_password: Option<&str>,
+    // Accepted for wire compatibility only; never persisted (see above).
+    _payment_password: Option<&str>,
 ) -> String {
     serde_json::json!({
         "subject": command.subject.as_str(),
@@ -2646,7 +2654,6 @@ fn coupon_recharge_callback_payload(
         "assetUnitCode": command.target_asset.default_unit_code(),
         "grantAmount": command.grant_amount.as_str(),
         "couponCode": command.coupon_code,
-        "paymentPassword": payment_password,
     })
     .to_string()
 }
@@ -3153,6 +3160,96 @@ mod tests {
         assert!(!command.payment_required);
         assert!(command.order_no.starts_with("CP"));
         assert!(command.out_trade_no.starts_with("COUPON"));
+    }
+
+    #[test]
+    fn a_free_coupon_is_never_marked_payment_required_by_a_supplied_method() {
+        let subject = test_subject();
+        let benefit = CouponRedemptionBenefit::TokenBankCredit {
+            grant_amount: CommerceMoney::new("5000").unwrap(),
+        };
+        let command = build_create_coupon_recharge_command(
+            CreateAccountRechargeCommandInput {
+                subject: &subject,
+                order_subject: AccountValueOrderSubject::CouponRecharge,
+                target_asset: AccountValueAssetCode::TokenBank,
+                amount: CommerceMoney::new("0").unwrap(),
+                grant_amount: CommerceMoney::new("5000").unwrap(),
+                currency_code: "CNY",
+                // A client that always sends a payment method must not turn a
+                // free coupon into a (rejected) zero-amount provider payment.
+                method: Some("wechat_pay"),
+                request_no: "REQ-COUPON-2",
+                idempotency_key: "IDEMP-COUPON-2",
+                package_id: None,
+                plan_code: None,
+                plan_period: None,
+                coupon_code: Some("WELCOME-TOKEN-BANK"),
+                client_request_no: Some("client-coupon-2"),
+            },
+            benefit,
+        )
+        .expect("coupon recharge command");
+
+        assert!(!command.payment_required);
+    }
+
+    #[test]
+    fn persisted_payment_payloads_never_carry_the_payment_password() {
+        // Regression: the recharge and order payment paths wrote the caller's
+        // payment password into `commerce_payment_attempt.callback_payload`, a
+        // durable column, even though nothing consumes it. A credential must
+        // never be persisted as payment metadata.
+        const PIN: &str = "123456";
+        let subject = test_subject();
+        let account_value = build_create_account_recharge_command(
+            CreateAccountRechargeCommandInput {
+                subject: &subject,
+                order_subject: AccountValueOrderSubject::TokenBankRecharge,
+                target_asset: AccountValueAssetCode::TokenBank,
+                amount: CommerceMoney::new("1000").expect("amount"),
+                grant_amount: CommerceMoney::new("100000000").expect("grant"),
+                currency_code: "CNY",
+                method: Some("wechat_pay"),
+                request_no: "REQ-PIN-1",
+                idempotency_key: "IDEMP-PIN-1",
+                package_id: None,
+                plan_code: None,
+                plan_period: None,
+                coupon_code: None,
+                client_request_no: None,
+            },
+        )
+        .expect("account value command");
+        let account_value_payload = account_value_callback_payload(&account_value, Some(PIN));
+        assert!(!account_value_payload.contains(PIN));
+        assert!(!account_value_payload.contains("paymentPassword"));
+
+        let coupon = build_create_coupon_recharge_command(
+            CreateAccountRechargeCommandInput {
+                subject: &subject,
+                order_subject: AccountValueOrderSubject::CouponRecharge,
+                target_asset: AccountValueAssetCode::TokenBank,
+                amount: CommerceMoney::new("0").expect("amount"),
+                grant_amount: CommerceMoney::new("5000").expect("grant"),
+                currency_code: "CNY",
+                method: None,
+                request_no: "REQ-PIN-2",
+                idempotency_key: "IDEMP-PIN-2",
+                package_id: None,
+                plan_code: None,
+                plan_period: None,
+                coupon_code: Some("WELCOME-TOKEN-BANK"),
+                client_request_no: None,
+            },
+            CouponRedemptionBenefit::TokenBankCredit {
+                grant_amount: CommerceMoney::new("5000").expect("grant"),
+            },
+        )
+        .expect("coupon command");
+        let coupon_payload = coupon_recharge_callback_payload(&coupon, Some(PIN));
+        assert!(!coupon_payload.contains(PIN));
+        assert!(!coupon_payload.contains("paymentPassword"));
     }
 
     #[test]

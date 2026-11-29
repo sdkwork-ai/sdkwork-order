@@ -866,9 +866,11 @@ async fn pay_order(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    let callback_payload = body
-        .payment_password()
-        .map(|password| serde_json::json!({ "paymentPassword": password }).to_string());
+    // The payment password is never persisted: it is not part of the payment
+    // attempt's business metadata, and `callback_payload` is a durable column.
+    // Balance authorization belongs in the account capability's own request, not
+    // in order/payment metadata.
+    let callback_payload = None;
     // wechat_jsapi 适配器要求 metadata.openid；wechat_h5 要求付款人真实 IP
     // （渠道下单与该 IP 绑定）；其余方法不需要额外元数据。
     let mut payment_metadata = match body.openid() {
@@ -903,7 +905,14 @@ async fn pay_order(
     match state.payments.pay_owner_order(command).await {
         Ok(outcome) => success_created_item(ctx, map_pay_outcome(outcome)),
         Err(error) => {
-            eprintln!("pay owner order failed: {error:?}");
+            // Operator-facing detail (provider status, reason) stays in the log;
+            // the caller gets the mapped problem detail.
+            tracing::error!(
+                target = "order.payment",
+                order_id = %order_id,
+                error = ?error,
+                "pay owner order failed"
+            );
             map_service_error(ctx, error)
         }
     }
