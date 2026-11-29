@@ -891,9 +891,58 @@ impl PostgresCommerceRechargeStore {
             .await
             .map_err(|error| store_error("failed to load checkout status", error))?;
 
-        row.as_ref()
+        let mut snapshot = row
+            .as_ref()
             .map(|row| map_checkout_status(row, cashier_base_url.as_deref()))
-            .transpose()
+            .transpose()?;
+        if let Some(snapshot) = snapshot.as_mut() {
+            self.fill_account_value_checkout_grant(snapshot, &query).await;
+        }
+        Ok(snapshot)
+    }
+
+    /// Reports the granted account-value amount on a checkout snapshot.
+    ///
+    /// Token Bank / package / coupon orders carry their grant on the order item
+    /// snapshot, while the checkout projection only reads the payment attempt
+    /// callback payload (which cashier-created attempts do not set). Without
+    /// this fallback a paid Compute Credits order answered `points: 0`, so the
+    /// relay Open API and any SDK consumer could not tell how many credits the
+    /// paid order granted.
+    async fn fill_account_value_checkout_grant(
+        &self,
+        snapshot: &mut CheckoutStatusSnapshot,
+        query: &CheckoutStatusQuery,
+    ) {
+        if snapshot.points > 0 || snapshot.order_id.trim().is_empty() {
+            return;
+        }
+        let request_no = format!("checkout-status:{}", snapshot.order_id);
+        let command = FulfillAccountValueOrderCommand {
+            tenant_id: query.tenant_id.clone(),
+            organization_id: query.organization_id.clone(),
+            owner_user_id: query.owner_user_id.clone(),
+            order_id: snapshot.order_id.clone(),
+            request_no: request_no.clone(),
+            idempotency_key: request_no,
+        };
+        match self.load_account_value_fulfillment_context(&command).await {
+            Ok(Some(context)) => {
+                if let Some(grant) = checkout_grant_override(snapshot.points, &context.grant_amount)
+                {
+                    snapshot.points = grant;
+                }
+            }
+            Ok(None) => {}
+            // The grant is a presentation detail of an already-loaded status
+            // row; a failed lookup must not turn a status read into an error.
+            Err(error) => tracing::warn!(
+                target = "order.recharge",
+                order_id = %snapshot.order_id,
+                ?error,
+                "failed to resolve the account value grant for the checkout status"
+            ),
+        }
     }
 
     pub async fn load_recharge_checkout_by_idempotency_key(
@@ -2235,13 +2284,26 @@ fn map_checkout_status(
     })
 }
 
+/// Grant to report on a checkout snapshot whose projection has no granted
+/// amount yet.
+///
+/// The attempt callback payload is authoritative when it carries one (the
+/// points path writes it there). Account-value orders carry their grant on the
+/// order item snapshot instead, so `0` is replaced by the order's grant. A
+/// non-integer grant stays `None` rather than surfacing a truncated amount.
+fn checkout_grant_override(current_points: i64, grant: &CommerceMoney) -> Option<i64> {
+    if current_points > 0 {
+        return None;
+    }
+    grant.as_str().trim().parse::<i64>().ok()
+}
+
 fn checkout_status_label(
     order_status: &str,
     payment_status: &str,
     payment_attempt_status: &str,
     recharge_status: &str,
-) -> &'static str {
-    if order_status == "refunded" {
+) -> &'static str {    if order_status == "refunded" {
         "refunded"
     } else if order_status == "refunding" {
         "refunding"
@@ -3094,6 +3156,21 @@ mod tests {
         let keys = decimal_sql_match_keys("1200");
         assert_eq!(keys.compact, "12");
         assert_eq!(keys.one_decimal, "12.0");
+    }
+
+    #[test]
+    fn checkout_grant_override_reports_the_account_value_grant_only_when_missing() {
+        let grant = CommerceMoney::new("110000000").expect("grant");
+
+        // Regression: a paid Token Bank order reported `points: 0` because the
+        // checkout projection only reads the attempt callback payload, which the
+        // cashier flow never writes. The order's grant fills that gap.
+        assert_eq!(checkout_grant_override(0, &grant), Some(110_000_000));
+        // A payload that already carries a granted amount stays authoritative.
+        assert_eq!(checkout_grant_override(5, &grant), None);
+        // A non-integer grant never surfaces a truncated amount.
+        let fractional = CommerceMoney::new("1.5").expect("fractional");
+        assert_eq!(checkout_grant_override(0, &fractional), None);
     }
 
     #[test]
