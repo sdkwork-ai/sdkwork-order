@@ -281,6 +281,12 @@ struct CancelOrderRequest {
 struct PayOrderRequest {
     #[serde(rename = "paymentMethod", alias = "payment_method")]
     payment_method: Option<String>,
+    /// Accepted for wire compatibility and intentionally ignored.
+    ///
+    /// A payment password is a credential: it is never written into the order or
+    /// payment metadata (the attempt `callback_payload` is durable). Balance
+    /// authorization, if a wallet payment method is introduced, belongs to the
+    /// account capability's own request instead.
     #[serde(rename = "paymentPassword", alias = "payment_password")]
     payment_password: Option<String>,
     /// 微信 JSAPI 支付所需的 payer openid（微信 App 内经 OAuth 授权获得）。
@@ -291,13 +297,6 @@ struct PayOrderRequest {
 impl PayOrderRequest {
     fn payment_method(&self) -> Option<&str> {
         self.payment_method
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    }
-
-    fn payment_password(&self) -> Option<&str> {
-        self.payment_password
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
