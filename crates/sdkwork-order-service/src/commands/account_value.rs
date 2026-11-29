@@ -10,12 +10,16 @@ use crate::{
 /// or what a Token Bank plan costs. `payable_amount` is `Some` when the seller
 /// catalog owns the price (plan/package); the route then replaces the
 /// client-supplied amount with it, and `payable_currency_code` replaces the
-/// client-supplied currency.
+/// client-supplied currency. `target_asset` is `Some` when the catalog row also
+/// owns the granted asset (operator-defined value packages): the route must not
+/// let a client redirect that grant to another wallet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountValueRechargePricing {
     pub grant_amount: CommerceMoney,
     pub payable_amount: Option<CommerceMoney>,
     pub payable_currency_code: Option<String>,
+    /// Granted asset owned by the catalog row; `None` when the subject fixes it.
+    pub target_asset: Option<AccountValueAssetCode>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

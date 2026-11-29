@@ -1281,12 +1281,12 @@ async fn submit_recharge(
         .await;
     }
 
-    let target_asset =
+    let mut target_asset =
         match resolve_account_value_target_asset(order_subject, request.target_asset()) {
             Ok(value) => value,
             Err(error) => return map_service_error(ctx, error),
         };
-    let (grant_amount, coupon_benefit) =
+    let (grant_amount, coupon_benefit, priced_target_asset) =
         if matches!(order_subject, AccountValueOrderSubject::CouponRecharge) {
             if request.grant_amount_value().is_some() {
                 return validation(ctx, "coupon recharge grantAmount is server-controlled");
@@ -1319,7 +1319,7 @@ async fn submit_recharge(
                     benefit @ CouponRedemptionBenefit::TokenBankCredit { .. }
                     | benefit @ CouponRedemptionBenefit::PointsCredit { .. }
                     | benefit @ CouponRedemptionBenefit::CashCredit { .. } => {
-                        (benefit.grant_amount(), Some(benefit))
+                        (benefit.grant_amount(), Some(benefit), None)
                     }
                     CouponRedemptionBenefit::Subscription { .. } => {
                         return map_service_error(
@@ -1341,12 +1341,14 @@ async fn submit_recharge(
                 Err(error) => return map_service_error(ctx, error),
             }
         } else if server_priced_account_value_subject(order_subject) {
-            // Token Bank pricing is server-owned: a client-supplied grantAmount
-            // would let a tampered request mint credits.
+            // The grant and the payable price are server-owned for every
+            // catalog-priced subject. Trusting a client `grantAmount` would let a
+            // tampered request mint value (Token Bank credits, points, or cash)
+            // for an arbitrary small payment.
             if request.grant_amount_value().is_some() {
                 return validation(
                     ctx,
-                    "grantAmount is server-controlled for Token Bank subjects",
+                    "grantAmount is server-controlled for this recharge subject",
                 );
             }
             match state
@@ -1363,24 +1365,36 @@ async fn submit_recharge(
                 .await
             {
                 Ok(pricing) => {
-                    // The catalog owns the price for plan purchases; replace the
-                    // client amount/currency so a tampered client cannot underpay.
+                    // The catalog owns the price for plan/package purchases;
+                    // replace the client amount/currency so a tampered client
+                    // cannot underpay.
                     if let Some(payable) = pricing.payable_amount {
                         amount = payable;
                     }
                     if let Some(code) = pricing.payable_currency_code {
                         currency_code = code;
                     }
-                    (pricing.grant_amount, None)
+                    (pricing.grant_amount, None, pricing.target_asset)
                 }
                 Err(error) => return map_service_error(ctx, error),
             }
         } else {
             match resolve_grant_amount(order_subject, &amount, request.grant_amount_value()) {
-                Ok(value) => (value, None),
+                Ok(value) => (value, None, None),
                 Err(error) => return map_service_error(ctx, error),
             }
         };
+    // A catalog package owns the granted asset as well as its amount; the client
+    // cannot redirect the grant to another wallet (for example cash).
+    if let Some(priced_asset) = priced_target_asset {
+        if priced_asset != target_asset {
+            return validation(
+                ctx,
+                "account recharge package target asset does not match the package",
+            );
+        }
+        target_asset = priced_asset;
+    }
     // Cash coupons must use the offer's currency, never the client-supplied
     // order currency: the cash asset is currency-denominated. Token Bank and
     // membership points keep the request currency as an inert order field.
@@ -2543,12 +2557,19 @@ fn resolve_account_value_target_asset(
 }
 
 /// Subjects whose grant is priced by the server, never by the client.
+///
+/// `AccountRechargePackage` belongs here: an operator-defined package row owns
+/// the grant, the price, and the target asset. Treating it as client-priced let
+/// any authenticated caller post a one-cent payment with an arbitrary
+/// `grantAmount` and mint that value into the wallet of their choice (including
+/// withdrawable cash).
 fn server_priced_account_value_subject(subject: AccountValueOrderSubject) -> bool {
     matches!(
         subject,
         AccountValueOrderSubject::TokenBankRecharge
             | AccountValueOrderSubject::TokenBankPlanPurchase
             | AccountValueOrderSubject::TokenBankPlanRenewal
+            | AccountValueOrderSubject::AccountRechargePackage
     )
 }
 
@@ -2983,27 +3004,34 @@ mod tests {
     }
 
     #[test]
-    fn token_bank_subjects_are_server_priced_and_points_subjects_are_not() {
+    fn catalog_priced_subjects_are_server_priced_and_points_subjects_are_not() {
         for subject in [
             AccountValueOrderSubject::TokenBankRecharge,
             AccountValueOrderSubject::TokenBankPlanPurchase,
             AccountValueOrderSubject::TokenBankPlanRenewal,
+            AccountValueOrderSubject::AccountRechargePackage,
         ] {
             assert!(
                 server_priced_account_value_subject(subject),
                 "{subject:?} must be priced by the server"
             );
         }
+        // Regression guard for a minting path: a client-priced
+        // `account_recharge_package` accepted any `grantAmount`, so a one-cent
+        // payment could credit an arbitrary Token Bank / points / cash amount.
+        assert!(
+            server_priced_account_value_subject(AccountValueOrderSubject::AccountRechargePackage),
+            "account recharge packages must price from the package row, never from the client"
+        );
         for subject in [
             AccountValueOrderSubject::PointsRecharge,
             AccountValueOrderSubject::CouponRecharge,
-            AccountValueOrderSubject::AccountRechargePackage,
             AccountValueOrderSubject::RefundRequest,
             AccountValueOrderSubject::CashWithdrawal,
         ] {
             assert!(
                 !server_priced_account_value_subject(subject),
-                "{subject:?} must not use the Token Bank pricing path"
+                "{subject:?} must not use the catalog pricing path"
             );
         }
     }
@@ -3904,6 +3932,7 @@ mod tests {
                     grant_amount,
                     payable_amount: None,
                     payable_currency_code: None,
+                    target_asset: None,
                 })
             })
         }

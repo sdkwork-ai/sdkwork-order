@@ -1174,7 +1174,7 @@ impl PostgresCommerceRechargeStore {
         row.as_ref().map(map_account_value_package).transpose()
     }
 
-    async fn load_account_value_package_by_id_or_code(
+    pub(crate) async fn load_account_value_package_by_id_or_code(
         &self,
         tenant_id: &str,
         organization_id: Option<&str>,

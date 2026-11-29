@@ -714,6 +714,7 @@ impl PostgresCommerceRechargeStore {
                     grant_amount,
                     payable_amount: Some(plan.price_amount.clone()),
                     payable_currency_code: Some(plan.currency_code.clone()),
+                    target_asset: None,
                 })
             }
             "token_bank_recharge" => {
@@ -768,6 +769,53 @@ impl PostgresCommerceRechargeStore {
                     grant_amount,
                     payable_amount: None,
                     payable_currency_code: None,
+                    target_asset: None,
+                })
+            }
+            "account_recharge_package" => {
+                // Operator-defined value package: the package row owns the grant,
+                // the price, and the target asset. This arm exists so the app-api
+                // can never fall back to client-supplied values, which previously
+                // let a caller mint an arbitrary amount of any asset for a
+                // one-cent payment.
+                let package_id = package_id
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        CommerceServiceError::validation(
+                            "account recharge package requires packageId",
+                        )
+                    })?;
+                let package = self
+                    .load_account_value_package_by_id_or_code(
+                        tenant_id,
+                        organization_id,
+                        package_id,
+                        package_id,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        CommerceServiceError::conflict("account value package is unavailable")
+                    })?;
+                if !package.status.trim().eq_ignore_ascii_case("active") {
+                    return Err(CommerceServiceError::conflict(
+                        "account value package is unavailable",
+                    ));
+                }
+                let total = decimal_add(
+                    package.grant_amount.as_str(),
+                    package.bonus_amount.as_str(),
+                    6,
+                    DecimalRounding::Floor,
+                )
+                .map_err(|_| CommerceServiceError::storage("account value package grant overflow"))?;
+                let grant_amount = CommerceMoney::new(&total)
+                    .map_err(|error| CommerceServiceError::storage(error.to_string()))?;
+                Ok(AccountValueRechargePricing {
+                    grant_amount,
+                    payable_amount: Some(package.price_amount.clone()),
+                    payable_currency_code: Some(package.currency_code.clone()),
+                    target_asset: Some(package.target_asset),
                 })
             }
             _ => Err(CommerceServiceError::validation(
