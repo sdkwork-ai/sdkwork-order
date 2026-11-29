@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use sdkwork_contract_service::{CommerceMoney, CommercePaymentStatus, CommerceServiceError};
 use sdkwork_order_service::{
-    AccountValueAssetCode, AccountValueFulfillmentContext, AccountValueFulfillmentStore,
+    AccountValueAssetCode, AccountValueCreditCompensationClaim, AccountValueFulfillmentContext,
+    AccountValueFulfillmentStore,
     AccountValueOrderSubject, AccountValueRechargePricing, CheckoutStatusQuery,
     CheckoutStatusSnapshot, CouponRedemptionBenefit, CouponSubscriptionPeriod,
     CreatePointsRechargeOrderCommand, CreatePointsRechargeOrderOutcome,
@@ -3168,6 +3169,46 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
         Box::pin(async move {
             self.reserve_account_value_fulfillment(command, context)
                 .await
+        })
+    }
+
+    fn mark_account_value_credit_started<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async move {
+            PostgresCommerceRechargeStore::mark_account_value_credit_started(self, command, context)
+                .await
+        })
+    }
+
+    fn claim_account_value_credit_compensation<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<
+        'a,
+        AccountValueCreditCompensationClaim,
+    > {
+        Box::pin(async move {
+            PostgresCommerceRechargeStore::claim_account_value_credit_compensation(
+                self, command, context,
+            )
+            .await
+        })
+    }
+
+    fn mark_account_value_credit_compensated<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async move {
+            PostgresCommerceRechargeStore::mark_account_value_credit_compensated(
+                self, command, context,
+            )
+            .await
         })
     }
 
