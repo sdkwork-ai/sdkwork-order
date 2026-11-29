@@ -222,6 +222,45 @@ impl AccountValueFulfillmentStore for NoopAccountValueFulfillmentStore {
         })
     }
 
+    fn mark_account_value_credit_started<'a>(
+        &'a self,
+        _command: &'a sdkwork_order_service::FulfillAccountValueOrderCommand,
+        _context: &'a sdkwork_order_service::AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value fulfillment store is not configured",
+            ))
+        })
+    }
+
+    fn claim_account_value_credit_compensation<'a>(
+        &'a self,
+        _command: &'a sdkwork_order_service::FulfillAccountValueOrderCommand,
+        _context: &'a sdkwork_order_service::AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<
+        'a,
+        sdkwork_order_service::AccountValueCreditCompensationClaim,
+    > {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value fulfillment store is not configured",
+            ))
+        })
+    }
+
+    fn mark_account_value_credit_compensated<'a>(
+        &'a self,
+        _command: &'a sdkwork_order_service::FulfillAccountValueOrderCommand,
+        _context: &'a sdkwork_order_service::AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value fulfillment store is not configured",
+            ))
+        })
+    }
+
     fn mark_coupon_redemption_fulfillment_failed<'a>(
         &'a self,
         _tenant_id: &'a str,
