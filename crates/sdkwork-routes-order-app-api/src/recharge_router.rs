@@ -1379,10 +1379,15 @@ async fn submit_recharge(
                 Err(error) => return map_service_error(ctx, error),
             }
         } else {
-            match resolve_grant_amount(order_subject, &amount, request.grant_amount_value()) {
-                Ok(value) => (value, None, None),
-                Err(error) => return map_service_error(ctx, error),
-            }
+            // Fail closed: no account-value subject may fall back to
+            // client-supplied pricing. Every purchase subject is handled above
+            // (points exchange rule, coupon preview, or catalog pricing) and
+            // refund/withdrawal are rejected before an order exists, so reaching
+            // this arm means a subject was added without a pricing decision.
+            return validation(
+                ctx,
+                "recharge subject has no server-side pricing and cannot be purchased here",
+            );
         };
     // A catalog package owns the granted asset as well as its amount; the client
     // cannot redirect the grant to another wallet (for example cash).
@@ -2573,32 +2578,42 @@ fn server_priced_account_value_subject(subject: AccountValueOrderSubject) -> boo
     )
 }
 
-fn resolve_grant_amount(
-    subject: AccountValueOrderSubject,
-    amount: &CommerceMoney,
-    grant_amount: Option<&serde_json::Value>,
-) -> Result<CommerceMoney, CommerceServiceError> {
-    if matches!(subject, AccountValueOrderSubject::CouponRecharge) {
-        return Err(CommerceServiceError::validation(
-            "coupon recharge grantAmount is server-controlled",
-        ));
-    }
-    if let Some(value) = grant_amount {
-        return validate_positive_money_amount(Some(value), "grantAmount")
-            .map_err(CommerceServiceError::validation);
-    }
-    if matches!(
-        subject,
+/// How the app-api recharge route prices one account-value subject.
+///
+/// The match is exhaustive on purpose: adding a subject without deciding how it
+/// is priced fails the test build, and the recharge route fails closed for
+/// anything that is not explicitly priced. This is the structural guard against
+/// a client `grantAmount` ever becoming the credited amount again. The helper is
+/// test-only; the route itself branches on [`server_priced_account_value_subject`]
+/// plus the points/coupon paths above it.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum RechargePricingDecision {
+    /// Priced from the seller catalog (exchange rule, plan, or package row).
+    CatalogPriced,
+    /// Priced by the points exchange settings (`points_recharge` legacy path).
+    PointsExchangePriced,
+    /// Priced from the coupon preview benefit.
+    CouponPreviewPriced,
+    /// Not purchasable through this route.
+    Rejected,
+}
+
+#[cfg(test)]
+fn recharge_pricing_decision(subject: AccountValueOrderSubject) -> RechargePricingDecision {
+    match subject {
         AccountValueOrderSubject::TokenBankRecharge
-            | AccountValueOrderSubject::TokenBankPlanPurchase
-            | AccountValueOrderSubject::TokenBankPlanRenewal
-            | AccountValueOrderSubject::AccountRechargePackage
-    ) {
-        return Err(CommerceServiceError::validation(
-            "account value recharge requires grantAmount",
-        ));
+        | AccountValueOrderSubject::TokenBankPlanPurchase
+        | AccountValueOrderSubject::TokenBankPlanRenewal
+        | AccountValueOrderSubject::AccountRechargePackage => {
+            RechargePricingDecision::CatalogPriced
+        }
+        AccountValueOrderSubject::PointsRecharge => RechargePricingDecision::PointsExchangePriced,
+        AccountValueOrderSubject::CouponRecharge => RechargePricingDecision::CouponPreviewPriced,
+        AccountValueOrderSubject::RefundRequest | AccountValueOrderSubject::CashWithdrawal => {
+            RechargePricingDecision::Rejected
+        }
     }
-    Ok(amount.clone())
 }
 
 fn account_value_callback_payload(
@@ -3141,18 +3156,37 @@ mod tests {
     }
 
     #[test]
-    fn coupon_recharge_grant_is_not_resolved_from_client_input() {
-        let amount = CommerceMoney::new("0").expect("zero amount");
-        let client_grant = serde_json::json!(5000);
-
-        let error = resolve_grant_amount(
-            AccountValueOrderSubject::CouponRecharge,
-            &amount,
-            Some(&client_grant),
-        )
-        .expect_err("coupon grant must be supplied by Promotion preview instead");
-
-        assert_eq!("validation", error.code());
+    fn every_account_value_subject_has_an_explicit_pricing_decision() {
+        use AccountValueOrderSubject::*;
+        // Purchases must be priced by the server; the decision table is what the
+        // route uses to pick the pricing path, so it must agree with the guard.
+        for subject in [
+            PointsRecharge,
+            TokenBankRecharge,
+            TokenBankPlanPurchase,
+            TokenBankPlanRenewal,
+            AccountRechargePackage,
+            CouponRecharge,
+        ] {
+            let decision = recharge_pricing_decision(subject);
+            assert_ne!(
+                RechargePricingDecision::Rejected,
+                decision,
+                "{subject:?} is a purchase subject and must be priced"
+            );
+            assert_eq!(
+                RechargePricingDecision::CatalogPriced == decision,
+                server_priced_account_value_subject(subject),
+                "{subject:?} catalog-pricing decision must match the route guard"
+            );
+        }
+        // Refund and withdrawal are request APIs, never recharge purchases.
+        for subject in [RefundRequest, CashWithdrawal] {
+            assert_eq!(
+                RechargePricingDecision::Rejected,
+                recharge_pricing_decision(subject)
+            );
+        }
     }
 
     #[test]
