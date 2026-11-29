@@ -640,10 +640,27 @@ CREATE TABLE IF NOT EXISTS membership_package (
     sku_id TEXT,
     name TEXT NOT NULL,
     price_amount NUMERIC(20,0) NOT NULL,
+    price_unit TEXT NOT NULL DEFAULT 'package',
+    plan_id TEXT,
+    plan_version_id TEXT,
     currency_code TEXT NOT NULL DEFAULT 'CNY',
     duration_days INTEGER NOT NULL,
     sort_weight INTEGER DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS membership_plan_benefit (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    plan_id TEXT NOT NULL,
+    plan_version_id TEXT,
+    benefit_code TEXT NOT NULL,
+    grant_quantity INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    sort_weight INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -687,9 +704,15 @@ INSERT INTO membership_package_group (
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO membership_package (
-    id, tenant_id, organization_id, external_id, package_no, package_group_id, sku_id, name, price_amount, currency_code, duration_days, sort_weight, status, created_at, updated_at
+    id, tenant_id, organization_id, external_id, package_no, package_group_id, sku_id, name, price_amount, price_unit, plan_id, plan_version_id, currency_code, duration_days, sort_weight, status, created_at, updated_at
 ) VALUES (
-    'package-basic-monthly', '100001', '0', 201, 'basic-monthly', 'package-group-monthly', 'sku-basic-monthly', '基础会员·月卡', '68.00', 'CNY', 30, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    'package-basic-monthly', '100001', '0', 201, 'basic-monthly', 'package-group-monthly', 'sku-basic-monthly', '基础会员·月卡', '68.00', 'package', 'basic-monthly', NULL, 'CNY', 30, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+) ON CONFLICT DO NOTHING;
+
+INSERT INTO membership_plan_benefit (
+    id, tenant_id, organization_id, plan_id, plan_version_id, benefit_code, grant_quantity, status, sort_weight, created_at, updated_at
+) VALUES (
+    'benefit-basic-monthly-ai-quota', '100001', '0', 'basic-monthly', NULL, 'ai_quota', 500, 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO commerce_payment_method (
@@ -780,4 +803,32 @@ CREATE TABLE IF NOT EXISTS deploy_app_template_version (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     version BIGINT NOT NULL DEFAULT 1,
     deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS commerce_order_asset_refund_reversal (
+    refund_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    payment_attempt_id TEXT NOT NULL,
+    refund_amount NUMERIC(20, 0) CHECK (refund_amount > 0),
+    asset_amount NUMERIC(38, 0) NOT NULL CHECK (asset_amount >= 0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    applied_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS commerce_order_promotion_settlement_retry (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    out_trade_no TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMPTZ NOT NULL,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, organization_id, order_id)
 );

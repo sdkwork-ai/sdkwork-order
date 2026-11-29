@@ -51,6 +51,7 @@ import {
   isWechatJsapiResultCancelled,
   isWechatJsapiResultOk,
 } from "../services/WechatJsapiInvoker";
+import { submitPaymentForm } from "../services/PaymentForm";
 import {
   ORDER_MOBILE_ROUTE_DEFINITIONS,
   resolveHostRoutePath,
@@ -116,6 +117,46 @@ const PAYMENT_METHOD_META: Readonly<
   },
 };
 
+/** Session marker preventing an automatic WeChat OAuth redirect loop. */
+const OAUTH_ATTEMPT_PREFIX = "sdkwork.order.cashier.oauth.";
+/** Give up waiting for the WeChat authorize navigation after this long. */
+const OAUTH_WAITING_TIMEOUT_MS = 15_000;
+
+function oauthAttempted(orderId: string): boolean {
+  try {
+    return sessionStorage.getItem(`${OAUTH_ATTEMPT_PREFIX}${orderId}`) === "1";
+  } catch {
+    // Storage unavailable (private mode): fail closed so the page cannot loop.
+    return true;
+  }
+}
+
+function markOAuthAttempted(orderId: string): void {
+  try {
+    sessionStorage.setItem(`${OAUTH_ATTEMPT_PREFIX}${orderId}`, "1");
+  } catch {
+    // Nothing to persist; the manual retry remains available.
+  }
+}
+
+function clearOAuthAttempted(orderId: string): void {
+  try {
+    sessionStorage.removeItem(`${OAUTH_ATTEMPT_PREFIX}${orderId}`);
+  } catch {
+    // Nothing to clear when storage is unavailable.
+  }
+}
+
+/** True when a payment failure is a rejected payer authorization. */
+function isPayerAuthorizationError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const record = error as { code?: unknown; status?: unknown; statusCode?: unknown };
+  const code = Number(record.code ?? record.status ?? record.statusCode);
+  return code === 400 || code === 401 || code === 403;
+}
+
 export function CashierPage({
   orderDetailPath = ORDER_MOBILE_ROUTE_DEFINITIONS.orderDetail.path,
   orderCenterPath = ORDER_MOBILE_ROUTE_DEFINITIONS.orderCenter.path,
@@ -143,6 +184,11 @@ export function CashierPage({
     const params = parseWechatOAuthCallbackParams(searchParams);
     return params.openid ?? null;
   });
+  /** Provider error returned by the WeChat payment OAuth callback. */
+  const [oauthError] = useState<string | null>(() => {
+    const params = parseWechatOAuthCallbackParams(searchParams);
+    return params.error ?? null;
+  });
   const openidRef = useRef<string | null>(openid);
   useEffect(() => {
     openidRef.current = openid;
@@ -167,6 +213,7 @@ export function CashierPage({
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollFailuresRef = useRef(0);
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const oauthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const phaseRef = useRef<CashierPhase>("loading");
   phaseRef.current = phase;
   const orderRef = useRef<Order | null>(null);
@@ -179,6 +226,26 @@ export function CashierPage({
     }
   }, [searchParams, setSearchParams]);
 
+  // A successful authorization clears the loop guard; a provider error keeps
+  // it for this load so the page shows the retry affordance instead of
+  // bouncing straight back to WeChat.
+  useEffect(() => {
+    if (openid && orderId) {
+      clearOAuthAttempted(orderId);
+    }
+  }, [openid, orderId]);
+
+  useEffect(() => {
+    if (!oauthError || !orderId) {
+      return;
+    }
+    markOAuthAttempted(orderId);
+    setLaunchNotice(t(
+      "orders.cashier_wechat_authorize_retry",
+      "微信支付授权未完成，请点击重新支付",
+    ));
+  }, [oauthError, orderId, t]);
+
   const clearTimers = useCallback(() => {
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
@@ -187,6 +254,10 @@ export function CashierPage({
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current);
       countdownTimerRef.current = null;
+    }
+    if (oauthTimerRef.current) {
+      clearTimeout(oauthTimerRef.current);
+      oauthTimerRef.current = null;
     }
   }, []);
 
@@ -319,6 +390,17 @@ export function CashierPage({
         return;
       }
 
+      // Alipay answers a WAP/PC trade with a signed form. Its action URL alone
+      // carries no signature, so post the fields instead of navigating with GET.
+      if (params.payForm && /<form\b/iu.test(params.payForm)) {
+        setPhase("pending");
+        startPolling(targetOrderId);
+        if (!submitPaymentForm(params.payForm)) {
+          setLaunchNotice(t("orders.cashier_failed_desc", "请重试或稍后再试。"));
+        }
+        return;
+      }
+
       // Alipay app: WAP redirect jumps to the Alipay H5 cashier in place
       // (the Alipay webview requires in-page navigation for WAP payments).
       if (environment === "alipay" && params.payUrl) {
@@ -376,7 +458,11 @@ export function CashierPage({
     [environment, isMobile, renderQrCode, startPolling, t],
   );
 
-  const createPayment = useCallback(async (targetOrderId: string, method: OrderPaymentMethod) => {
+  const createPayment = useCallback(async (
+    targetOrderId: string,
+    method: OrderPaymentMethod,
+    options: { readonly auto?: boolean } = {},
+  ) => {
     if (createInFlightRef.current) {
       return;
     }
@@ -387,8 +473,35 @@ export function CashierPage({
     try {
       // WeChat app without a payer openid: acquire it through the IAM
       // payment OAuth flow; the callback returns to this cashier URL.
-      if (environment === "wechat" && method === "wechat_pay" && !openidRef.current) {
+      if (environment === "wechat" && isMobile && method === "wechat_pay" && !openidRef.current) {
+        // The page auto-creates a payment on open. If a previous automatic
+        // authorization already failed (or its callback carried `error`), do
+        // not redirect again: that is the deny → redirect → deny loop. Show
+        // the retry affordance; a manual retry is allowed to start OAuth.
+        if (options.auto && (oauthAttempted(targetOrderId) || oauthError)) {
+          createInFlightRef.current = false;
+          setLaunchNotice(t(
+            "orders.cashier_wechat_authorize_retry",
+            "微信支付授权未完成，请点击重新支付",
+          ));
+          stopCashier("pending");
+          return;
+        }
+        markOAuthAttempted(targetOrderId);
         setPhase("oauth_waiting");
+        if (oauthTimerRef.current) {
+          clearTimeout(oauthTimerRef.current);
+        }
+        oauthTimerRef.current = setTimeout(() => {
+          oauthTimerRef.current = null;
+          if (phaseRef.current === "oauth_waiting") {
+            setLaunchNotice(t(
+              "orders.cashier_wechat_authorize_retry",
+              "微信支付授权未完成，请点击重新支付",
+            ));
+            stopCashier("pending");
+          }
+        }, OAUTH_WAITING_TIMEOUT_MS);
         const redirect = buildCashierOAuthRedirect(window.location);
         const authorizeUrl = await OrderService.fetchWechatOAuthAuthorizeUrl(redirect);
         // Navigation takes over; release the guard so a blocked navigation
@@ -410,6 +523,19 @@ export function CashierPage({
     } catch (error) {
       // Payment creation failed: stay on the cashier UI so the payer can
       // switch method or retry. The provider error surfaces as a toast.
+      // A rejected openid (expired authorization, different AppID) is sticky
+      // for the page lifetime unless it is dropped: clear it and the loop guard
+      // so the next tap starts a fresh WeChat authorization.
+      if (openidRef.current && isPayerAuthorizationError(error)) {
+        setOpenid(null);
+        if (orderId) {
+          clearOAuthAttempted(orderId);
+        }
+        setLaunchNotice(t(
+          "orders.cashier_wechat_authorize_retry",
+          "微信支付授权未完成，请点击重新支付",
+        ));
+      }
       const message = toUserErrorMessage(t, error);
       setErrorMessageText(message);
       setPaymentSession(null);
@@ -422,7 +548,7 @@ export function CashierPage({
     } finally {
       createInFlightRef.current = false;
     }
-  }, [environment, handlePaymentSession, stopCashier, t]);
+  }, [environment, handlePaymentSession, oauthError, stopCashier, t]);
 
   useEffect(() => {
     if (!orderId) {
@@ -450,7 +576,11 @@ export function CashierPage({
           // re-creating on every return is wasteful and confusing.
           await pollPaymentStatus(orderId);
           if (phaseRef.current === "loading") {
-            await createPayment(orderId, availableMethods[0] ?? "wechat_pay");
+            await createPayment(
+              orderId,
+              availableMethods[0] ?? "wechat_pay",
+              { auto: true },
+            );
           } else if (phaseRef.current === "pending") {
             startPolling(orderId);
           }

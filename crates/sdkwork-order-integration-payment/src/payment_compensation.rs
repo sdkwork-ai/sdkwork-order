@@ -39,8 +39,8 @@ use sdkwork_order_service::{
 };
 use sdkwork_payment_providers::{
     capture_provider_payment, provider_payment_awaits_capture, query_provider_payment_intent,
-    query_provider_refund, ProviderCredentialBundle,
-    ProviderPaymentQueryState, ProviderRefundSubmissionState,
+    query_provider_refund, ProviderCredentialBundle, ProviderPaymentQueryState,
+    ProviderRefundSubmissionState,
 };
 use sdkwork_payment_repository_sqlx::{
     claim_due_payment_attempts_postgres, claim_due_refunds_postgres,
@@ -380,9 +380,10 @@ async fn compensate_payment_attempt(
                 );
                 // The capture reports the provider's own status vocabulary, so
                 // it is read exactly like a query response would be.
-                let captured_state = if captured_status.as_deref().is_some_and(|status| {
-                    status.trim().eq_ignore_ascii_case("completed")
-                }) {
+                let captured_state = if captured_status
+                    .as_deref()
+                    .is_some_and(|status| status.trim().eq_ignore_ascii_case("completed"))
+                {
                     ProviderPaymentQueryState::Succeeded
                 } else {
                     ProviderPaymentQueryState::Pending
@@ -411,6 +412,9 @@ async fn compensate_payment_attempt(
         // the attempt untouched and claim it again on the next pass.
         return Ok(AppliedCompensation::StillPending);
     }
+    let amount_minor = attempt.amount.parse::<i64>().map_err(|_| {
+        CommerceServiceError::conflict("payment compensation attempt amount is invalid")
+    })?;
     let event = PaymentNotifyEvent {
         provider_code: provider_code.clone(),
         provider_event_id: Some(format!(
@@ -424,9 +428,12 @@ async fn compensate_payment_attempt(
             "out_trade_no": attempt.out_trade_no,
             "query_status": raw_status,
             "source": "payment-compensation",
+            "amount": amount_minor,
+            "currency": attempt.currency_code,
         }),
         tenant_id: Some(attempt.tenant_id.clone()),
         organization_id: attempt.organization_id.clone(),
+        converged_attempt: false,
     };
     let outcome =
         process_payment_notify_verified(event, ports, ports, settlement_ports, notify_registry)
@@ -480,6 +487,9 @@ async fn converge_settled_payment_attempt(
         );
         return Ok(ConvergedPayment::Unrepresentable);
     };
+    let amount_minor = attempt.amount.parse::<i64>().map_err(|_| {
+        CommerceServiceError::conflict("payment convergence attempt amount is invalid")
+    })?;
     let event = PaymentNotifyEvent {
         provider_code: provider_code.clone(),
         provider_event_id: Some(format!(
@@ -494,9 +504,12 @@ async fn converge_settled_payment_attempt(
             "query_status": raw_status,
             "source": "payment-convergence",
             "payment_attempt_id": attempt.id,
+            "amount": amount_minor,
+            "currency": attempt.currency_code,
         }),
         tenant_id: Some(attempt.tenant_id.clone()),
         organization_id: attempt.organization_id.clone(),
+        converged_attempt: true,
     };
     let outcome =
         process_payment_notify_verified(event, ports, ports, settlement_ports, notify_registry)
@@ -576,6 +589,10 @@ async fn compensate_refund(
         );
         return Ok(AppliedCompensation::Unrepresentable);
     };
+    let refund_amount_minor = refund
+        .amount
+        .parse::<i64>()
+        .map_err(|_| CommerceServiceError::conflict("refund compensation amount is invalid"))?;
     let event = PaymentNotifyEvent {
         provider_code: provider_code.clone(),
         provider_event_id: Some(format!(
@@ -588,11 +605,13 @@ async fn compensate_refund(
         payload: serde_json::json!({
             "out_refund_no": refund.refund_no,
             "refund_status": raw_status,
+            "amount": refund_amount_minor,
             "out_trade_no": context.out_trade_no,
             "source": "refund-compensation",
         }),
         tenant_id: Some(context.tenant_id.clone()),
         organization_id: context.organization_id.clone(),
+        converged_attempt: false,
     };
     let outcome =
         process_refund_notify_verified(event, ports, refund_state_store, refund_registry).await?;

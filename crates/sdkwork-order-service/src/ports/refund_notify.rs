@@ -172,6 +172,18 @@ pub trait RefundRequestSettlementPort: Send + Sync {
     ) -> RefundRequestSettlementFuture<'a, bool>;
 }
 
+/// Reverses the already-granted assets of a paid order after a successful
+/// provider refund. Implementations calculate cumulative refund deltas (so
+/// partial refunds and duplicate callbacks are idempotent) and keep all
+/// business effects behind the owning domain ports.
+pub trait RefundAssetReversalPort: Send + Sync {
+    fn reverse_paid_order_assets<'a>(
+        &'a self,
+        ctx: &'a RefundNotifyContext,
+        attempt: &'a PaymentNotifyAttemptContext,
+    ) -> RefundNotifyHandlerFuture<'a>;
+}
+
 /// Default refund post-processing for request-backed refunds
 /// (`business_type = "refund"`): when the PSP refund notification lands, the
 /// refund request that placed the account-value hold is terminalized and the
@@ -184,6 +196,9 @@ pub struct AccountValueRefundNotifyHandler {
     pub ledger: std::sync::Arc<dyn AccountValueLedgerPort>,
     pub inventory: Option<std::sync::Arc<dyn PhysicalInventoryReservationPort>>,
     pub order_state: Option<std::sync::Arc<dyn AccountValueRequestExecutionStore>>,
+    /// Reverses the original paid grant when this refund did not originate
+    /// from an account-value refund request hold.
+    pub asset_reversal: Option<std::sync::Arc<dyn RefundAssetReversalPort>>,
 }
 
 impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
@@ -194,7 +209,7 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
     fn handle<'a>(
         &'a self,
         ctx: &'a RefundNotifyContext,
-        _attempt: &'a PaymentNotifyAttemptContext,
+        attempt: &'a PaymentNotifyAttemptContext,
     ) -> RefundNotifyHandlerFuture<'a> {
         Box::pin(async move {
             if !matches!(ctx.status.as_str(), "succeeded" | "failed") {
@@ -206,6 +221,11 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
                 .load_refund_request_for_settlement(&ctx.tenant_id, &ctx.refund_no)
                 .await?
             else {
+                if ctx.status == "succeeded" {
+                    if let Some(reversal) = self.asset_reversal.as_ref() {
+                        reversal.reverse_paid_order_assets(ctx, attempt).await?;
+                    }
+                }
                 return Ok(());
             };
             const IN_FLIGHT: &str = "provider_refund_processing";
@@ -363,6 +383,27 @@ pub fn refund_notify_handler_registry_with(
             ledger,
             inventory,
             order_state,
+            asset_reversal: None,
+        }),
+    })
+}
+
+/// Builds the default refund registry with paid-grant reversal enabled.
+#[allow(clippy::too_many_arguments)]
+pub fn refund_notify_handler_registry_with_asset_reversal(
+    settlement: std::sync::Arc<dyn RefundRequestSettlementPort>,
+    ledger: std::sync::Arc<dyn AccountValueLedgerPort>,
+    inventory: Option<std::sync::Arc<dyn PhysicalInventoryReservationPort>>,
+    order_state: Option<std::sync::Arc<dyn AccountValueRequestExecutionStore>>,
+    asset_reversal: std::sync::Arc<dyn RefundAssetReversalPort>,
+) -> std::sync::Arc<dyn RefundNotifyHandlerRegistry> {
+    std::sync::Arc::new(SingleRefundHandlerRegistry {
+        handler: std::sync::Arc::new(AccountValueRefundNotifyHandler {
+            settlement,
+            ledger,
+            inventory,
+            order_state,
+            asset_reversal: Some(asset_reversal),
         }),
     })
 }

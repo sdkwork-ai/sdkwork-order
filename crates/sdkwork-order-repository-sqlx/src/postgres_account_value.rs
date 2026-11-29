@@ -1617,6 +1617,34 @@ impl PostgresCommerceRechargeStore {
 }
 
 impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
+    fn load_original_order_subject<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, String> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                r#"
+                SELECT subject FROM commerce_order
+                WHERE tenant_id = CAST($1 AS TEXT)
+                  AND ((organization_id = CAST($2 AS TEXT))
+                       OR (organization_id = '0' AND $2 IS NULL))
+                  AND id = CAST($3 AS TEXT)
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(order_id)
+            .fetch_optional(self.pool())
+            .await
+            .map_err(|error| store_error("failed to load original order subject", error))?;
+            row.map(|row| row.get::<String, _>("subject")).ok_or_else(|| {
+                CommerceServiceError::not_found("original order was not found for refund")
+            })
+        })
+    }
+
     fn load_account_value_request_for_execution<'a>(
         &'a self,
         command: &'a ReviewAccountValueRequestCommand,

@@ -2,8 +2,8 @@ use sdkwork_contract_service::CommerceServiceError;
 
 use crate::{
     AccountValueFulfillmentContext, AccountValueFulfillmentStore, AccountValueLedgerCommand,
-    AccountValueLedgerPort, AccountValueOrderSubject, FulfillAccountValueOrderCommand,
-    FulfillAccountValueOrderOutcome,
+    AccountValueLedgerPort, AccountValueOrderSubject, AccountValueCreditCompensationClaim,
+    FulfillAccountValueOrderCommand, FulfillAccountValueOrderOutcome,
 };
 
 pub async fn fulfill_account_value_order<S, L>(
@@ -24,13 +24,23 @@ where
         ));
     };
 
+    let mut context = context;
     if context.already_fulfilled() {
         return Ok(FulfillAccountValueOrderOutcome::replayed(&context));
     }
 
     context.validate_for_fulfillment()?;
+    if matches!(context.fulfillment_status.as_str(), "credit_started" | "compensating") {
+        if compensate_account_value_credit(store, ledger_port, &command, &context).await? {
+            return Ok(FulfillAccountValueOrderOutcome::replayed(&context));
+        }
+        context.fulfillment_status = "failed".to_owned();
+    }
     store
         .reserve_account_value_fulfillment(&command, &context)
+        .await?;
+    store
+        .mark_account_value_credit_started(&command, &context)
         .await?;
 
     let credit_command = build_credit_command(&command, &context)?;
@@ -64,26 +74,51 @@ where
                 ?error,
                 "account value fulfillment commit failed after account ledger credit; compensating"
             );
-            if !ledger_outcome.replayed {
-                let compensation = build_compensation_command(&command, &context)?;
-                if let Err(compensation_error) = ledger_port
-                    .apply_account_value_ledger_command(compensation)
-                    .await
-                {
-                    tracing::error!(
-                        target = "order.account_value_fulfillment",
-                        order_id = %context.order_id,
-                        ?compensation_error,
-                        "account value fulfillment compensation failed; operator replay required"
-                    );
-                }
+            if let Err(compensation_error) =
+                compensate_account_value_credit(store, ledger_port, &command, &context).await
+            {
+                tracing::error!(
+                    target = "order.account_value_fulfillment",
+                    order_id = %context.order_id,
+                    ?compensation_error,
+                    "account value fulfillment compensation failed; durable credit_started stage retained"
+                );
             }
-            let _ = store
-                .release_account_value_fulfillment_reservation(&command, &context)
-                .await;
             Err(error)
         }
     }
+}
+
+async fn compensate_account_value_credit<S, L>(
+    store: &S,
+    ledger_port: &L,
+    command: &FulfillAccountValueOrderCommand,
+    context: &AccountValueFulfillmentContext,
+) -> Result<bool, CommerceServiceError>
+where
+    S: AccountValueFulfillmentStore + ?Sized,
+    L: AccountValueLedgerPort + ?Sized,
+{
+    let compensation = build_compensation_command(command, context)?;
+    match store
+        .claim_account_value_credit_compensation(command, context)
+        .await?
+    {
+        AccountValueCreditCompensationClaim::AlreadyFulfilled => return Ok(true),
+        AccountValueCreditCompensationClaim::InProgress => {
+            return Err(CommerceServiceError::conflict(
+                "account value credit compensation is owned by another worker",
+            ));
+        }
+        AccountValueCreditCompensationClaim::Claimed => {}
+    }
+    ledger_port
+        .apply_account_value_ledger_command(compensation)
+        .await?;
+    store
+        .mark_account_value_credit_compensated(command, context)
+        .await?;
+    Ok(false)
 }
 
 pub fn default_fulfill_account_value_order_command(

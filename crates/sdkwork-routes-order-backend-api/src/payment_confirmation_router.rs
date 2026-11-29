@@ -69,6 +69,8 @@ struct PaymentConfirmationState {
 #[serde(rename_all = "camelCase")]
 struct ConfirmOrderPaymentRequest {
     request_no: String,
+    #[serde(default)]
+    payment_attempt_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -237,6 +239,7 @@ async fn confirm_order_payment(
                 ctx,
                 &subject,
                 &order_id,
+                body.payment_attempt_id.as_deref(),
                 &settlement_request_no,
                 orders.as_ref(),
                 reconciliation_port.as_ref(),
@@ -269,6 +272,7 @@ async fn confirm_order_payment_inner(
     ctx: Option<&WebRequestContext>,
     subject: &BackendOperatorScope,
     order_id: &str,
+    payment_attempt_id: Option<&str>,
     request_no: &str,
     order_context_loader: &dyn OrderSettlementContextLoader,
     reconciliation_port: &dyn OwnerOrderPaymentReconciliationPort,
@@ -294,6 +298,7 @@ async fn confirm_order_payment_inner(
             organization_id: subject.organization_id.clone(),
             owner_user_id: order_context.owner_user_id,
             order_id: order_id.to_owned(),
+            payment_attempt_id: payment_attempt_id.map(str::to_owned),
         })
         .await
     {

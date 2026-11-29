@@ -5,18 +5,19 @@ use sdkwork_utils_rust::sha256_hash;
 pub(crate) fn membership_order_request_fingerprint(
     command: &CreateMembershipOrderCommand,
 ) -> String {
-    sha256_hash(
-        serde_json::json!({
-            "action": command.action,
-            "clientRequestNo": command.client_request_no,
-            "packageId": command.package_id,
-            "paymentMethod": command.method,
-            "paymentProduct": command.payment_product,
-            "source": command.source,
-        })
-        .to_string()
-        .as_bytes(),
-    )
+    let mut fingerprint = serde_json::json!({
+        "action": command.action,
+        "clientRequestNo": command.client_request_no,
+        "packageId": command.package_id,
+        "paymentMethod": command.method,
+        "paymentProduct": command.payment_product,
+        "source": command.source,
+    });
+    if command.action == "recharge" {
+        fingerprint["grantQuantity"] = serde_json::json!(command.grant_quantity);
+        fingerprint["quantity"] = serde_json::json!(command.quantity);
+    }
+    sha256_hash(fingerprint.to_string().as_bytes())
 }
 
 /// Business purchase-intent identity for a membership order.
@@ -38,22 +39,23 @@ pub(crate) fn membership_purchase_intent_key(
     currency_code: &str,
     duration_days: i64,
 ) -> String {
-    sha256_hash(
-        serde_json::json!({
-            "action": command.action,
-            "currencyCode": currency_code,
-            "durationDays": duration_days,
-            "organizationId": command.organization_id,
-            "ownerUserId": command.owner_user_id,
-            "packageId": command.package_id,
-            "priceAmount": price_amount,
-            "skuId": sku_id,
-            "subject": "membership",
-            "tenantId": command.tenant_id,
-        })
-        .to_string()
-        .as_bytes(),
-    )
+    let mut intent = serde_json::json!({
+        "action": command.action,
+        "currencyCode": currency_code,
+        "durationDays": duration_days,
+        "organizationId": command.organization_id,
+        "ownerUserId": command.owner_user_id,
+        "packageId": command.package_id,
+        "priceAmount": price_amount,
+        "skuId": sku_id,
+        "subject": "membership",
+        "tenantId": command.tenant_id,
+    });
+    if command.action == "recharge" {
+        intent["grantQuantity"] = serde_json::json!(command.grant_quantity);
+        intent["quantity"] = serde_json::json!(command.quantity);
+    }
+    sha256_hash(intent.to_string().as_bytes())
 }
 
 pub(crate) fn ensure_membership_request_fingerprint_matches(
@@ -72,7 +74,10 @@ pub(crate) fn ensure_membership_request_fingerprint_matches(
 mod tests {
     use sdkwork_order_service::CreateMembershipOrderCommand;
 
-    use super::{membership_order_request_fingerprint, membership_purchase_intent_key};
+    use super::{
+        ensure_membership_request_fingerprint_matches, membership_order_request_fingerprint,
+        membership_purchase_intent_key,
+    };
 
     fn command(method: &str, product: &str) -> CreateMembershipOrderCommand {
         CreateMembershipOrderCommand::new(
@@ -99,6 +104,31 @@ mod tests {
         .expect("membership command")
     }
 
+    fn recharge_command() -> CreateMembershipOrderCommand {
+        CreateMembershipOrderCommand::new(
+            "tenant-1",
+            Some("0"),
+            "user-1",
+            "201",
+            "recharge",
+            "wechat_pay",
+            "wechat_native",
+            "order-recharge",
+            "item-recharge",
+            "MB-RECHARGE",
+            "MEMBERSHIP-RECHARGE",
+            "2026-07-26T00:00:00Z",
+            "2026-07-26T00:30:00Z",
+            "idem-recharge",
+            None,
+            None,
+            Some(500),
+            None,
+            1,
+        )
+        .expect("recharge command")
+    }
+
     #[test]
     fn payment_selection_changes_transport_fingerprint_not_purchase_intent() {
         let wechat = command("wechat_pay", "wechat_native");
@@ -111,6 +141,37 @@ mod tests {
         assert_eq!(
             membership_purchase_intent_key(&wechat, "sku-1", "6800", "CNY", 30),
             membership_purchase_intent_key(&alipay, "sku-1", "6800", "CNY", 30)
+        );
+    }
+
+    #[test]
+    fn ordinary_purchase_keeps_its_historical_transport_fingerprint() {
+        let original = command("wechat_pay", "wechat_native");
+        let mut expanded = original.clone();
+        expanded.quantity = 5;
+        assert_eq!(
+            membership_order_request_fingerprint(&original),
+            membership_order_request_fingerprint(&expanded)
+        );
+    }
+
+    #[test]
+    fn recharge_idempotency_replay_requires_the_same_server_grant_rule() {
+        let original = recharge_command();
+        let persisted = membership_order_request_fingerprint(&original);
+        ensure_membership_request_fingerprint_matches(&persisted, &persisted)
+            .expect("identical replay");
+
+        let mut changed = original.clone();
+        changed.grant_quantity = Some(501);
+        assert!(ensure_membership_request_fingerprint_matches(
+            &persisted,
+            &membership_order_request_fingerprint(&changed)
+        )
+        .is_err());
+        assert_ne!(
+            membership_purchase_intent_key(&original, "sku-recharge", "9900", "CNY", 0),
+            membership_purchase_intent_key(&changed, "sku-recharge", "9900", "CNY", 0)
         );
     }
 }

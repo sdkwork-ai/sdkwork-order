@@ -44,7 +44,7 @@ pub(crate) fn membership_purchase_snapshot(
         ));
     }
     if action == "recharge" {
-        // 订阅期额度充值：不依赖目录套餐，数量必填
+        // 订阅期额度充值：创建订单时已按服务端套餐权益校验，结算数量必填
         let grant_quantity = value
             .get("grantQuantity")
             .and_then(json_positive_i64)

@@ -127,6 +127,7 @@ struct OrderSummaryResponse {
     status_name: String,
     subject: String,
     total_amount: String,
+    currency_code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     paid_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1020,6 +1021,7 @@ fn map_order_summary(value: OrderOwnerSummary) -> OrderSummaryResponse {
         status_name: format_order_status_name(&value.status),
         subject: value.subject,
         total_amount: value.total_amount.as_str().to_owned(),
+        currency_code: value.currency_code,
         paid_amount: value.paid_amount.map(|amount| amount.as_str().to_owned()),
         discount_amount: value
             .discount_amount

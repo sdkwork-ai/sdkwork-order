@@ -71,7 +71,8 @@ struct CreateMembershipOrderRequest {
     source: Option<String>,
     /// 订阅期额度充值数量（仅 action=recharge）。
     grant_quantity: Option<i64>,
-    /// 订阅期额度充值金额（仅 action=recharge，货币金额字符串）。
+    /// Deprecated client amount. Recharge pricing is resolved from the
+    /// server-owned membership package; supplying this field is rejected.
     amount: Option<String>,
     /// 席位数量：团队/组织套餐按席位计价（`price_unit='seat'`），默认 1。
     /// wire 为 int64 十进制字符串，同时兼容进程内客户端直接传数字。
@@ -238,33 +239,24 @@ async fn create_membership_order(
         Ok(value) => value,
         Err(message) => return validation(ctx, message),
     };
-    // 订阅期额度充值：数量与金额必填；非充值动作不得携带充值字段
-    let package_id = if is_recharge {
+    // 充值也必须是服务端目录中的真实套餐；价格与额度规则由仓储层解析。
+    let package_id = match validate_package_id(request.package_id()) {
+        Ok(value) => value,
+        Err(message) => return validation(ctx, message),
+    };
+    if is_recharge {
         if request.grant_quantity().unwrap_or(0) <= 0 {
             return validation(
                 ctx,
                 "grantQuantity must be a positive integer for membership quota recharge",
             );
         }
-        if !is_positive_money_text(request.amount()) {
-            return validation(
-                ctx,
-                "amount must be a positive money value for membership quota recharge",
-            );
-        }
-        MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID.to_owned()
-    } else {
-        if request.grant_quantity().is_some() || request.amount().is_some() {
-            return validation(
-                ctx,
-                "grantQuantity and amount are only valid for membership quota recharge",
-            );
-        }
-        match validate_package_id(request.package_id()) {
-            Ok(value) => value,
-            Err(message) => return validation(ctx, message),
-        }
-    };
+    } else if request.grant_quantity().is_some() || request.amount().is_some() {
+        return validation(
+            ctx,
+            "grantQuantity and amount are only valid for membership quota recharge",
+        );
+    }
     let payment_product = match validate_payment_product(request.payment_product()) {
         Ok(value) => value,
         Err(message) => return validation(ctx, message),
@@ -389,9 +381,6 @@ fn validate_membership_action(value: Option<&str>) -> Result<String, String> {
     )
 }
 
-/// 订阅期额度充值的合成包标识（不依赖目录套餐）。
-const MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID: &str = "membership-quota-recharge";
-
 /// 席位数量校验：购买类动作允许 1..=10000（缺省为单席位）；充值是额度包，
 /// 不按席位售卖，显式传 quantity 一律视为校验错误。
 ///
@@ -414,16 +403,6 @@ fn validate_membership_quantity(value: Option<i64>, is_recharge: bool) -> Result
         ));
     }
     Ok(quantity)
-}
-
-/// 轻量金额正数校验（命令层为权威校验）。
-fn is_positive_money_text(value: Option<&str>) -> bool {
-    let raw = value.unwrap_or_default().trim();
-    !raw.is_empty()
-        && raw
-            .parse::<f64>()
-            .map(|parsed| parsed > 0.0)
-            .unwrap_or(false)
 }
 
 fn validate_payment_product(value: Option<&str>) -> Result<String, String> {

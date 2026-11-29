@@ -560,10 +560,54 @@ async fn retry_after_failed_refund_uses_a_new_hold_identity() {
     assert_eq!(commands[3].resource_id, "account-hold-2");
 }
 
+#[tokio::test]
+async fn entitlement_refund_is_rejected_before_hold_or_provider_submission() {
+    for subject in ["membership", "subscription"] {
+        let store = Arc::new(MockAccountValueRequestStore::default());
+        let ledger = Arc::new(MockAccountValueLedgerPort::default());
+        let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+        let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+        store.seed(request_view(
+            "refund-entitlement",
+            Some("order-entitlement"),
+            AccountValueOrderSubject::RefundRequest,
+            AccountValueAssetCode::Cash,
+            "9900",
+            "CNY",
+            "requested",
+        ));
+        store.original_subjects.lock().expect("subjects lock").insert(
+            "order-entitlement".to_owned(),
+            subject.to_owned(),
+        );
+
+        let error = execute_account_value_request_review(
+            store.as_ref(),
+            ledger.as_ref(),
+            refunds.as_ref(),
+            payouts.as_ref(),
+            &NoopPhysicalInventoryPort,
+            review_command(
+                AccountValueOrderSubject::RefundRequest,
+                "refund-entitlement",
+                AccountValueRequestReviewAction::Approve,
+            ),
+        )
+        .await
+        .expect_err("entitlement refund must fail closed");
+
+        assert_eq!(error.code(), "unsupported-capability");
+        assert!(refunds.requests().is_empty());
+        assert!(ledger.commands().is_empty());
+        assert!(store.status_commands().is_empty());
+    }
+}
+
 #[derive(Default)]
 struct MockAccountValueRequestStore {
     requests: Mutex<HashMap<String, AccountValueRequestView>>,
     status_commands: Mutex<Vec<AccountValueRequestStatusCommand>>,
+    original_subjects: Mutex<HashMap<String, String>>,
 }
 
 impl MockAccountValueRequestStore {
@@ -580,6 +624,22 @@ impl MockAccountValueRequestStore {
 }
 
 impl AccountValueRequestExecutionStore for MockAccountValueRequestStore {
+    fn load_original_order_subject<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, String> {
+        let subject = self
+            .original_subjects
+            .lock()
+            .expect("subjects lock")
+            .get(order_id)
+            .cloned()
+            .unwrap_or_else(|| "token_bank_recharge".to_owned());
+        Box::pin(async move { Ok(subject) })
+    }
+
     fn load_account_value_request_for_execution<'a>(
         &'a self,
         command: &'a ReviewAccountValueRequestCommand,

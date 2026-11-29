@@ -24,9 +24,9 @@ use sdkwork_order_service::{
     PaymentNotifyVerifyFuture, PaymentNotifyVerifyPort, PointsRechargeCreditOutcome,
     PointsRechargeCreditRequest, PointsRechargeFulfillmentContext, PointsRechargeFulfillmentFuture,
     PointsRechargeFulfillmentStore, UnavailablePhysicalGoodsFulfillmentPort,
-    UnavailableVirtualGoodsFulfillmentPort,
-    PAYMENT_NOTIFY_STATUS_ACCEPTED, PAYMENT_NOTIFY_STATUS_ORDER_FAILURE_MARKED,
-    PAYMENT_NOTIFY_STATUS_SETTLED, PAYMENT_NOTIFY_STATUS_UNMAPPED,
+    UnavailableVirtualGoodsFulfillmentPort, PAYMENT_NOTIFY_STATUS_ACCEPTED,
+    PAYMENT_NOTIFY_STATUS_ORDER_FAILURE_MARKED, PAYMENT_NOTIFY_STATUS_SETTLED,
+    PAYMENT_NOTIFY_STATUS_UNMAPPED,
 };
 
 fn notify_attempt(order_id: &str) -> PaymentNotifyAttemptContext {
@@ -126,6 +126,7 @@ struct MockOwnerOrderPaymentStateStore {
     succeeded_calls: Mutex<u32>,
     failed_calls: Mutex<u32>,
     failed_statuses: Mutex<Vec<String>>,
+    promotion_retries: Mutex<Vec<String>>,
     /// When set, mark_owner_order_payment_succeeded reports a preserved
     /// terminal order (e.g. cancelled from an earlier failure notify).
     terminal_preserved: bool,
@@ -143,9 +144,25 @@ impl MockOwnerOrderPaymentStateStore {
     fn failed_statuses(&self) -> Vec<String> {
         self.failed_statuses.lock().expect("failed lock").clone()
     }
+
+    fn promotion_retries(&self) -> Vec<String> {
+        self.promotion_retries.lock().expect("retry lock").clone()
+    }
 }
 
 impl OwnerOrderPaymentStatePort for MockOwnerOrderPaymentStateStore {
+    fn enqueue_promotion_discount_retry<'a>(
+        &'a self,
+        attempt: &'a OrderPaymentSettlementAttempt,
+        _error: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        self.promotion_retries
+            .lock()
+            .expect("retry lock")
+            .push(attempt.order_id.clone());
+        Box::pin(async { Ok(()) })
+    }
+
     fn mark_owner_order_payment_succeeded<'a>(
         &'a self,
         _attempt: &'a OrderPaymentSettlementAttempt,
@@ -211,6 +228,7 @@ fn success_event(provider_code: &str) -> PaymentNotifyEvent {
         event_type: Some("payment.succeeded".to_owned()),
         out_trade_no: Some("trade-order-1".to_owned()),
         payment_status: Some("success".to_owned()),
+        converged_attempt: false,
         payload: serde_json::json!({}),
         tenant_id: Some("tenant-1".to_owned()),
         organization_id: Some("org-1".to_owned()),
@@ -218,7 +236,10 @@ fn success_event(provider_code: &str) -> PaymentNotifyEvent {
 }
 
 #[tokio::test]
-async fn succeeded_notify_settles_the_order_through_the_building_block() {
+async fn succeeded_notify_retries_fulfillment_after_paid_crash_window() {
+    // MockOwnerOrderPaymentStateStore returns `paid` with
+    // terminal_order_preserved=false, modelling a crash after the payment/order
+    // transaction committed but before fulfillment dispatched.
     let verify = MockNotifyVerifyPort {
         event: success_event("alipay"),
     };
@@ -270,6 +291,67 @@ async fn succeeded_notify_settles_the_order_through_the_building_block() {
     assert_eq!(1, payment_store.confirm_calls());
     assert_eq!(1, order_state_store.succeeded_calls());
     assert_eq!(0, order_state_store.failed_calls());
+}
+
+struct FailingPromotionDiscountPort;
+
+impl sdkwork_order_service::PromotionDiscountPort for FailingPromotionDiscountPort {
+    fn apply_discount<'a>(
+        &'a self,
+        _request: sdkwork_order_service::PromotionDiscountRequest,
+    ) -> sdkwork_order_service::PromotionDiscountFuture<'a, sdkwork_order_service::PromotionDiscountOutcome> {
+        Box::pin(async { Err(CommerceServiceError::provider_unavailable("promotion unavailable")) })
+    }
+
+    fn settle_discounts<'a>(
+        &'a self,
+        _request: sdkwork_order_service::PromotionDiscountSettlementRequest,
+    ) -> sdkwork_order_service::PromotionDiscountFuture<'a, usize> {
+        Box::pin(async { Err(CommerceServiceError::provider_unavailable("promotion unavailable")) })
+    }
+
+    fn release_discounts<'a>(
+        &'a self,
+        _request: sdkwork_order_service::PromotionDiscountSettlementRequest,
+    ) -> sdkwork_order_service::PromotionDiscountFuture<'a, usize> {
+        Box::pin(async { Ok(0) })
+    }
+}
+
+#[tokio::test]
+async fn promotion_settlement_failure_is_persisted_for_retry() {
+    let verify = MockNotifyVerifyPort { event: success_event("alipay") };
+    let ingest = MockNotifyIngestPort {
+        outcome: PaymentNotifyIngestOutcome {
+            webhook_event_id: "webhook-promotion-retry".to_owned(),
+            replayed: false,
+            applied_status: Some("succeeded".to_owned()),
+            applied: true,
+            attempt: Some(notify_attempt("order-promotion-retry")),
+        },
+        received: Mutex::new(Vec::new()),
+    };
+    let context = MockNotifyOrderContextPort {
+        context: Some(PaymentNotifyOrderContext { subject: "virtual_goods".to_owned(), membership_purchase: None }),
+    };
+    let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
+    let order_state_store = Arc::new(MockOwnerOrderPaymentStateStore::default());
+    let mut ports = settlement_ports(payment_store.as_ref(), order_state_store.as_ref());
+    ports.promotion_discount_port = &FailingPromotionDiscountPort;
+    let outcome = process_payment_notify(
+        &verify,
+        &ingest,
+        &context,
+        ports,
+        sdkwork_order_service::default_payment_notify_handler_registry().as_ref(),
+        "alipay",
+        &[],
+        b"{}",
+    )
+    .await
+    .expect("payment remains settled while promotion retry is persisted");
+    assert_eq!(PAYMENT_NOTIFY_STATUS_SETTLED, outcome.status);
+    assert_eq!(vec!["order-promotion-retry".to_owned()], order_state_store.promotion_retries());
 }
 
 #[tokio::test]

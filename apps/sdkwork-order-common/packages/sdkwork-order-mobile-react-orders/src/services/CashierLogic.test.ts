@@ -85,9 +85,11 @@ describe("resolveCashierWireMethod", () => {
     expect(resolveCashierWireMethod("browser", "wechat_pay", false, false)).toBe("wechat_pay");
   });
 
-  it("uses wechat_jsapi inside WeChat once the payer openid is known", () => {
-    expect(resolveCashierWireMethod("wechat", "wechat_pay", true)).toBe("wechat_jsapi");
-    expect(resolveCashierWireMethod("wechat", "wechat_pay", false)).toBe("wechat_pay");
+  it("uses wechat_jsapi only inside the mobile WeChat webview", () => {
+    expect(resolveCashierWireMethod("wechat", "wechat_pay", true, true)).toBe("wechat_jsapi");
+    expect(resolveCashierWireMethod("wechat", "wechat_pay", false, true)).toBe("wechat_pay");
+    // WeChat on a desktop has no payment bridge: keep the scannable trade.
+    expect(resolveCashierWireMethod("wechat", "wechat_pay", true, false)).toBe("wechat_pay");
   });
 
   it("uses alipay_wap inside the Alipay app", () => {

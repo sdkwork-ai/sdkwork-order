@@ -49,7 +49,6 @@ export type OrderPaymentMethod =
 export const ORDER_PAYMENT_METHODS: readonly OrderPaymentMethod[] = [
   "wechat_pay",
   "alipay",
-  "balance",
 ];
 
 /**
@@ -79,7 +78,6 @@ export const ORDER_PAYMENT_METHODS_OVERSEAS: readonly OrderPaymentMethod[] = [
   "stripe_card",
   "wechat_pay",
   "alipay",
-  "balance",
 ];
 
 /**
@@ -92,6 +90,10 @@ export const ORDER_PAYMENT_WIRE_METHODS: readonly OrderPaymentMethod[] = [
   "wechat_h5",
   "wechat_jsapi",
   "alipay_wap",
+  // Not offered by the default matrix (this deployment has no balance adapter),
+  // but a host that mounts the account balance capability can inject it through
+  // `configureOrderMobileRuntime({ paymentMethodsForEnvironment })`.
+  "balance",
 ];
 
 /**
@@ -99,7 +101,9 @@ export const ORDER_PAYMENT_WIRE_METHODS: readonly OrderPaymentMethod[] = [
  * deployment region:
  * - Alipay app webview: Alipay only (WAP redirect in-app).
  * - WeChat app webview: WeChat only (JSAPI via OAuth).
- * - Browser (CN deployment): WeChat/Alipay scan + balance.
+ * - Browser (CN deployment): WeChat/Alipay scan. `balance` is not offered by
+ *   default because this deployment has no balance adapter; a host that mounts
+ *   the account balance capability injects it through the runtime override.
  * - Browser (overseas deployment): the channels configured by the host
  *   deployment (injected through `configureOrderMobileRuntime`); defaults
  *   to the CN channels, which are the only wire methods the order backend
@@ -583,7 +587,8 @@ export class OrderService {
       ...(facets.scene ? { scene: facets.scene as never } : {}),
       ...(tags.length > 0 ? { tags: [...tags], tagMatch: facets.tagMatch ?? "any" } : {}),
     });
-    return (page.items ?? []).map((item) => mapOrderSummary(item as Record<string, unknown>));
+    return (page.items ?? []).map((item) =>
+      mapOrderSummary(item as unknown as Record<string, unknown>));
   }
 
   static async getOrderById(orderId: string): Promise<Order | null> {

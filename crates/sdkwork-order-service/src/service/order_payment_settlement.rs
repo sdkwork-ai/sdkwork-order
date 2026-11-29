@@ -310,8 +310,12 @@ pub async fn settle_owner_order_after_payment_success_with_registry(
             target = "order.settlement",
             order_id = %attempt.order_id,
             error = ?error,
-            "failed to settle the order promotion discount after payment"
+            "failed to settle the order promotion discount after payment; persisting retry"
         );
+        ports
+            .order_state_store
+            .enqueue_promotion_discount_retry(attempt, &error.message())
+            .await?;
     }
 
     Ok(OwnerOrderSettlementOutcome {

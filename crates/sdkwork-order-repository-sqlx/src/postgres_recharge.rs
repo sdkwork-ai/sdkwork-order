@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use sdkwork_contract_service::{CommerceMoney, CommercePaymentStatus, CommerceServiceError};
 use sdkwork_order_service::{
     AccountValueAssetCode, AccountValueFulfillmentContext, AccountValueFulfillmentStore,
-    AccountValueOrderSubject, AccountValueRechargePricing, CheckoutStatusQuery, CheckoutStatusSnapshot, CouponRedemptionBenefit,
-    CouponSubscriptionPeriod, CreatePointsRechargeOrderCommand, CreatePointsRechargeOrderOutcome,
+    AccountValueOrderSubject, AccountValueRechargePricing, CheckoutStatusQuery,
+    CheckoutStatusSnapshot, CouponRedemptionBenefit, CouponSubscriptionPeriod,
+    CreatePointsRechargeOrderCommand, CreatePointsRechargeOrderOutcome,
     FulfillAccountValueOrderCommand, FulfillAccountValueOrderOutcome,
     FulfillPointsRechargeOrderCommand, FulfillPointsRechargeOrderOutcome,
     MarkPointsRechargePaymentSucceededCommand, PointsRechargeFulfillmentContext,
@@ -723,12 +724,9 @@ impl PostgresCommerceRechargeStore {
                     .begin()
                     .await
                     .map_err(|error| store_error("failed to begin recharge pricing", error))?;
-                let settings = load_recharge_settings_for_transaction(
-                    &mut tx,
-                    tenant_id,
-                    organization_id,
-                )
-                .await?;
+                let settings =
+                    load_recharge_settings_for_transaction(&mut tx, tenant_id, organization_id)
+                        .await?;
                 let pack = match package_id.map(str::trim).filter(|value| !value.is_empty()) {
                     Some(package_id) => Some(
                         load_recharge_package_for_pricing(
@@ -756,9 +754,9 @@ impl PostgresCommerceRechargeStore {
                         ));
                     }
                 }
-                tx.rollback().await.map_err(|error| {
-                    store_error("failed to rollback recharge pricing", error)
-                })?;
+                tx.rollback()
+                    .await
+                    .map_err(|error| store_error("failed to rollback recharge pricing", error))?;
                 let amount_major = minor_units_to_major_decimal(amount.as_str())?;
                 let bonus_points = pack.map(|item| item.bonus_points).unwrap_or(0);
                 let credited_micro =
@@ -808,7 +806,9 @@ impl PostgresCommerceRechargeStore {
                     6,
                     DecimalRounding::Floor,
                 )
-                .map_err(|_| CommerceServiceError::storage("account value package grant overflow"))?;
+                .map_err(|_| {
+                    CommerceServiceError::storage("account value package grant overflow")
+                })?;
                 let grant_amount = CommerceMoney::new(&total)
                     .map_err(|error| CommerceServiceError::storage(error.to_string()))?;
                 Ok(AccountValueRechargePricing {
@@ -944,7 +944,8 @@ impl PostgresCommerceRechargeStore {
             .map(|row| map_checkout_status(row, cashier_base_url.as_deref()))
             .transpose()?;
         if let Some(snapshot) = snapshot.as_mut() {
-            self.fill_account_value_checkout_grant(snapshot, &query).await;
+            self.fill_account_value_checkout_grant(snapshot, &query)
+                .await;
         }
         Ok(snapshot)
     }
@@ -1275,6 +1276,155 @@ impl PostgresCommerceRechargeStore {
         Ok(())
     }
 
+    pub async fn mark_account_value_credit_started(
+        &self,
+        command: &FulfillAccountValueOrderCommand,
+        _context: &AccountValueFulfillmentContext,
+    ) -> Result<(), CommerceServiceError> {
+        let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+        let updated = sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_status = 'credit_started', updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+              AND LOWER(COALESCE(fulfillment_status, '')) = 'processing'
+            "#,
+        )
+        .bind(current_query_timestamp())
+        .bind(&command.tenant_id)
+        .bind(&organization_id)
+        .bind(&command.owner_user_id)
+        .bind(&command.order_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to persist account value credit intent", error))?;
+        if updated.rows_affected() == 0 {
+            let current = self
+                .load_account_value_fulfillment_context(command)
+                .await?
+                .ok_or_else(|| CommerceServiceError::not_found("account value order was not found"))?;
+            if current.fulfillment_status != "credit_started"
+                && current.fulfillment_status != "processing_membership_granted"
+            {
+                return Err(CommerceServiceError::conflict(
+                    "account value credit intent could not be persisted",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn claim_account_value_credit_compensation(
+        &self,
+        command: &FulfillAccountValueOrderCommand,
+        _context: &AccountValueFulfillmentContext,
+    ) -> Result<AccountValueCreditCompensationClaim, CommerceServiceError> {
+        let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+        let updated = sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_status = 'compensating', updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+              AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
+            "#,
+        )
+        .bind(current_query_timestamp())
+        .bind(&command.tenant_id)
+        .bind(&organization_id)
+        .bind(&command.owner_user_id)
+        .bind(&command.order_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to claim account value compensation", error))?;
+        if updated.rows_affected() == 1 {
+            return Ok(AccountValueCreditCompensationClaim::Claimed);
+        }
+        let current = self
+            .load_account_value_fulfillment_context(command)
+            .await?
+            .ok_or_else(|| CommerceServiceError::not_found("account value order was not found"))?;
+        if current.already_fulfilled() {
+            Ok(AccountValueCreditCompensationClaim::AlreadyFulfilled)
+        } else {
+            Ok(AccountValueCreditCompensationClaim::InProgress)
+        }
+    }
+
+    pub async fn mark_account_value_credit_compensated(
+        &self,
+        command: &FulfillAccountValueOrderCommand,
+        _context: &AccountValueFulfillmentContext,
+    ) -> Result<(), CommerceServiceError> {
+        let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+        let updated = sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_status = 'failed', updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+              AND LOWER(COALESCE(fulfillment_status, '')) = 'compensating'
+            "#,
+        )
+        .bind(current_query_timestamp())
+        .bind(&command.tenant_id)
+        .bind(&organization_id)
+        .bind(&command.owner_user_id)
+        .bind(&command.order_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to persist account value compensation", error))?;
+        if updated.rows_affected() != 1 {
+            return Err(CommerceServiceError::conflict(
+                "account value compensation completion could not be recorded",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn mark_coupon_subscription_remote_fulfilled(
+        &self,
+        command: &FulfillAccountValueOrderCommand,
+        _context: &AccountValueFulfillmentContext,
+    ) -> Result<(), CommerceServiceError> {
+        let updated = sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_status = 'processing_membership_granted',
+                updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND organization_id IS NOT DISTINCT FROM CAST($3 AS TEXT)
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+              AND subject = 'coupon_recharge'
+              AND LOWER(COALESCE(fulfillment_status, '')) IN (
+                  'processing', 'processing_membership_granted'
+              )
+            "#,
+        )
+        .bind(current_query_timestamp())
+        .bind(&command.tenant_id)
+        .bind(command.organization_id.as_deref())
+        .bind(&command.owner_user_id)
+        .bind(&command.order_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to persist membership grant stage", error))?;
+        if updated.rows_affected() != 1 {
+            return Err(CommerceServiceError::conflict(
+                "coupon subscription membership grant stage could not be recorded",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn release_account_value_fulfillment_reservation(
         &self,
         command: &FulfillAccountValueOrderCommand,
@@ -1442,7 +1592,9 @@ impl PostgresCommerceRechargeStore {
                 'account_recharge_package',
                 'coupon_recharge'
               )
-              AND LOWER(COALESCE(fulfillment_status, '')) NOT IN ('fulfilled', 'completed')
+              AND LOWER(COALESCE(fulfillment_status, '')) IN (
+                  'processing', 'credit_started', 'processing_membership_granted'
+              )
             "#,
         )
         .bind(&now)
@@ -2351,7 +2503,8 @@ fn checkout_status_label(
     payment_status: &str,
     payment_attempt_status: &str,
     recharge_status: &str,
-) -> &'static str {    if order_status == "refunded" {
+) -> &'static str {
+    if order_status == "refunded" {
         "refunded"
     } else if order_status == "refunding" {
         "refunding"
@@ -3039,6 +3192,17 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
         })
     }
 
+    fn mark_coupon_subscription_remote_fulfilled<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async move {
+            self.mark_coupon_subscription_remote_fulfilled(command, context)
+                .await
+        })
+    }
+
     fn release_account_value_fulfillment_reservation<'a>(
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
@@ -3063,6 +3227,356 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
     }
 }
 
+/// PostgreSQL adapter for refund reversal of paid points, cash, Token Bank and
+/// coupon asset grants. Membership subscriptions fail loudly: the membership
+/// domain currently exposes no revoke/compensation command.
+pub struct PostgresRefundAssetReversalStore {
+    pool: PgPool,
+    ledger: std::sync::Arc<dyn sdkwork_order_service::AccountValueLedgerPort>,
+}
+
+impl PostgresRefundAssetReversalStore {
+    pub fn new(
+        pool: PgPool,
+        ledger: std::sync::Arc<dyn sdkwork_order_service::AccountValueLedgerPort>,
+    ) -> Self {
+        Self { pool, ledger }
+    }
+}
+
+impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetReversalStore {
+    fn reverse_paid_order_assets<'a>(
+        &'a self,
+        ctx: &'a sdkwork_order_service::RefundNotifyContext,
+        attempt: &'a sdkwork_order_service::PaymentNotifyAttemptContext,
+    ) -> sdkwork_order_service::RefundNotifyHandlerFuture<'a> {
+        Box::pin(async move {
+            use sdkwork_order_service::{
+                AccountValueLedgerCommand, FulfillAccountValueOrderCommand,
+                FulfillPointsRechargeOrderCommand,
+            };
+            let fulfillment_store = PostgresCommerceRechargeStore::new(self.pool.clone());
+            let organization_id = normalize_organization_scope(attempt.organization_id.as_deref());
+            let row = sqlx::query(
+                r#"
+                SELECT o.subject, COALESCE(o.fulfillment_status, '') AS fulfillment_status,
+                       CAST(pa.amount AS TEXT) AS paid_amount
+                FROM commerce_order o
+                JOIN commerce_payment_attempt pa
+                  ON pa.tenant_id = o.tenant_id
+                 AND pa.organization_id = o.organization_id
+                 AND pa.order_id = o.id
+                 AND pa.id = $5
+                WHERE o.tenant_id = $1 AND o.organization_id = $2
+                  AND o.owner_user_id = $3 AND o.id = $4
+                "#,
+            )
+            .bind(&attempt.tenant_id)
+            .bind(&organization_id)
+            .bind(&attempt.owner_user_id)
+            .bind(&attempt.order_id)
+            .bind(&attempt.payment_attempt_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to load refund grant context", error))?
+            .ok_or_else(|| CommerceServiceError::not_found("refunded order was not found"))?;
+            let subject = row.try_get::<String, _>("subject").unwrap_or_default();
+            let fulfillment_status = row
+                .try_get::<String, _>("fulfillment_status")
+                .unwrap_or_default();
+            if matches!(subject.as_str(), "membership" | "subscription") {
+                return Err(CommerceServiceError::unsupported_capability(
+                    "membership refund reversal requires a membership-domain revoke/compensation command",
+                ));
+            }
+            if !matches!(fulfillment_status.as_str(), "fulfilled" | "completed") {
+                return Err(CommerceServiceError::conflict(
+                    "refunded order has no committed asset grant to reverse",
+                ));
+            }
+            let paid_amount = parse_refund_minor_amount(
+                &row.try_get::<String, _>("paid_amount").unwrap_or_default(),
+            )?;
+            if paid_amount <= 0 {
+                return Err(CommerceServiceError::storage(
+                    "refunded payment amount is invalid",
+                ));
+            }
+            let refund_amount = parse_refund_minor_amount(&ctx.amount)?;
+            if refund_amount <= 0 {
+                return Err(CommerceServiceError::validation(
+                    "refund amount must be positive",
+                ));
+            }
+            let (asset, grant, currency_code) = if subject == "points_recharge" {
+                let command = FulfillPointsRechargeOrderCommand {
+                    tenant_id: attempt.tenant_id.clone(),
+                    organization_id: attempt.organization_id.clone(),
+                    owner_user_id: attempt.owner_user_id.clone(),
+                    order_id: attempt.order_id.clone(),
+                    request_no: ctx.refund_no.clone(),
+                    idempotency_key: format!("refund:{}", ctx.refund_id),
+                };
+                let context = fulfillment_store
+                    .load_points_recharge_fulfillment_context(&command)
+                    .await?
+                    .ok_or_else(|| CommerceServiceError::not_found("points grant was not found"))?;
+                (
+                    AccountValueAssetCode::Points,
+                    i128::from(context.points),
+                    context.currency_code,
+                )
+            } else {
+                let command = FulfillAccountValueOrderCommand {
+                    tenant_id: attempt.tenant_id.clone(),
+                    organization_id: attempt.organization_id.clone(),
+                    owner_user_id: attempt.owner_user_id.clone(),
+                    order_id: attempt.order_id.clone(),
+                    request_no: ctx.refund_no.clone(),
+                    idempotency_key: format!("refund:{}", ctx.refund_id),
+                };
+                let context = fulfillment_store
+                    .load_account_value_fulfillment_context(&command)
+                    .await?
+                    .ok_or_else(|| {
+                        CommerceServiceError::not_found("order asset grant was not found")
+                    })?;
+                if context.target_asset == AccountValueAssetCode::Subscription {
+                    return Err(CommerceServiceError::unsupported_capability(
+                        "coupon subscription refund reversal requires a membership-domain revoke command",
+                    ));
+                }
+                (
+                    context.target_asset,
+                    parse_refund_minor_amount(context.grant_amount.as_str())?,
+                    context.asset_unit_code,
+                )
+            };
+            let (reversal_amount, already_applied) = self
+                .reserve_refund_reversal(
+                    ctx,
+                    attempt,
+                    &organization_id,
+                    grant,
+                    paid_amount,
+                    refund_amount,
+                )
+                .await?;
+            if already_applied || reversal_amount == 0 {
+                return Ok(());
+            }
+            let currency_code = if currency_code.trim().is_empty() {
+                "CNY"
+            } else {
+                &currency_code
+            };
+            let business_type = match asset {
+                AccountValueAssetCode::Points => "points_clawback",
+                AccountValueAssetCode::TokenBank => "token_bank_reversal",
+                AccountValueAssetCode::Cash => "cash_adjustment",
+                AccountValueAssetCode::Subscription => unreachable!("subscription rejected above"),
+            };
+            self.ledger
+                .apply_account_value_ledger_command(AccountValueLedgerCommand::reversal(
+                    &attempt.tenant_id,
+                    attempt.organization_id.as_deref(),
+                    &attempt.owner_user_id,
+                    asset,
+                    CommerceMoney::new(&reversal_amount.to_string())
+                        .map_err(CommerceServiceError::storage)?,
+                    currency_code,
+                    business_type,
+                    &attempt.order_id,
+                    &ctx.refund_no,
+                    &format!("order-refund-asset-reversal:{}", ctx.refund_id),
+                )?)
+                .await?;
+            sqlx::query(
+                "UPDATE commerce_order_asset_refund_reversal SET status = 'applied', applied_at = NOW() WHERE refund_id = $1 AND status = 'pending'",
+            )
+            .bind(&ctx.refund_id)
+            .execute(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to mark refund asset reversal applied", error))?;
+            Ok(())
+        })
+    }
+}
+
+impl PostgresRefundAssetReversalStore {
+    async fn reserve_refund_reversal(
+        &self,
+        ctx: &sdkwork_order_service::RefundNotifyContext,
+        attempt: &sdkwork_order_service::PaymentNotifyAttemptContext,
+        organization_id: &str,
+        grant: i128,
+        paid_amount: i128,
+        refund_amount: i128,
+    ) -> Result<(i128, bool), CommerceServiceError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| store_error("failed to begin refund reversal", error))?;
+        let locked_attempt = sqlx::query(
+            "SELECT id FROM commerce_payment_attempt WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(&attempt.tenant_id)
+        .bind(&attempt.payment_attempt_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| {
+            store_error("failed to lock payment attempt for refund reversal", error)
+        })?;
+        if locked_attempt.is_none() {
+            return Err(CommerceServiceError::not_found(
+                "payment attempt was not found",
+            ));
+        }
+        let inserted = sqlx::query(
+            r#"
+            INSERT INTO commerce_order_asset_refund_reversal
+                (refund_id, tenant_id, organization_id, order_id, payment_attempt_id, refund_amount, asset_amount)
+            VALUES ($1, $2, $3, $4, $5, $6, 0)
+            ON CONFLICT (refund_id) DO NOTHING
+            "#,
+        )
+        .bind(&ctx.refund_id)
+        .bind(&attempt.tenant_id)
+        .bind(organization_id)
+        .bind(&attempt.order_id)
+        .bind(&attempt.payment_attempt_id)
+        .bind(refund_amount.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to reserve refund reversal", error))?;
+        if inserted.rows_affected() == 0 {
+            let row = sqlx::query(
+                "SELECT CAST(asset_amount AS TEXT) AS amount, CAST(refund_amount AS TEXT) AS refund_amount, status FROM commerce_order_asset_refund_reversal WHERE refund_id = $1 AND tenant_id = $2 AND organization_id = $3 AND order_id = $4",
+            )
+            .bind(&ctx.refund_id)
+            .bind(&attempt.tenant_id)
+            .bind(organization_id)
+            .bind(&attempt.order_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| store_error("failed to load reserved refund reversal", error))?;
+            let amount =
+                parse_refund_minor_amount(&row.try_get::<String, _>("amount").unwrap_or_default())?;
+            let reserved_refund = parse_refund_minor_amount(
+                &row.try_get::<String, _>("refund_amount")
+                    .unwrap_or_default(),
+            )?;
+            if reserved_refund != refund_amount {
+                return Err(CommerceServiceError::conflict(
+                    "refund id was reused with a different amount",
+                ));
+            }
+            let applied = row.try_get::<String, _>("status").unwrap_or_default() == "applied";
+            tx.commit()
+                .await
+                .map_err(|error| store_error("failed to commit refund reversal replay", error))?;
+            return Ok((amount, applied));
+        }
+        let previous = sqlx::query(
+            r#"
+            SELECT
+                COALESCE(SUM(refund_amount), 0)::TEXT AS refund_amount,
+                COALESCE(SUM(asset_amount), 0)::TEXT AS asset_amount,
+                COUNT(*) FILTER (WHERE refund_amount IS NULL) AS legacy_count
+            FROM commerce_order_asset_refund_reversal
+            WHERE tenant_id = $1 AND organization_id = $2 AND order_id = $3 AND refund_id <> $4
+            "#,
+        )
+        .bind(&attempt.tenant_id)
+        .bind(organization_id)
+        .bind(&attempt.order_id)
+        .bind(&ctx.refund_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to total prior refund reversals", error))?;
+        if previous
+            .try_get::<i64, _>("legacy_count")
+            .unwrap_or_default()
+            > 0
+        {
+            return Err(CommerceServiceError::storage(
+                "legacy refund reversal has no refund amount and cannot be safely accumulated",
+            ));
+        }
+        let previous_refunded = parse_refund_minor_amount(
+            &previous
+                .try_get::<String, _>("refund_amount")
+                .unwrap_or_default(),
+        )?;
+        let previous_reversed = parse_refund_minor_amount(
+            &previous
+                .try_get::<String, _>("asset_amount")
+                .unwrap_or_default(),
+        )?;
+        let delta = refund_reversal_delta(
+            grant,
+            paid_amount,
+            previous_refunded,
+            previous_reversed,
+            refund_amount,
+        )?;
+        sqlx::query("UPDATE commerce_order_asset_refund_reversal SET asset_amount = $1 WHERE refund_id = $2")
+            .bind(delta.to_string())
+            .bind(&ctx.refund_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| store_error("failed to persist refund reversal amount", error))?;
+        tx.commit()
+            .await
+            .map_err(|error| store_error("failed to commit refund reversal reservation", error))?;
+        Ok((delta, false))
+    }
+}
+
+fn refund_reversal_delta(
+    grant: i128,
+    paid_amount: i128,
+    previous_refunded: i128,
+    previous_reversed: i128,
+    refund_amount: i128,
+) -> Result<i128, CommerceServiceError> {
+    if paid_amount <= 0 || refund_amount <= 0 || previous_refunded < 0 || previous_reversed < 0 {
+        return Err(CommerceServiceError::validation(
+            "refund and payment amounts must be positive",
+        ));
+    }
+    let cumulative = previous_refunded
+        .checked_add(refund_amount)
+        .ok_or_else(|| CommerceServiceError::storage("cumulative refund overflow"))?;
+    if cumulative > paid_amount {
+        return Err(CommerceServiceError::conflict(
+            "cumulative refund exceeds paid amount",
+        ));
+    }
+    let target = grant
+        .checked_mul(cumulative)
+        .ok_or_else(|| CommerceServiceError::storage("refund reversal overflow"))?
+        .checked_div(paid_amount)
+        .ok_or_else(|| CommerceServiceError::storage("refund reversal division failed"))?;
+    target
+        .checked_sub(previous_reversed)
+        .ok_or_else(|| CommerceServiceError::conflict("cumulative asset reversal decreased"))
+}
+
+fn parse_refund_minor_amount(value: &str) -> Result<i128, CommerceServiceError> {
+    let value = value.trim();
+    let normalized = value.strip_suffix(".00").unwrap_or(value);
+    if normalized.is_empty() || !normalized.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(CommerceServiceError::storage(
+            "refund amount is not an integer minor-unit amount",
+        ));
+    }
+    normalized
+        .parse::<i128>()
+        .map_err(|_| CommerceServiceError::storage("refund amount is out of range"))
+}
+
 fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
     crate::sql_store_error::map_sqlx_store_error(context, error)
 }
@@ -3070,6 +3584,27 @@ fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refund_reversal_is_proportional_and_cumulative() {
+        // 1000 points for 100 minor units: 25%, then the remaining 75%.
+        assert_eq!(
+            refund_reversal_delta(1000, 100, 0, 0, 25).expect("partial"),
+            250
+        );
+        assert_eq!(
+            refund_reversal_delta(1000, 100, 25, 250, 75).expect("remainder"),
+            750
+        );
+        assert!(refund_reversal_delta(1000, 100, 25, 250, 76).is_err());
+    }
+
+    #[test]
+    fn refund_reversal_rounding_conserves_the_full_grant() {
+        assert_eq!(refund_reversal_delta(3, 3, 0, 0, 1).expect("first"), 1);
+        assert_eq!(refund_reversal_delta(3, 3, 1, 1, 1).expect("second"), 1);
+        assert_eq!(refund_reversal_delta(3, 3, 2, 2, 1).expect("last"), 1);
+    }
 
     #[test]
     fn coupon_snapshot_preserves_cash_currency_and_defaults_legacy_rows_to_cny() {

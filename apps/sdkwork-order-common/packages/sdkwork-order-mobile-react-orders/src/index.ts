@@ -20,6 +20,7 @@ export * from "./services/CashierTypes";
 export * from "./services/PaymentEnvironment";
 export * from "./services/WechatPaymentOAuth";
 export * from "./services/WechatJsapiInvoker";
+export * from "./services/PaymentForm";
 export * from "./services/RefundTypes";
 export * from "./routes";
 

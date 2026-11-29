@@ -43,5 +43,5 @@ pub use postgres_cart::PostgresCartStore;
 pub use postgres_demand_claim::PostgresDemandClaimRepository;
 pub use postgres_membership_order::PostgresCommerceMembershipOrderStore;
 pub use postgres_order::PostgresCommerceOrderStore;
-pub use postgres_recharge::PostgresCommerceRechargeStore;
+pub use postgres_recharge::{PostgresCommerceRechargeStore, PostgresRefundAssetReversalStore};
 pub use postgres_refund_request_settlement::PostgresRefundRequestSettlementStore;

@@ -5,6 +5,8 @@ export interface OrderSummary {
   statusName: string;
   subject: string;
   totalAmount: string;
+  /** ISO-4217 currency code for all order amounts, which are integer minor units. */
+  currencyCode: string;
   paidAmount?: string;
   discountAmount?: string;
   quantity: string;

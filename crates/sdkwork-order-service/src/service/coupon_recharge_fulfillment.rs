@@ -286,19 +286,17 @@ where
                     return Err(CouponFulfillmentError::BenefitDelivery(error));
                 }
             };
+            // The membership module has committed the grant. Persist this
+            // stage before touching local state; a crash or local commit error
+            // must not look like a pre-grant reservation on replay.
+            store
+                .mark_coupon_subscription_remote_fulfilled(&command, &context)
+                .await
+                .map_err(CouponFulfillmentError::BenefitDelivery)?;
             let committed = store
-                .commit_account_value_fulfillment(command.clone(), &context)
-                .await;
-            let committed = match committed {
-                Ok(value) => value,
-                Err(error) => {
-                    store
-                        .release_account_value_fulfillment_reservation(&command, &context)
-                        .await
-                        .map_err(CouponFulfillmentError::BenefitDelivery)?;
-                    return Err(CouponFulfillmentError::BenefitDelivery(error));
-                }
-            };
+                .commit_account_value_fulfillment(command, &context)
+                .await
+                .map_err(CouponFulfillmentError::BenefitDelivery)?;
             Ok(CouponFulfillmentOutcome {
                 order_id: committed.order_id,
                 order_no: committed.order_no,

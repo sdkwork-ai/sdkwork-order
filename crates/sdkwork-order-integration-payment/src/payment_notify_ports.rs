@@ -33,11 +33,13 @@ use sdkwork_payment_providers::{
     ProviderCredentialBundle,
 };
 use sdkwork_payment_repository_sqlx::{
-    ingest_provider_refund_webhook_postgres, ingest_provider_webhook_postgres,
-    list_active_provider_accounts_postgres, load_active_provider_account_by_merchant_id_postgres,
-    load_active_provider_account_postgres, load_webhook_attempt_context_by_out_trade_no_postgres,
-    provider_account_binding, record_rejected_provider_webhook_postgres,
-    IngestProviderWebhookCommand, PaymentProviderAccountRecord, PaymentWebhookAttemptContext,
+    ingest_internal_converged_provider_webhook_postgres,
+    ingest_internal_synthetic_provider_webhook_postgres, ingest_provider_refund_webhook_postgres,
+    ingest_provider_webhook_postgres, list_active_provider_accounts_postgres,
+    load_active_provider_account_by_merchant_id_postgres, load_active_provider_account_postgres,
+    load_webhook_attempt_context_by_out_trade_no_postgres, provider_account_binding,
+    record_rejected_provider_webhook_postgres, IngestProviderWebhookCommand,
+    PaymentProviderAccountRecord, PaymentWebhookAttemptContext,
 };
 use sqlx::PgPool;
 
@@ -197,6 +199,7 @@ impl PaymentNotifyVerifyPort for StorePaymentNotifyPorts {
                     .scope
                     .as_ref()
                     .and_then(|scope| scope.organization_id.clone()),
+                converged_attempt: false,
             })
         })
     }
@@ -209,20 +212,25 @@ impl PaymentNotifyIngestPort for StorePaymentNotifyPorts {
     ) -> sdkwork_order_service::PaymentNotifyIngestFuture<'a> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let outcome = ingest_provider_webhook_postgres(
-                &pool,
-                IngestProviderWebhookCommand {
-                    provider_code: event.provider_code,
-                    provider_event_id: event.provider_event_id.unwrap_or_default(),
-                    event_type: event.event_type,
-                    out_trade_no: event.out_trade_no,
-                    payment_status: event.payment_status,
-                    payload: event.payload,
-                    tenant_id: event.tenant_id,
-                    organization_id: event.organization_id,
-                },
-            )
-            .await?;
+            let command = IngestProviderWebhookCommand {
+                provider_code: event.provider_code,
+                provider_event_id: event.provider_event_id.unwrap_or_default(),
+                event_type: event.event_type,
+                out_trade_no: event.out_trade_no,
+                payment_status: event.payment_status,
+                payload: event.payload,
+                tenant_id: event.tenant_id,
+                organization_id: event.organization_id,
+            };
+            let outcome = if event.converged_attempt {
+                ingest_internal_converged_provider_webhook_postgres(&pool, command).await?
+            } else if command.provider_code.trim().eq_ignore_ascii_case("sandbox") {
+                // Sandbox has no signed provider amount fact; its simulations
+                // remain on the existing authenticated synthetic boundary.
+                ingest_internal_synthetic_provider_webhook_postgres(&pool, command).await?
+            } else {
+                ingest_provider_webhook_postgres(&pool, command).await?
+            };
             Ok(PaymentNotifyIngestOutcome {
                 webhook_event_id: outcome.webhook_event_id,
                 replayed: outcome.replayed,

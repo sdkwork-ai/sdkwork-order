@@ -9,6 +9,7 @@ import {
   OrderService,
   paymentMethodsForEnvironment,
   resetOrderMobileRuntime,
+  resolveAvailablePaymentMethods,
   toOrderListStatusWire,
   toOrderStatusWire,
 } from "./OrderService";
@@ -806,11 +807,25 @@ describe("paymentMethodsForEnvironment", () => {
     expect(paymentMethodsForEnvironment("wechat")).toEqual(["wechat_pay"]);
   });
 
-  it("offers the full list in a browser", () => {
+  it("offers the wire methods this deployment can actually settle in a browser", () => {
+    // No balance adapter is mounted in this deployment; showing it would be a
+    // guaranteed provider_unavailable failure.
     expect(paymentMethodsForEnvironment("browser")).toEqual([
+      "wechat_pay",
+      "alipay",
+    ]);
+  });
+
+  it("lets a host that mounted the balance capability add it back", () => {
+    configureOrderMobileRuntime({
+      client: createMockClient() as unknown as SdkworkAppClient,
+      paymentMethodsForEnvironment: () => ["wechat_pay", "alipay", "balance"],
+    });
+    expect(resolveAvailablePaymentMethods("browser", "cn")).toEqual([
       "wechat_pay",
       "alipay",
       "balance",
     ]);
+    resetOrderMobileRuntime();
   });
 });

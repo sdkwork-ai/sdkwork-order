@@ -160,7 +160,7 @@ async fn run_compensation_pass(
     // settled/released and their request terminalized from the webhook/
     // compensation outcome, with the same idempotency keys as the
     // synchronous execution path.
-    let refund_registry = sdkwork_order_service::refund_notify_handler_registry_with(
+    let refund_registry = sdkwork_order_service::refund_notify_handler_registry_with_asset_reversal(
         std::sync::Arc::new(
             sdkwork_order_repository_sqlx::PostgresRefundRequestSettlementStore::new(pool.clone()),
         ),
@@ -169,6 +169,12 @@ async fn run_compensation_pass(
         Some(std::sync::Arc::new(PostgresCommerceRechargeStore::new(
             pool.clone(),
         ))),
+        std::sync::Arc::new(
+            sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
+                pool.clone(),
+                account_value_ledger_port.clone(),
+            ),
+        ),
     );
     let summary = run_payment_compensation_pass_with_registries(
         pool,
@@ -180,6 +186,7 @@ async fn run_compensation_pass(
     )
     .await
     .map_err(|error| format!("payment compensation pass failed: {error:?}"))?;
+    run_promotion_discount_retries(&orders, promotion_discount_port.as_ref()).await?;
     tracing::info!(
         target = "order.payment_compensation",
         claimed_payment_attempts = summary.claimed_payment_attempts,
@@ -194,6 +201,58 @@ async fn run_compensation_pass(
         errors = summary.errors,
         "payment compensation pass finished"
     );
+    Ok(())
+}
+
+async fn run_promotion_discount_retries(
+    orders: &PostgresCommerceOrderStore,
+    promotion: &dyn sdkwork_order_service::PromotionDiscountPort,
+) -> Result<(), String> {
+    use sdkwork_order_service::{OwnerOrderPaymentStatePort, PromotionDiscountSettlementRequest};
+    let now = sdkwork_utils_rust::datetime::now();
+    let lease_until = sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() + 600);
+    let tasks = orders
+        .claim_due_promotion_discount_retries(
+            &sdkwork_utils_rust::datetime::format_datetime(now, None),
+            &lease_until,
+            100,
+        )
+        .await
+        .map_err(|error| format!("failed to claim promotion settlement retries: {error:?}"))?;
+    for task in tasks {
+        let result = promotion
+            .settle_discounts(PromotionDiscountSettlementRequest {
+                tenant_id: task.attempt.tenant_id.clone(),
+                organization_id: task.attempt.organization_id.clone(),
+                order_id: task.attempt.order_id.clone(),
+            })
+            .await;
+        let (next_attempt_at, error) = match result {
+            Ok(_) => (None, None),
+            Err(error) => {
+                let delay = 60_i64
+                    .saturating_mul(1_i64 << task.attempts.clamp(0, 6))
+                    .min(3600);
+                (
+                    Some(sdkwork_utils_rust::datetime::format_unix_timestamp(
+                        now.timestamp() + delay,
+                    )),
+                    Some(error.message().to_owned()),
+                )
+            }
+        };
+        orders
+            .complete_promotion_discount_retry(
+                &task.attempt.tenant_id,
+                task.attempt.organization_id.as_deref(),
+                &task.attempt.order_id,
+                &task.next_attempt_at,
+                next_attempt_at.as_deref(),
+                error.as_deref(),
+            )
+            .await
+            .map_err(|error| format!("failed to complete promotion settlement retry: {error:?}"))?;
+    }
     Ok(())
 }
 

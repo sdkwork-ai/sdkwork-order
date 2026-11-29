@@ -131,7 +131,7 @@ pub fn app_payment_webhook_router_with_postgres_pool_and_integrations_and_regist
     // account hold and terminalize their refund request from the webhook
     // outcome (same idempotency keys as the synchronous execution path).
     let refund_registry = refund_notify_handler_registry.unwrap_or_else(|| {
-        sdkwork_order_service::refund_notify_handler_registry_with(
+        sdkwork_order_service::refund_notify_handler_registry_with_asset_reversal(
             Arc::new(
                 sdkwork_order_repository_sqlx::PostgresRefundRequestSettlementStore::new(
                     pool.clone(),
@@ -140,6 +140,10 @@ pub fn app_payment_webhook_router_with_postgres_pool_and_integrations_and_regist
             account_value_ledger_port.clone(),
             None,
             None,
+            Arc::new(sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
+                pool.clone(),
+                account_value_ledger_port.clone(),
+            )),
         )
     });
     let framework = Arc::new(ProviderWebhookFramework::new(

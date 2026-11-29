@@ -30,6 +30,9 @@ pub struct PaymentNotifyEvent {
     /// be resolved to an attempt yet.
     pub tenant_id: Option<String>,
     pub organization_id: Option<String>,
+    /// Server-selected ingestion trust boundary. Public verification always
+    /// leaves this `None`; only reconciliation code may request convergence.
+    pub converged_attempt: bool,
 }
 
 /// Exact payment attempt resolved by the ingest port.

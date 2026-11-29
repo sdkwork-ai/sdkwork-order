@@ -14,26 +14,6 @@ use crate::recharge_platform_catalog::materialize_platform_catalog_sql;
 
 const PLATFORM_ORGANIZATION_SCOPE_SENTINEL: &str = "0";
 
-/// 订阅期额度充值的合成包标识（不依赖目录套餐）。
-const MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID: &str = "membership-quota-recharge";
-
-/// 订阅期额度充值合成包：数量与金额由请求声明，无时长。
-fn recharge_membership_package(command: &CreateMembershipOrderCommand) -> MembershipPackageCatalog {
-    MembershipPackageCatalog {
-        package_external_id: MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID.to_owned(),
-        package_name: "Membership quota recharge".to_owned(),
-        price_amount: command
-            .amount
-            .as_deref()
-            .and_then(|amount| CommerceMoney::new(amount).ok())
-            .expect("membership quota recharge amount is validated by the command"),
-        currency_code: "CNY".to_owned(),
-        duration_days: 0,
-        sku_id: MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID.to_owned(),
-        product_name: "Membership quota recharge".to_owned(),
-    }
-}
-
 fn catalog_sql(template: &'static str) -> String {
     materialize_platform_catalog_sql(template)
 }
@@ -120,6 +100,91 @@ ORDER BY COALESCE(p.sort_weight, 0) ASC, p.id ASC
 LIMIT 1
 "#;
 
+/// Recharge uses a real catalog package and its published `ai_quota` benefit.
+/// Neither price nor granted quantity is accepted from the order command.
+const LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID: &str = r#"
+SELECT
+    CAST(p.external_id AS TEXT) AS package_external_id,
+    p.name AS package_name,
+    CAST(p.price_amount AS TEXT) AS price_amount,
+    COALESCE(NULLIF(p.currency_code, ''), 'CNY') AS currency_code,
+    CAST(p.duration_days AS BIGINT) AS duration_days,
+    p.sku_id,
+    p.name AS product_name,
+    p.price_unit,
+    (
+        SELECT CAST(b.grant_quantity AS TEXT)
+        FROM membership_plan_benefit b
+        WHERE b.tenant_id = p.tenant_id
+          AND b.organization_id = p.organization_id
+          AND b.plan_id = p.plan_id
+          AND b.plan_version_id IS NOT DISTINCT FROM p.plan_version_id
+          AND b.benefit_code = 'ai_quota'
+          AND b.status = 'active'
+        ORDER BY b.sort_weight ASC, b.id ASC
+        LIMIT 1
+    ) AS quota_grant_quantity
+FROM membership_package p
+JOIN membership_package_group g
+    ON g.id = p.package_group_id
+WHERE (
+        (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
+        OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
+      )
+  AND (
+        (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = CAST($2 AS TEXT))
+        OR (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = '0')
+      )
+  AND CAST(p.external_id AS TEXT) = $3
+  AND p.status = 'active'
+  AND g.status = 'active'
+ORDER BY
+    CASE
+        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT) THEN 0
+        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0' THEN 1
+        ELSE 2
+    END ASC,
+    COALESCE(p.sort_weight, 0) ASC,
+    p.id ASC
+LIMIT 1
+"#;
+
+const LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC: &str = r#"
+SELECT
+    CAST(p.external_id AS TEXT) AS package_external_id,
+    p.name AS package_name,
+    CAST(p.price_amount AS TEXT) AS price_amount,
+    COALESCE(NULLIF(p.currency_code, ''), 'CNY') AS currency_code,
+    CAST(p.duration_days AS BIGINT) AS duration_days,
+    p.sku_id,
+    p.name AS product_name,
+    p.price_unit,
+    (
+        SELECT CAST(b.grant_quantity AS TEXT)
+        FROM membership_plan_benefit b
+        WHERE b.tenant_id = p.tenant_id
+          AND b.organization_id = p.organization_id
+          AND b.plan_id = p.plan_id
+          AND b.plan_version_id IS NOT DISTINCT FROM p.plan_version_id
+          AND b.benefit_code = 'ai_quota'
+          AND b.status = 'active'
+        ORDER BY b.sort_weight ASC, b.id ASC
+        LIMIT 1
+    ) AS quota_grant_quantity
+FROM membership_package p
+JOIN membership_package_group g
+    ON g.id = p.package_group_id
+WHERE p.tenant_id = '__PLATFORM_TENANT__'
+  AND p.organization_id = '0'
+  AND g.tenant_id = '__PLATFORM_TENANT__'
+  AND g.organization_id = '0'
+  AND CAST(p.external_id AS TEXT) = $1
+  AND p.status = 'active'
+  AND g.status = 'active'
+ORDER BY COALESCE(p.sort_weight, 0) ASC, p.id ASC
+LIMIT 1
+"#;
+
 #[derive(Debug, Clone)]
 pub struct PostgresCommerceMembershipOrderStore {
     pool: PgPool,
@@ -134,6 +199,8 @@ struct MembershipPackageCatalog {
     duration_days: i64,
     sku_id: String,
     product_name: String,
+    price_unit: String,
+    quota_grant_quantity: Option<i64>,
 }
 
 impl PostgresCommerceMembershipOrderStore {
@@ -158,11 +225,17 @@ impl PostgresCommerceMembershipOrderStore {
                 store_error("failed to begin membership order transaction", error)
             })?;
 
-        let package = if command.action == "recharge" {
-            recharge_membership_package(&command)
+        let mut package = if command.action == "recharge" {
+            load_membership_quota_recharge_package(&mut tx, &command).await?
         } else {
             load_membership_package(&mut tx, &command).await?
         };
+        if command.action == "recharge" {
+            validate_membership_quota_recharge_package(&package, &command)?;
+            // Recharge grants quota to the current subscription period and does
+            // not create or extend a membership package duration.
+            package.duration_days = 0;
+        }
         // The H5 cashier can resolve its provider after the order is created.
         // Persist the requested method without requiring a pre-seeded method row.
         let method_key = normalize_method_key(&command.method);
@@ -181,9 +254,14 @@ impl PostgresCommerceMembershipOrderStore {
             package.duration_days,
         );
 
-        if let Some(outcome) =
-            load_membership_order_in_tx(&mut tx, &command, Some(&command.idempotency_key), None, cashier_base_url.as_deref())
-                .await?
+        if let Some(outcome) = load_membership_order_in_tx(
+            &mut tx,
+            &command,
+            Some(&command.idempotency_key),
+            None,
+            cashier_base_url.as_deref(),
+        )
+        .await?
         {
             ensure_membership_request_fingerprint_matches(
                 outcome.request_fingerprint.as_deref().unwrap_or_default(),
@@ -196,8 +274,14 @@ impl PostgresCommerceMembershipOrderStore {
         }
 
         expire_stale_membership_orders(&mut tx, &command, &purchase_intent_key).await?;
-        if let Some(outcome) =
-            load_membership_order_in_tx(&mut tx, &command, None, Some(&purchase_intent_key), cashier_base_url.as_deref()).await?
+        if let Some(outcome) = load_membership_order_in_tx(
+            &mut tx,
+            &command,
+            None,
+            Some(&purchase_intent_key),
+            cashier_base_url.as_deref(),
+        )
+        .await?
         {
             tx.commit().await.map_err(|error| {
                 store_error("failed to commit reusable membership order", error)
@@ -215,9 +299,14 @@ impl PostgresCommerceMembershipOrderStore {
         )
         .await?;
         if !inserted {
-            if let Some(outcome) =
-                load_membership_order_in_tx(&mut tx, &command, Some(&command.idempotency_key), None, cashier_base_url.as_deref())
-                    .await?
+            if let Some(outcome) = load_membership_order_in_tx(
+                &mut tx,
+                &command,
+                Some(&command.idempotency_key),
+                None,
+                cashier_base_url.as_deref(),
+            )
+            .await?
             {
                 ensure_membership_request_fingerprint_matches(
                     outcome.request_fingerprint.as_deref().unwrap_or_default(),
@@ -228,9 +317,14 @@ impl PostgresCommerceMembershipOrderStore {
                 })?;
                 return Ok(outcome.value);
             }
-            if let Some(outcome) =
-                load_membership_order_in_tx(&mut tx, &command, None, Some(&purchase_intent_key), cashier_base_url.as_deref())
-                    .await?
+            if let Some(outcome) = load_membership_order_in_tx(
+                &mut tx,
+                &command,
+                None,
+                Some(&purchase_intent_key),
+                cashier_base_url.as_deref(),
+            )
+            .await?
             {
                 tx.commit().await.map_err(|error| {
                     store_error("failed to commit concurrent membership reuse", error)
@@ -453,6 +547,80 @@ async fn load_membership_package(
     map_membership_package_row(&row)
 }
 
+async fn load_membership_quota_recharge_package(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &CreateMembershipOrderCommand,
+) -> Result<MembershipPackageCatalog, CommerceServiceError> {
+    let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+    let row = if command.tenant_id.trim().is_empty() {
+        sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
+            LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
+        )))
+        .bind(&command.package_id)
+        .fetch_optional(&mut **tx)
+        .await
+    } else {
+        let scoped_row = sqlx::query(LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID)
+            .bind(&command.tenant_id)
+            .bind(&organization_id)
+            .bind(&command.package_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|error| store_error("failed to load membership recharge package", error))?;
+        if scoped_row.is_some() {
+            Ok(scoped_row)
+        } else {
+            sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
+                LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
+            )))
+            .bind(&command.package_id)
+            .fetch_optional(&mut **tx)
+            .await
+        }
+    }
+    .map_err(|error| store_error("failed to load membership recharge package", error))?
+    .ok_or_else(|| CommerceServiceError::conflict("membership recharge package is unavailable"))?;
+
+    map_membership_package_row(&row)
+}
+
+/// The package is the sole authority for recharge price and granted quota.
+/// `quantity` remains the seat count and therefore cannot multiply a recharge.
+fn validate_membership_quota_recharge_package(
+    package: &MembershipPackageCatalog,
+    command: &CreateMembershipOrderCommand,
+) -> Result<(), CommerceServiceError> {
+    if command.amount.is_some() {
+        return Err(CommerceServiceError::validation(
+            "membership recharge amount is server-priced and must not be supplied by the client",
+        ));
+    }
+    if command.quantity != 1 {
+        return Err(CommerceServiceError::validation(
+            "membership quota recharge requires quantity to be 1",
+        ));
+    }
+    if !package.price_unit.eq_ignore_ascii_case("package") {
+        return Err(CommerceServiceError::conflict(
+            "membership recharge package must use package pricing",
+        ));
+    }
+    let expected_quantity = package.quota_grant_quantity.ok_or_else(|| {
+        CommerceServiceError::conflict("membership recharge package has no active ai_quota benefit")
+    })?;
+    if expected_quantity <= 0 {
+        return Err(CommerceServiceError::conflict(
+            "membership recharge package ai_quota benefit is invalid",
+        ));
+    }
+    if command.grant_quantity != Some(expected_quantity) {
+        return Err(CommerceServiceError::validation(
+            "membership recharge grantQuantity does not match the server package rule",
+        ));
+    }
+    Ok(())
+}
+
 fn map_membership_package_row(
     row: &sqlx::postgres::PgRow,
 ) -> Result<MembershipPackageCatalog, CommerceServiceError> {
@@ -462,6 +630,14 @@ fn map_membership_package_row(
             "membership package product sku is unavailable",
         ));
     }
+
+    let quota_grant_quantity = optional_string_cell(row, "quota_grant_quantity")
+        .map(|value| {
+            value.trim().parse::<i64>().map_err(|_| {
+                CommerceServiceError::conflict("membership package ai_quota benefit is invalid")
+            })
+        })
+        .transpose()?;
 
     Ok(MembershipPackageCatalog {
         package_external_id: string_cell(row, "package_external_id"),
@@ -473,6 +649,11 @@ fn map_membership_package_row(
         duration_days: required_positive_integer_cell(row, "duration_days")?,
         sku_id,
         product_name: string_cell(row, "product_name"),
+        price_unit: optional_string_cell(row, "price_unit")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "package".to_owned()),
+        quota_grant_quantity,
     })
 }
 
@@ -532,7 +713,8 @@ async fn insert_membership_order_item(
     order_total: &str,
     payment_method: &str,
 ) -> Result<(), CommerceServiceError> {
-    let snapshot = membership_order_item_snapshot_json(package, command, payment_method);
+    let snapshot =
+        membership_order_item_snapshot_json(package, command, payment_method, order_total);
     let payload = serde_json::json!({
         "id": command.order_item_id,
         "tenant_id": command.tenant_id,
@@ -607,6 +789,7 @@ fn membership_order_item_snapshot_json(
     package: &MembershipPackageCatalog,
     command: &CreateMembershipOrderCommand,
     payment_method: &str,
+    order_total: &str,
 ) -> String {
     let mut snapshot = serde_json::json!({
         "skuId": package.sku_id,
@@ -620,10 +803,11 @@ fn membership_order_item_snapshot_json(
         "paymentMethod": payment_method,
         "paymentProduct": command.payment_product,
     });
-    // 订阅期额度充值：快照携带充值数量与金额（结算分发时使用）
-    if let Some(quantity) = command.grant_quantity {
-        snapshot["grantQuantity"] = serde_json::json!(quantity);
-        snapshot["rechargeAmount"] = serde_json::json!(command.amount);
+    // Recharge settlement consumes only the validated server package grant;
+    // the recorded amount is the authoritative order total, never client input.
+    if command.action == "recharge" {
+        snapshot["grantQuantity"] = serde_json::json!(package.quota_grant_quantity);
+        snapshot["rechargeAmount"] = serde_json::json!(order_total);
     }
     snapshot.to_string()
 }
@@ -652,11 +836,7 @@ fn build_membership_order_outcome(
         payment_method,
         "pending_payment",
         false,
-        &membership_cashier_url(
-            &command.order_id,
-            &command.out_trade_no,
-            cashier_base_url,
-        ),
+        &membership_cashier_url(&command.order_id, &command.out_trade_no, cashier_base_url),
     )
 }
 
@@ -790,11 +970,8 @@ mod tests {
         let url = membership_cashier_url("MB123", "MEMBERSHIP123", None);
         assert!(url.contains("scene=virtual"));
         assert!(url.contains("/cashier/MB123"));
-        let configured = membership_cashier_url(
-            "MB123",
-            "MEMBERSHIP123",
-            Some("https://h5.example.com/"),
-        );
+        let configured =
+            membership_cashier_url("MB123", "MEMBERSHIP123", Some("https://h5.example.com/"));
         assert!(configured.starts_with("https://h5.example.com/cashier/MB123"));
     }
 
@@ -808,6 +985,8 @@ mod tests {
         for sql in [
             LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID,
             LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
+            LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID,
+            LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
         ] {
             assert!(!sql.contains("LEFT JOIN"));
             assert!(!sql.contains("to_jsonb("));
@@ -829,8 +1008,13 @@ mod tests {
 
     #[test]
     fn postgres_membership_catalog_queries_resolve_the_platform_tenant_placeholder() {
-        let sql = catalog_sql(LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID_PUBLIC);
-        assert!(!sql.contains("__PLATFORM_TENANT__"));
+        for template in [
+            LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
+            LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
+        ] {
+            let sql = catalog_sql(template);
+            assert!(!sql.contains("__PLATFORM_TENANT__"));
+        }
     }
 
     #[test]
@@ -873,9 +1057,12 @@ mod tests {
             duration_days: 30,
             sku_id: "sku-team-1".to_owned(),
             product_name: "Team Seats".to_owned(),
+            price_unit: "seat".to_owned(),
+            quota_grant_quantity: None,
         };
 
-        let snapshot = membership_order_item_snapshot_json(&package, &command, "wechat_pay");
+        let snapshot =
+            membership_order_item_snapshot_json(&package, &command, "wechat_pay", "29700");
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         assert_eq!(value["quantity"], 3);
         assert_eq!(value["packageId"], "team-package-1");
@@ -919,14 +1106,115 @@ mod tests {
             duration_days: 30,
             sku_id: "sku-team-1".to_owned(),
             product_name: "Team Seats".to_owned(),
+            price_unit: "seat".to_owned(),
+            quota_grant_quantity: None,
         };
 
-        let snapshot = membership_order_item_snapshot_json(&package, &command, "wechat_pay");
+        let snapshot =
+            membership_order_item_snapshot_json(&package, &command, "wechat_pay", "34000");
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         // The settlement snapshot carries the action and the added seat count so
         // membership fulfillment can branch on `add_seats` before the
         // new-subscription path.
         assert_eq!(value["action"], "add_seats");
         assert_eq!(value["quantity"], 5);
+    }
+
+    fn recharge_command() -> CreateMembershipOrderCommand {
+        CreateMembershipOrderCommand::new(
+            "tenant-1",
+            Some("0"),
+            "user-1",
+            "201",
+            "recharge",
+            "wechat_pay",
+            "wechat_native",
+            "order-recharge",
+            "item-recharge",
+            "MB-RECHARGE",
+            "MEMBERSHIP-RECHARGE",
+            "2026-07-26T00:00:00Z",
+            "2026-07-26T00:30:00Z",
+            "idem-recharge",
+            None,
+            None,
+            Some(500),
+            None,
+            1,
+        )
+        .expect("valid recharge command")
+    }
+
+    fn recharge_package() -> MembershipPackageCatalog {
+        MembershipPackageCatalog {
+            package_external_id: "201".to_owned(),
+            package_name: "Basic Monthly".to_owned(),
+            price_amount: CommerceMoney::new("9900").expect("server package price"),
+            currency_code: "CNY".to_owned(),
+            duration_days: 30,
+            sku_id: "sku-basic-monthly".to_owned(),
+            product_name: "Basic Monthly".to_owned(),
+            price_unit: "package".to_owned(),
+            quota_grant_quantity: Some(500),
+        }
+    }
+
+    #[test]
+    fn postgres_membership_purchase_keeps_loading_the_server_catalog_price() {
+        let mut command = recharge_command();
+        command.action = "purchase".to_owned();
+        command.grant_quantity = None;
+        let package = recharge_package();
+        let total = membership_order_total(package.price_amount.as_str(), command.quantity)
+            .expect("catalog-priced purchase total");
+        assert_eq!(total, "9900");
+        let snapshot =
+            membership_order_item_snapshot_json(&package, &command, "wechat_pay", &total);
+        let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
+        assert_eq!(value["packageId"], "201");
+        assert_eq!(value["action"], "purchase");
+        assert!(value.get("rechargeAmount").is_none());
+    }
+
+    #[test]
+    fn postgres_membership_recharge_uses_server_package_price_and_grant_rule() {
+        let command = recharge_command();
+        let package = recharge_package();
+        validate_membership_quota_recharge_package(&package, &command)
+            .expect("valid server-priced recharge");
+        let total = membership_order_total(package.price_amount.as_str(), command.quantity)
+            .expect("recharge total");
+        assert_eq!(total, "9900");
+
+        let snapshot =
+            membership_order_item_snapshot_json(&package, &command, "wechat_pay", &total);
+        let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
+        assert_eq!(value["grantQuantity"], 500);
+        assert_eq!(value["rechargeAmount"], "9900");
+    }
+
+    #[test]
+    fn postgres_membership_recharge_rejects_client_amounts_and_illegal_quantities() {
+        for amount in ["0.01", "-1.00", "10.00"] {
+            let mut command = recharge_command();
+            command.amount = Some(amount.to_owned());
+            assert!(
+                validate_membership_quota_recharge_package(&recharge_package(), &command).is_err()
+            );
+        }
+        for grant_quantity in [None, Some(-1), Some(0), Some(499), Some(501)] {
+            let mut command = recharge_command();
+            command.grant_quantity = grant_quantity;
+            assert!(
+                validate_membership_quota_recharge_package(&recharge_package(), &command).is_err()
+            );
+        }
+        let mut command = recharge_command();
+        command.quantity = 3;
+        assert!(validate_membership_quota_recharge_package(&recharge_package(), &command).is_err());
+
+        let mut package = recharge_package();
+        package.price_unit = "seat".to_owned();
+        assert!(validate_membership_quota_recharge_package(&package, &recharge_command()).is_err());
     }
 }

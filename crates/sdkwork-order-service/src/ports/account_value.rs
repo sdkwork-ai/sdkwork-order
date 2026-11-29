@@ -326,6 +326,14 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         command: &'a ReviewAccountValueRequestCommand,
     ) -> AccountValueFuture<'a, Option<AccountValueRequestView>>;
 
+    /// Loads the original order subject before a provider refund is submitted.
+    fn load_original_order_subject<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, String>;
+
     fn mark_account_value_request_status<'a>(
         &'a self,
         command: AccountValueRequestStatusCommand,
@@ -346,6 +354,13 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
 pub type AccountValueFulfillmentFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccountValueCreditCompensationClaim {
+    Claimed,
+    AlreadyFulfilled,
+    InProgress,
+}
+
 pub trait AccountValueFulfillmentStore: Send + Sync {
     fn load_account_value_fulfillment_context<'a>(
         &'a self,
@@ -353,6 +368,29 @@ pub trait AccountValueFulfillmentStore: Send + Sync {
     ) -> AccountValueFulfillmentFuture<'a, Option<AccountValueFulfillmentContext>>;
 
     fn reserve_account_value_fulfillment<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()>;
+
+    /// Persists compensation intent before the account ledger credit is sent.
+    fn mark_account_value_credit_started<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()>;
+
+    /// Atomically claims recovery from `credit_started` to `compensating`.
+    /// Returns false if another worker completed fulfillment or owns recovery.
+    fn claim_account_value_credit_compensation<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim>;
+
+    /// Marks an idempotently compensated credit retryable. `credit_started`
+    /// must survive failures until compensation has succeeded.
+    fn mark_account_value_credit_compensated<'a>(
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
@@ -373,6 +411,22 @@ pub trait AccountValueFulfillmentStore: Send + Sync {
         order_id: &'a str,
         reason: &'a str,
     ) -> AccountValueFulfillmentFuture<'a, bool>;
+
+    /// Records that the remote membership grant succeeded before the local
+    /// order commit. Recovery must replay the same idempotency key rather than
+    /// treating this reservation as an ungranted order.
+    fn mark_coupon_subscription_remote_fulfilled<'a>(
+        &'a self,
+        command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()> {
+        let _ = (command, context);
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "durable coupon subscription fulfillment stage is not configured",
+            ))
+        })
+    }
 
     fn release_account_value_fulfillment_reservation<'a>(
         &'a self,

@@ -31,7 +31,7 @@ impl PostgresCommerceOrderStore {
             SELECT status, payment_status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
@@ -79,7 +79,7 @@ impl PostgresCommerceOrderStore {
                 paid_at = COALESCE(paid_at, CAST($1 AS TIMESTAMPTZ)),
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id IS NOT DISTINCT FROM CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
             "#,
@@ -168,7 +168,7 @@ impl PostgresCommerceOrderStore {
             SELECT status, payment_status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
@@ -181,7 +181,9 @@ impl PostgresCommerceOrderStore {
         .bind(&attempt.order_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|error| map_sqlx_store_error("failed to load owner order payment-failure state", error))?;
+        .map_err(|error| {
+            map_sqlx_store_error("failed to load owner order payment-failure state", error)
+        })?;
 
         let Some(row) = row else {
             return Err(CommerceServiceError::not_found(
@@ -215,7 +217,7 @@ impl PostgresCommerceOrderStore {
                 cancelled_at = COALESCE(cancelled_at, CAST($2 AS TIMESTAMPTZ)),
                 updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
               AND id = CAST($6 AS TEXT)
               AND LOWER(COALESCE(status, '')) NOT IN (
@@ -280,6 +282,159 @@ impl sdkwork_order_service::RefundNotifyStatePort for PostgresCommerceOrderStore
 }
 
 impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
+    fn enqueue_promotion_discount_retry<'a>(
+        &'a self,
+        attempt: &'a OrderPaymentSettlementAttempt,
+        error: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async move {
+            let organization_id = attempt
+                .organization_id
+                .clone()
+                .unwrap_or_else(|| "0".to_owned());
+            sqlx::query(
+                r#"
+                INSERT INTO commerce_order_promotion_settlement_retry
+                    (tenant_id, organization_id, order_id, owner_user_id, payment_attempt_id,
+                     out_trade_no, attempts, next_attempt_at, last_error, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, 1, NOW(), LEFT($7, 1000), NOW())
+                ON CONFLICT (tenant_id, organization_id, order_id) DO UPDATE SET
+                    attempts = commerce_order_promotion_settlement_retry.attempts + 1,
+                    next_attempt_at = NOW(),
+                    last_error = LEFT(EXCLUDED.last_error, 1000),
+                    updated_at = NOW()
+                "#,
+            )
+            .bind(&attempt.tenant_id)
+            .bind(&organization_id)
+            .bind(&attempt.order_id)
+            .bind(&attempt.owner_user_id)
+            .bind(attempt.payment_attempt_id.as_deref())
+            .bind(attempt.out_trade_no.as_deref())
+            .bind(error)
+            .execute(self.pool())
+            .await
+            .map_err(|error| {
+                map_sqlx_store_error("failed to enqueue promotion settlement retry", error)
+            })?;
+            Ok(())
+        })
+    }
+
+    fn claim_due_promotion_discount_retries<'a>(
+        &'a self,
+        now: &'a str,
+        lease_until: &'a str,
+        limit: i64,
+    ) -> OwnerOrderPaymentConfirmationFuture<
+        'a,
+        Vec<sdkwork_order_service::PromotionDiscountRetryTask>,
+    > {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                r#"
+                WITH due AS (
+                    SELECT tenant_id, organization_id, order_id
+                    FROM commerce_order_promotion_settlement_retry
+                    WHERE next_attempt_at <= CAST($1 AS TIMESTAMPTZ)
+                    ORDER BY next_attempt_at, tenant_id, organization_id, order_id
+                    LIMIT $2
+                    FOR UPDATE SKIP LOCKED
+                ), claimed AS (
+                    UPDATE commerce_order_promotion_settlement_retry AS retry
+                    SET next_attempt_at = CAST($3 AS TIMESTAMPTZ), updated_at = NOW()
+                    FROM due
+                    WHERE retry.tenant_id = due.tenant_id
+                      AND retry.organization_id = due.organization_id
+                      AND retry.order_id = due.order_id
+                    RETURNING retry.tenant_id, retry.organization_id, retry.order_id,
+                        retry.owner_user_id, retry.payment_attempt_id, retry.out_trade_no,
+                        retry.attempts, retry.next_attempt_at
+                )
+                SELECT tenant_id, organization_id, order_id, owner_user_id, payment_attempt_id,
+                       out_trade_no, attempts, to_char(next_attempt_at AT TIME ZONE 'UTC',
+                       'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS next_attempt_at
+                FROM claimed
+                ORDER BY next_attempt_at, tenant_id, organization_id, order_id
+                "#,
+            )
+            .bind(now)
+            .bind(limit.clamp(1, 1000))
+            .bind(lease_until)
+            .fetch_all(self.pool())
+            .await
+            .map_err(|error| {
+                map_sqlx_store_error("failed to claim promotion settlement retries", error)
+            })?;
+            Ok(rows
+                .iter()
+                .map(|row| sdkwork_order_service::PromotionDiscountRetryTask {
+                    attempt: OrderPaymentSettlementAttempt {
+                        tenant_id: row.try_get("tenant_id").unwrap_or_default(),
+                        organization_id: Some(
+                            row.try_get::<String, _>("organization_id")
+                                .unwrap_or_default(),
+                        ),
+                        owner_user_id: row.try_get("owner_user_id").unwrap_or_default(),
+                        order_id: row.try_get("order_id").unwrap_or_default(),
+                        payment_attempt_id: row.try_get("payment_attempt_id").ok().flatten(),
+                        out_trade_no: row.try_get("out_trade_no").ok().flatten(),
+                    },
+                    attempts: row.try_get("attempts").unwrap_or_default(),
+                    next_attempt_at: row.try_get("next_attempt_at").unwrap_or_default(),
+                })
+                .collect())
+        })
+    }
+
+    fn complete_promotion_discount_retry<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+        claim_lease_until: &'a str,
+        next_attempt_at: Option<&'a str>,
+        error: Option<&'a str>,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async move {
+            let organization_id = organization_id.unwrap_or("0");
+            if let Some(next_attempt_at) = next_attempt_at {
+                sqlx::query(
+                    r#"
+                    UPDATE commerce_order_promotion_settlement_retry
+                    SET attempts = attempts + 1, next_attempt_at = CAST($5 AS TIMESTAMPTZ),
+                        last_error = LEFT($6, 1000), updated_at = NOW()
+                    WHERE tenant_id = $1 AND organization_id = $2 AND order_id = $3
+                      AND next_attempt_at = CAST($4 AS TIMESTAMPTZ)
+                    "#,
+                )
+                .bind(tenant_id)
+                .bind(organization_id)
+                .bind(order_id)
+                .bind(claim_lease_until)
+                .bind(next_attempt_at)
+                .bind(error.unwrap_or("promotion settlement retry failed"))
+                .execute(self.pool())
+                .await
+                .map_err(|error| {
+                    map_sqlx_store_error("failed to reschedule promotion settlement retry", error)
+                })?;
+            } else {
+                sqlx::query(
+                    "DELETE FROM commerce_order_promotion_settlement_retry WHERE tenant_id = $1 AND organization_id = $2 AND order_id = $3 AND next_attempt_at = CAST($4 AS TIMESTAMPTZ)",
+                )
+                .bind(tenant_id)
+                .bind(organization_id)
+                .bind(order_id)
+                .bind(claim_lease_until)
+                .execute(self.pool())
+                .await
+                .map_err(|error| map_sqlx_store_error("failed to complete promotion settlement retry", error))?;
+            }
+            Ok(())
+        })
+    }
+
     fn mark_owner_order_payment_succeeded<'a>(
         &'a self,
         attempt: &'a OrderPaymentSettlementAttempt,
@@ -315,7 +470,7 @@ async fn mark_owner_order_refund_status_postgres(
         SELECT refund_status
         FROM commerce_order
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND id = CAST($4 AS TEXT)
         LIMIT 1
@@ -353,7 +508,7 @@ async fn mark_owner_order_refund_status_postgres(
         SET refund_status = $1,
             updated_at = CAST($2 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
           AND owner_user_id = CAST($5 AS TEXT)
           AND id = CAST($6 AS TEXT)
         "#,
@@ -366,9 +521,7 @@ async fn mark_owner_order_refund_status_postgres(
     .bind(order_id)
     .execute(&mut *tx)
     .await
-    .map_err(|error| {
-        map_sqlx_store_error("failed to mark owner order refund status", error)
-    })?;
+    .map_err(|error| map_sqlx_store_error("failed to mark owner order refund status", error))?;
     tx.commit().await.map_err(|error| {
         map_sqlx_store_error(
             "failed to commit owner order refund-state transaction",
@@ -404,12 +557,28 @@ fn payment_status_is_success(payment_status: Option<&str>) -> bool {
 
 fn terminal_order_status(order_status: &str) -> Option<&'static str> {
     match order_status.trim().to_ascii_lowercase().as_str() {
-        "paid" => Some("paid"),
+        // Payment success is a settlement milestone, not a fulfillment
+        // milestone. A replay must still dispatch idempotent fulfillment when
+        // the process crashed after committing `paid`.
+        "paid" => None,
         "fulfilled" | "completed" | "finished" => Some("fulfilled"),
         "cancelled" | "canceled" => Some("cancelled"),
         "closed" => Some("closed"),
         "expired" => Some("expired"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod payment_settlement_state_tests {
+    use super::terminal_order_status;
+
+    #[test]
+    fn paid_is_a_recoverable_milestone_not_a_fulfillment_terminal_state() {
+        assert_eq!(terminal_order_status("paid"), None);
+        assert_eq!(terminal_order_status(" PAID "), None);
+        assert_eq!(terminal_order_status("fulfilled"), Some("fulfilled"));
+        assert_eq!(terminal_order_status("cancelled"), Some("cancelled"));
     }
 }
 

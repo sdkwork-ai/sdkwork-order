@@ -7,11 +7,22 @@ pub use sdkwork_payment_service::{
 use sdkwork_contract_service::CommerceServiceError;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PromotionDiscountRetryTask {
+    pub attempt: OrderPaymentSettlementAttempt,
+    pub attempts: i32,
+    /// Exclusive lease deadline; completion must present this exact value.
+    pub next_attempt_at: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReconcileOwnerOrderPaymentRequest {
     pub tenant_id: String,
     pub organization_id: Option<String>,
     pub owner_user_id: String,
     pub order_id: String,
+    /// Required when an order has multiple payment attempts. Selection remains
+    /// tenant/org/owner scoped in the repository; it is never trusted as scope.
+    pub payment_attempt_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +77,49 @@ pub trait OwnerOrderPaymentStatePort: Send + Sync {
         attempt: &'a OrderPaymentSettlementAttempt,
         paid_at: &'a str,
     ) -> OwnerOrderPaymentConfirmationFuture<'a, OwnerOrderPaymentStateOutcome>;
+
+    /// Durably records failed promotion settlement. Replays upsert the same
+    /// order task; the remote promotion operation itself is idempotent.
+    fn enqueue_promotion_discount_retry<'a>(
+        &'a self,
+        _attempt: &'a OrderPaymentSettlementAttempt,
+        _error: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "durable promotion settlement retry is not configured",
+            ))
+        })
+    }
+
+    fn claim_due_promotion_discount_retries<'a>(
+        &'a self,
+        _now: &'a str,
+        _lease_until: &'a str,
+        _limit: i64,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, Vec<PromotionDiscountRetryTask>> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "durable promotion settlement retry is not configured",
+            ))
+        })
+    }
+
+    fn complete_promotion_discount_retry<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: Option<&'a str>,
+        _order_id: &'a str,
+        _claim_lease_until: &'a str,
+        _next_attempt_at: Option<&'a str>,
+        _error: Option<&'a str>,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "durable promotion settlement retry is not configured",
+            ))
+        })
+    }
 
     /// Marks the owner order failed/cancelled after a provider payment failure
     /// or closure webhook. The transition is idempotent: a terminal order

@@ -93,7 +93,10 @@ export function resolveCashierWireMethod(
   hasOpenid: boolean,
   isMobile = false,
 ): OrderPaymentMethod {
-  if (environment === "wechat" && method === "wechat_pay" && hasOpenid) {
+  // JSAPI only exists inside the mobile WeChat webview. WeChat on the desktop
+  // has no `WeixinJSBridge` payment bridge, so keep the native QR trade there
+  // instead of sending the payer to an authorization page that cannot pay.
+  if (environment === "wechat" && method === "wechat_pay" && hasOpenid && isMobile) {
     return "wechat_jsapi";
   }
   if (environment === "alipay" && method === "alipay") {

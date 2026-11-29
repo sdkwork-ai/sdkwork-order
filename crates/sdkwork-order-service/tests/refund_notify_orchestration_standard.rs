@@ -45,6 +45,7 @@ fn refund_event(provider_code: &str) -> PaymentNotifyEvent {
         event_type: Some("REFUND.SUCCESS".to_owned()),
         out_trade_no: Some("trade-order-1".to_owned()),
         payment_status: None,
+        converged_attempt: false,
         payload: serde_json::json!({}),
         tenant_id: Some("tenant-1".to_owned()),
         organization_id: Some("org-1".to_owned()),

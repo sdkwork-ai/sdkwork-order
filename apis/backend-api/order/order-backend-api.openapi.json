@@ -4137,6 +4137,10 @@
         "properties": {
           "requestNo": {
             "type": "string"
+          },
+          "paymentAttemptId": {
+            "type": "string",
+            "description": "Required when the order has multiple payment attempts; selection remains scoped to the authenticated tenant, organization, owner and order."
           }
         }
       },
@@ -4260,6 +4264,7 @@
         "additionalProperties": false,
         "required": [
           "createdAt",
+          "currencyCode",
           "orderId",
           "orderSn",
           "quantity",
@@ -4288,6 +4293,11 @@
           },
           "totalAmount": {
             "type": "string"
+          },
+          "currencyCode": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "ISO-4217 currency code for all order amounts, which are integer minor units."
           },
           "paidAmount": {
             "type": "string"

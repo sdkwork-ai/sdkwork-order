@@ -28,7 +28,8 @@ pub struct CreateMembershipOrderCommand {
     pub out_trade_no: String,
     /// 订阅期额度充值数量（仅 action=recharge 使用）。
     pub grant_quantity: Option<i64>,
-    /// 订阅期额度充值金额（仅 action=recharge 使用，货币金额字符串）。
+    /// Deprecated client-supplied recharge amount. Membership recharge is
+    /// server-priced; the command constructor rejects every supplied value.
     pub amount: Option<String>,
     /// 席位数量：团队/组织套餐按席位计价（`price_unit='seat'`），默认 1。
     pub quantity: i64,
@@ -90,12 +91,14 @@ impl CreateMembershipOrderCommand {
                 "membership order quantity must be between 1 and 10000",
             ));
         }
+        if amount.is_some() {
+            return Err(CommerceServiceError::validation(
+                "membership order amount is server-priced and must not be supplied by the client",
+            ));
+        }
         if action == "recharge" {
-            // 订阅期额度充值：数量与金额必填且为正。用户以"元"为单位的小数
-            // （如 "99.00"）必须先转换为最小单位整数（"9900"）再进入命令，
-            // 否则下游 `CommerceMoney::new` 会拒绝小数（panic）或把整数当作
-            // 分处理（金额错 100 倍）。
             // 充值是额度包而不是按席位售卖的团队套餐，席位数量恒为 1。
+            // 最终额度数量由服务端套餐的 ai_quota 权益规则校验。
             if quantity != 1 {
                 return Err(CommerceServiceError::validation(
                     "membership quota recharge requires quantity to be 1",
@@ -106,15 +109,9 @@ impl CreateMembershipOrderCommand {
                     "membership quota recharge requires a positive grantQuantity",
                 ));
             }
-            let amount = amount.unwrap_or_default().trim();
-            major_decimal_to_minor_string(amount).ok_or_else(|| {
-                CommerceServiceError::validation(
-                    "membership quota recharge requires a positive amount (up to two decimal places)",
-                )
-            })?;
-        } else if grant_quantity.is_some() || amount.is_some() {
+        } else if grant_quantity.is_some() {
             return Err(CommerceServiceError::validation(
-                "grantQuantity and amount are only valid for membership quota recharge",
+                "grantQuantity is only valid for membership quota recharge",
             ));
         }
         if action == "add_seats"
@@ -162,43 +159,10 @@ impl CreateMembershipOrderCommand {
             tenant_id: tenant_id.trim().to_string(),
             out_trade_no: out_trade_no.trim().to_string(),
             grant_quantity,
-            amount: amount
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            amount: None,
             quantity,
         })
     }
-}
-
-/// Converts a positive major-unit decimal amount ("99.00", "99", "0.5" —
-/// the user-facing "元" unit) to the canonical minor-unit integer string
-/// ("9900", "9900", "50") that `CommerceMoney` and the order/breakdown tables
-/// require. Returns `None` for empty, negative, non-numeric, or more-than-two
-/// fraction digit values.
-fn major_decimal_to_minor_string(value: &str) -> Option<String> {
-    let value = value.trim();
-    let mut parts = value.split('.');
-    let whole = parts.next()?;
-    let fraction = parts.next().unwrap_or("");
-    let trailing = parts.next().is_some();
-    if whole.is_empty() || !whole.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    if !fraction.chars().all(|c| c.is_ascii_digit()) || fraction.len() > 2 || trailing {
-        return None;
-    }
-    let whole_minor: i64 = whole.parse().ok()?;
-    let mut padded = fraction.to_string();
-    while padded.len() < 2 {
-        padded.push('0');
-    }
-    let cents: i64 = padded.parse().ok()?;
-    let minor = whole_minor.checked_mul(100)?.checked_add(cents)?;
-    if minor <= 0 {
-        return None;
-    }
-    Some(minor.to_string())
 }
 
 fn optional_text(value: Option<&str>) -> Option<String> {
@@ -270,12 +234,12 @@ mod tests {
     }
 
     #[test]
-    fn membership_command_accepts_recharge_with_quantity_and_amount() {
+    fn membership_command_accepts_server_priced_recharge_without_client_amount() {
         let value = CreateMembershipOrderCommand::new(
             "tenant-1",
             Some("0"),
             "user-1",
-            "membership-quota-recharge",
+            "201",
             "recharge",
             "wechat_pay",
             "wechat_native",
@@ -289,22 +253,55 @@ mod tests {
             None,
             None,
             Some(1000),
-            Some("10.00"),
+            None,
             1,
         )
-        .expect("valid recharge command");
+        .expect("valid server-priced recharge command");
         assert_eq!(value.action, "recharge");
         assert_eq!(value.grant_quantity, Some(1000));
-        assert_eq!(value.amount.as_deref(), Some("10.00"));
+        assert_eq!(value.amount, None);
     }
 
     #[test]
-    fn membership_command_rejects_recharge_without_quantity_or_amount() {
+    fn membership_command_rejects_client_recharge_amounts() {
+        for amount in ["0.01", "-1.00", "10.00"] {
+            let error = CreateMembershipOrderCommand::new(
+                "tenant-1",
+                Some("0"),
+                "user-1",
+                "201",
+                "recharge",
+                "wechat_pay",
+                "wechat_native",
+                "order-1",
+                "item-1",
+                "MB1",
+                "MEMBERSHIP1",
+                "2026-07-26T00:00:00Z",
+                "2026-07-26T00:30:00Z",
+                "idem-1",
+                None,
+                None,
+                Some(1000),
+                Some(amount),
+                1,
+            )
+            .expect_err("client amount must be rejected");
+            assert_eq!(
+                error.kind(),
+                &sdkwork_contract_service::CommerceServiceErrorKind::Validation
+            );
+            assert!(error.message().contains("server-priced"));
+        }
+    }
+
+    #[test]
+    fn membership_command_rejects_recharge_without_grant_quantity() {
         assert!(CreateMembershipOrderCommand::new(
             "tenant-1",
             Some("0"),
             "user-1",
-            "membership-quota-recharge",
+            "201",
             "recharge",
             "wechat_pay",
             "wechat_native",
@@ -318,28 +315,6 @@ mod tests {
             None,
             None,
             None,
-            Some("10.00"),
-            1,
-        )
-        .is_err());
-        assert!(CreateMembershipOrderCommand::new(
-            "tenant-1",
-            Some("0"),
-            "user-1",
-            "membership-quota-recharge",
-            "recharge",
-            "wechat_pay",
-            "wechat_native",
-            "order-1",
-            "item-1",
-            "MB1",
-            "MEMBERSHIP1",
-            "2026-07-26T00:00:00Z",
-            "2026-07-26T00:30:00Z",
-            "idem-1",
-            None,
-            None,
-            Some(1000),
             None,
             1,
         )
@@ -471,7 +446,7 @@ mod tests {
             "tenant-1",
             Some("0"),
             "user-1",
-            "membership-quota-recharge",
+            "201",
             "recharge",
             "wechat_pay",
             "wechat_native",
@@ -485,7 +460,7 @@ mod tests {
             None,
             None,
             Some(1000),
-            Some("10.00"),
+            None,
             3,
         )
         .is_err());

@@ -136,16 +136,22 @@ async fn load_candidate_postgres(
     pool: &PgPool,
     request: &ReconcileOwnerOrderPaymentRequest,
 ) -> Result<ReconciliationCandidate, CommerceServiceError> {
+    let payment_attempt_id = request
+        .payment_attempt_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let rows = sqlx::query(
         r#"
         SELECT id, provider_code, out_trade_no, CAST(amount AS BIGINT)::TEXT AS amount,
                currency_code, status
         FROM commerce_payment_attempt
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND order_id = CAST($4 AS TEXT)
           AND deleted_at IS NULL
+          AND ($5::TEXT IS NULL OR id = CAST($5 AS TEXT))
         ORDER BY id
         LIMIT 2
         "#,
@@ -154,6 +160,7 @@ async fn load_candidate_postgres(
     .bind(request.organization_id.as_deref())
     .bind(&request.owner_user_id)
     .bind(&request.order_id)
+    .bind(payment_attempt_id)
     .fetch_all(pool)
     .await
     .map_err(|error| store_error("failed to load payment reconciliation candidate", error))?;
@@ -186,7 +193,7 @@ fn unique_candidate(
             "owner order payment attempt was not found",
         )),
         [_first, _second, ..] => Err(CommerceServiceError::conflict(
-            "multiple payment attempts match payment reconciliation",
+            "multiple payment attempts match payment reconciliation; select paymentAttemptId",
         )),
         [candidate] => Ok(candidate.clone()),
     }
@@ -644,6 +651,15 @@ mod tests {
             .await
             .expect("seed attempt");
 
+        sqlx::query("INSERT INTO commerce_payment_attempt VALUES ('attempt-2', 'tenant-1', 'org-1', 'user-1', 'order-1', 'intent-1', 'sandbox', 'channel-1', 'trade-2', '9900', 'CNY', 'pending', '{}', 'idem-2', NULL, '2026-07-30T00:00:00Z', NULL)")
+            .execute(&pool)
+            .await
+            .expect("seed second same-scope attempt");
+        sqlx::query("INSERT INTO commerce_payment_attempt VALUES ('attempt-other-tenant', 'tenant-2', 'org-1', 'user-1', 'order-1', 'intent-1', 'sandbox', 'channel-1', 'trade-other', '9900', 'CNY', 'pending', '{}', 'idem-other', NULL, '2026-07-30T00:00:00Z', NULL)")
+            .execute(&pool)
+            .await
+            .expect("seed cross-tenant attempt");
+
         let adapter = StoreOwnerOrderPaymentReconciliationAdapter::postgres_with_credentials(
             pool.clone(),
             ProviderCredentialBundle {
@@ -659,6 +675,7 @@ mod tests {
             organization_id: Some("org-1".to_owned()),
             owner_user_id: "user-1".to_owned(),
             order_id: "order-1".to_owned(),
+            payment_attempt_id: None,
         };
         let queried = adapter
             .reconcile_owner_order_payment(request.clone())

@@ -70,16 +70,20 @@ pub fn app_refund_webhook_router_with_postgres_pool_and_handlers(
         sdkwork_payment_providers::PaymentProviderRegistry::from_credentials(credentials.clone()),
     );
     let default_registry = match account_value_ledger_port {
-        Some(ledger) => sdkwork_order_service::refund_notify_handler_registry_with(
+        Some(ledger) => sdkwork_order_service::refund_notify_handler_registry_with_asset_reversal(
             Arc::new(
                 sdkwork_order_repository_sqlx::PostgresRefundRequestSettlementStore::new(
                     pool.clone(),
                 ),
             ),
-            ledger,
+            ledger.clone(),
             physical_inventory_port,
             Some(Arc::new(
                 sdkwork_order_repository_sqlx::PostgresCommerceRechargeStore::new(pool.clone()),
+            )),
+            Arc::new(sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
+                pool.clone(),
+                ledger,
             )),
         ),
         None => default_refund_notify_handler_registry(),

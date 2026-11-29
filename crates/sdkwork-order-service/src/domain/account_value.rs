@@ -521,6 +521,10 @@ impl AccountValueFulfillmentContext {
 
     pub fn fulfillment_in_progress(&self) -> bool {
         self.fulfillment_status.eq_ignore_ascii_case("processing")
+            || self
+                .fulfillment_status
+                .eq_ignore_ascii_case("processing_membership_granted")
+            || matches!(self.fulfillment_status.as_str(), "credit_started" | "compensating")
     }
 
     pub fn validate_for_fulfillment(&self) -> Result<(), CommerceServiceError> {

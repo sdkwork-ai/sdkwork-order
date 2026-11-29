@@ -40,7 +40,7 @@ use sdkwork_payment_service::{
 };
 use sdkwork_utils_rust::{
     cashier_openid_binding_message, commerce_cashier_scene,
-    datetime::{add_minutes, format_datetime, is_before, now, parse_datetime},
+    datetime::{add_minutes, format_datetime, now, parse_datetime},
     derive_cashier_token_key_with_epoch, extract_client_ip_from_headers, hmac_sha256_base64url,
     secure_compare, CashierTokenClaims,
 };
@@ -361,8 +361,25 @@ async fn create_cashier_payment(
     } else {
         None
     };
-    let payment_metadata =
-        anonymous_payment_metadata(&payment_method, &headers, payer_openid.as_deref());
+    // A capability token is shared by every person who scans the QR. The
+    // provider metadata differs per payer (`openid` for JSAPI, `client_ip` for
+    // WeChat H5), so a token+method idempotency key made the second payer's
+    // create a replay with different parameters (409). Scope the key to the
+    // payer while keeping native scan trades shared: those carry no payer
+    // identity and must keep one provider trade.
+    let client_ip = client_ip_from_headers(&headers);
+    let payer_key = cashier_payer_key(
+        &payment_method,
+        payer_openid.as_deref(),
+        client_ip.as_deref(),
+    );
+    let payment_metadata = anonymous_payment_metadata(
+        &payment_method,
+        client_ip.as_deref(),
+        payer_openid.as_deref(),
+    );
+    let payment_request_key =
+        cashier_payment_request_key(&claims.token_id, &payment_method, payer_key.as_deref());
     let command = match PayOwnerOrderCommand::new(PayOwnerOrderCommandInput {
         tenant_id: claims.tenant_id.clone(),
         organization_id: order.organization_id.clone(),
@@ -376,8 +393,8 @@ async fn create_cashier_payment(
         payment_scene: None,
         payment_attempt_callback_payload: None,
         payment_metadata,
-        request_no: format!("cashier-{}", claims.token_id),
-        idempotency_key: format!("cashier-{}-{payment_method}", claims.token_id),
+        request_no: payment_request_key.clone(),
+        idempotency_key: payment_request_key,
     }) {
         Ok(command) => command,
         Err(error) => return map_service_error(ctx, error),
@@ -478,27 +495,28 @@ fn to_cashier_view(
             .map(|value| (*value).to_owned())
             .collect(),
         expire_time: order.expire_time.clone(),
-        capability_expires_at: cashier_capability_expires_at(order.expire_time.as_deref()),
+        capability_expires_at: cashier_capability_expires_at(
+            order.expire_time.as_deref(),
+            claims.expires_at,
+        ),
     }
 }
 
 /// The anonymous cashier capability deadline.
 ///
-/// The capability token, its short link and the provider trade all live for
-/// [`CASHIER_TOKEN_TTL_SECONDS`], which is shorter than the order's own payment
-/// window. Exposing the earlier of the two lets every client stop rendering a
-/// scannable QR at the instant it stops being payable instead of guessing.
-fn cashier_capability_expires_at(order_expire_time: Option<&str>) -> String {
-    let capability_deadline = add_minutes(now(), CASHIER_TOKEN_TTL_SECONDS / 60);
-    let deadline = order_expire_time
-        .and_then(|value| parse_datetime(value.trim(), None))
-        .map_or(capability_deadline, |order_deadline| {
-            if is_before(order_deadline, capability_deadline) {
-                order_deadline
-            } else {
-                capability_deadline
-            }
-        });
+/// The capability token, its short link and the provider trade all stop at the
+/// token's own `expiresAt`, which is shorter than the order's payment window.
+/// The view must publish that instant instead of `now + TTL`: re-opening a QR
+/// that was minted ten minutes ago leaves five minutes, not fifteen, and a
+/// countdown that overstates the deadline keeps a dead QR on screen. The
+/// order's window is still honoured when it closes first.
+fn cashier_capability_expires_at(order_expire_time: Option<&str>, token_expires_at: i64) -> String {
+    let token_deadline = chrono::DateTime::<chrono::Utc>::from_timestamp(token_expires_at, 0)
+        .unwrap_or_else(|| add_minutes(now(), CASHIER_TOKEN_TTL_SECONDS / 60));
+    let deadline = match order_expire_time.and_then(|value| parse_datetime(value.trim(), None)) {
+        Some(order_deadline) => order_deadline.min(token_deadline),
+        None => token_deadline,
+    };
     format_datetime(deadline, None)
 }
 
@@ -520,22 +538,63 @@ fn to_payment_view(outcome: PayOwnerOrderOutcome) -> CashierPaymentResponse {
 /// this capability token.
 fn anonymous_payment_metadata(
     payment_method: &str,
-    headers: &HeaderMap,
+    client_ip: Option<&str>,
     payer_openid: Option<&str>,
 ) -> serde_json::Value {
     if let Some(openid) = payer_openid {
         return serde_json::json!({ "openid": openid });
     }
     if payment_method == "wechat_h5" {
-        let client_ip = extract_client_ip_from_headers(|name| {
-            headers
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        });
-        return serde_json::json!({ "client_ip": client_ip.to_string() });
+        return serde_json::json!({ "client_ip": client_ip.unwrap_or_default() });
     }
     serde_json::json!({})
+}
+
+/// The payer's real client IP, when the request carries one.
+fn client_ip_from_headers(headers: &HeaderMap) -> Option<String> {
+    let ip = extract_client_ip_from_headers(|name| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    })
+    .to_string();
+    let trimmed = ip.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Stable, non-reversible discriminator for the payer behind one request.
+///
+/// Only methods whose provider metadata is payer-specific are scoped: a native
+/// scan trade has no payer identity and must stay one shared attempt, while two
+/// people paying the same QR through JSAPI/H5 each need their own attempt.
+fn cashier_payer_key(
+    payment_method: &str,
+    payer_openid: Option<&str>,
+    client_ip: Option<&str>,
+) -> Option<String> {
+    let secret = match payment_method {
+        "wechat_jsapi" => payer_openid,
+        "wechat_h5" => client_ip,
+        _ => None,
+    }?
+    .trim();
+    if secret.is_empty() {
+        return None;
+    }
+    Some(sdkwork_utils_rust::crypto::sha256_hash(secret.as_bytes()))
+}
+
+/// Idempotency key / request number for one anonymous cashier payment.
+fn cashier_payment_request_key(
+    token_id: &str,
+    payment_method: &str,
+    payer_key: Option<&str>,
+) -> String {
+    match payer_key {
+        Some(payer_key) => format!("cashier-{token_id}-{payment_method}-{payer_key}"),
+        None => format!("cashier-{token_id}-{payment_method}"),
+    }
 }
 
 /// Verifies that `openid` was issued for this capability token.
@@ -605,7 +664,7 @@ mod tests {
             audience: sdkwork_utils_rust::CASHIER_TOKEN_AUDIENCE.to_owned(),
             epoch: 1,
             issued_at: 0,
-            expires_at: i64::MAX,
+            expires_at: now().timestamp() + CASHIER_TOKEN_TTL_SECONDS,
             token_id: "jti-1".to_owned(),
         }
     }
@@ -633,9 +692,26 @@ mod tests {
     fn capability_deadline_uses_the_order_window_when_it_closes_first() {
         // A short-lived order must stop the cashier at its own deadline.
         let order_expiry = order_deadline(5);
+        let token_expiry = now().timestamp() + CASHIER_TOKEN_TTL_SECONDS;
         assert_eq!(
-            cashier_capability_expires_at(Some(&order_expiry)),
+            cashier_capability_expires_at(Some(&order_expiry), token_expiry),
             order_expiry
+        );
+    }
+
+    #[test]
+    fn capability_deadline_never_exceeds_the_token_expiry() {
+        // The QR may be scanned minutes after it was minted. The remaining
+        // token window, not a fresh TTL, is what the page must count down.
+        let token_expiry = now().timestamp() + 120;
+        let far_order = order_deadline(30);
+        let deadline = cashier_capability_expires_at(Some(&far_order), token_expiry);
+        let parsed = parse_datetime(&deadline, None).expect("capability deadline parses");
+        let expected = chrono::DateTime::<chrono::Utc>::from_timestamp(token_expiry, 0)
+            .expect("token expiry is a valid timestamp");
+        assert!(
+            sdkwork_utils_rust::datetime::diff_millis(parsed, expected).abs() < 1_000,
+            "deadline {deadline} must be the token expiry, not now + TTL"
         );
     }
 
@@ -645,22 +721,26 @@ mod tests {
         // link and provider trade all stop at 15. Clients must see the earlier
         // deadline or they keep rendering a scannable, dead QR.
         let far = order_deadline(30);
-        let deadline = cashier_capability_expires_at(Some(&far));
+        let token_expiry = now().timestamp() + CASHIER_TOKEN_TTL_SECONDS;
+        let deadline = cashier_capability_expires_at(Some(&far), token_expiry);
         assert_ne!(deadline, far);
         let parsed = parse_datetime(&deadline, None).expect("capability deadline parses");
-        let expected = add_minutes(now(), CASHIER_TOKEN_TTL_SECONDS / 60);
+        let expected = chrono::DateTime::<chrono::Utc>::from_timestamp(token_expiry, 0)
+            .expect("token expiry is a valid timestamp");
         assert!(
-            sdkwork_utils_rust::datetime::diff_millis(parsed, expected).abs() < 5_000,
+            sdkwork_utils_rust::datetime::diff_millis(parsed, expected).abs() < 1_000,
             "deadline {deadline} must be about now + {CASHIER_TOKEN_TTL_SECONDS}s"
         );
     }
 
     #[test]
     fn capability_deadline_defaults_to_the_capability_ttl_without_an_order_window() {
-        let deadline = cashier_capability_expires_at(None);
+        let token_expiry = now().timestamp() + CASHIER_TOKEN_TTL_SECONDS;
+        let deadline = cashier_capability_expires_at(None, token_expiry);
         let parsed = parse_datetime(&deadline, None).expect("capability deadline parses");
-        let expected = add_minutes(now(), CASHIER_TOKEN_TTL_SECONDS / 60);
-        assert!(sdkwork_utils_rust::datetime::diff_millis(parsed, expected).abs() < 5_000);
+        let expected = chrono::DateTime::<chrono::Utc>::from_timestamp(token_expiry, 0)
+            .expect("token expiry is a valid timestamp");
+        assert!(sdkwork_utils_rust::datetime::diff_millis(parsed, expected).abs() < 1_000);
     }
     #[test]
     fn amount_and_currency_must_match_the_stored_order() {
@@ -701,6 +781,42 @@ mod tests {
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"wechat_jsapi"));
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"wechat_h5"));
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"alipay_wap"));
+    }
+
+    #[test]
+    fn a_shared_cashier_token_scopes_idempotency_to_the_payer() {
+        // Two people scanning the same QR with different WeChat accounts must
+        // get distinct attempts; a replay by the same payer must stay idempotent.
+        let first = cashier_payer_key("wechat_jsapi", Some("o-payer-1"), Some("10.0.0.1"));
+        let second = cashier_payer_key("wechat_jsapi", Some("o-payer-2"), Some("10.0.0.1"));
+        let repeated = cashier_payer_key("wechat_jsapi", Some("o-payer-1"), Some("10.0.0.1"));
+        assert!(first.is_some());
+        assert_ne!(first, second);
+        assert_eq!(first, repeated);
+        assert_ne!(
+            cashier_payment_request_key("jti-1", "wechat_jsapi", first.as_deref()),
+            cashier_payment_request_key("jti-1", "wechat_jsapi", second.as_deref())
+        );
+        // The payer key never exposes the raw openid.
+        assert!(!first.as_deref().unwrap_or_default().contains("o-payer-1"));
+    }
+
+    #[test]
+    fn wechat_h5_scopes_idempotency_by_client_ip_but_native_trades_do_not() {
+        let h5_a = cashier_payer_key("wechat_h5", None, Some("10.0.0.1"));
+        let h5_b = cashier_payer_key("wechat_h5", None, Some("10.0.0.2"));
+        assert_ne!(h5_a, h5_b);
+        // A native scan trade carries no payer identity: every scanner must
+        // reach the same provider trade, otherwise each scan creates a new one.
+        assert_eq!(
+            cashier_payer_key("wechat_pay", None, Some("10.0.0.1")),
+            None
+        );
+        assert_eq!(cashier_payer_key("alipay", None, Some("10.0.0.1")), None);
+        assert_eq!(
+            cashier_payment_request_key("jti-1", "wechat_pay", None),
+            "cashier-jti-1-wechat_pay"
+        );
     }
 
     #[test]

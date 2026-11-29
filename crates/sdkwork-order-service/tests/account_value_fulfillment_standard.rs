@@ -650,6 +650,7 @@ fn coupon_context(grant_amount: &str) -> AccountValueFulfillmentContext {
 
 struct MockCouponRedemptionPort {
     grant_amount: CommerceMoney,
+    benefit: Option<CouponRedemptionBenefit>,
     requests: Mutex<Vec<CouponRedemptionRequest>>,
     consumed_request_nos: Mutex<Vec<String>>,
 }
@@ -658,6 +659,7 @@ impl MockCouponRedemptionPort {
     fn new(grant_amount: &str) -> Self {
         Self {
             grant_amount: CommerceMoney::new(grant_amount).expect("coupon grant"),
+            benefit: None,
             requests: Mutex::new(Vec::new()),
             consumed_request_nos: Mutex::new(Vec::new()),
         }
@@ -700,6 +702,7 @@ impl CouponRedemptionPort for MockCouponRedemptionPort {
             consumed.push(request.request_no);
         }
         let grant_amount = self.grant_amount.clone();
+        let benefit = self.benefit.clone().unwrap_or(CouponRedemptionBenefit::TokenBankCredit { grant_amount });
         Box::pin(async move {
             // Yield so a concurrent replay reaches redemption before this
             // attempt finishes fulfilment.
@@ -707,10 +710,98 @@ impl CouponRedemptionPort for MockCouponRedemptionPort {
             Ok(CouponRedemptionOutcome {
                 accepted: true,
                 replayed,
-                benefit: CouponRedemptionBenefit::TokenBankCredit { grant_amount },
+                benefit,
             })
         })
     }
+}
+
+struct SuccessfulSubscriptionMembershipPort {
+    requests: Mutex<Vec<CouponSubscriptionFulfillmentRequest>>,
+}
+
+impl MembershipPurchaseFulfillmentPort for SuccessfulSubscriptionMembershipPort {
+    fn fulfill_membership_purchase<'a>(
+        &'a self,
+        _request: MembershipPurchaseFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipPurchaseFulfillmentOutcome> {
+        Box::pin(async { Err(CommerceServiceError::unsupported_capability("not used")) })
+    }
+
+    fn fulfill_coupon_subscription<'a>(
+        &'a self,
+        request: CouponSubscriptionFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionFulfillmentOutcome> {
+        self.requests.lock().expect("membership requests").push(request);
+        Box::pin(async {
+            Ok(CouponSubscriptionFulfillmentOutcome {
+                accepted: true,
+                replayed: false,
+                subscription_id: "sub-1".to_owned(),
+                starts_at: "2026-01-01T00:00:00Z".to_owned(),
+                expires_at: "2026-02-01T00:00:00Z".to_owned(),
+                fulfillment_status: "fulfilled".to_owned(),
+            })
+        })
+    }
+
+    fn fulfill_membership_quota_recharge<'a>(
+        &'a self,
+        _request: MembershipQuotaRechargeFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipQuotaRechargeFulfillmentOutcome> {
+        Box::pin(async { Err(CommerceServiceError::unsupported_capability("not used")) })
+    }
+}
+
+#[tokio::test]
+async fn coupon_subscription_local_commit_failure_preserves_remote_grant_stage() {
+    let store = Arc::new(MockAccountValueFulfillmentStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let benefit = CouponRedemptionBenefit::Subscription {
+        product_id: "product-1".to_owned(),
+        sku_id: "sku-1".to_owned(),
+        package_id: 1,
+        period: sdkwork_order_service::CouponSubscriptionPeriod::Month,
+        duration_days: 30,
+        daily_quota: 10,
+        total_quota: 300,
+    };
+    let mut context = coupon_context("300");
+    context.target_asset = AccountValueAssetCode::Subscription;
+    context.asset_unit_code = "SUBSCRIPTION_QUOTA".to_owned();
+    context.coupon_benefit = Some(benefit.clone());
+    store.seed_context(context);
+    let mut coupon = MockCouponRedemptionPort::new("300");
+    coupon.benefit = Some(benefit);
+    let membership = SuccessfulSubscriptionMembershipPort { requests: Mutex::new(Vec::new()) };
+    store.fail_next_commit();
+
+    let error = redeem_coupon_and_fulfill_order(
+        store.as_ref(),
+        &coupon,
+        ledger.as_ref(),
+        &membership,
+        coupon_command(),
+    )
+    .await
+    .expect_err("local commit failure");
+    assert!(matches!(error, CouponFulfillmentError::BenefitDelivery(_)));
+    assert_eq!(store.fulfillment_status("order-coupon-1"), "processing_membership_granted");
+    assert_eq!(membership.requests.lock().expect("requests").len(), 1);
+    assert_eq!(store.release_calls(), 0);
+    // Retry reuses the deterministic membership idempotency key, then commits.
+    redeem_coupon_and_fulfill_order(
+        store.as_ref(),
+        &coupon,
+        ledger.as_ref(),
+        &membership,
+        coupon_command(),
+    )
+    .await
+    .expect("idempotent membership replay and local commit");
+    let requests = membership.requests.lock().expect("requests");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].idempotency_key, requests[1].idempotency_key);
 }
 
 #[derive(Default)]
@@ -720,6 +811,7 @@ struct MockAccountValueFulfillmentStore {
     reserve_calls: Mutex<u32>,
     commit_calls: Mutex<u32>,
     release_calls: Mutex<u32>,
+    fail_next_commit: Mutex<bool>,
 }
 
 impl MockAccountValueFulfillmentStore {
@@ -738,12 +830,30 @@ impl MockAccountValueFulfillmentStore {
         *self.commit_calls.lock().expect("commit lock")
     }
 
+    fn release_calls(&self) -> u32 {
+        *self.release_calls.lock().expect("release lock")
+    }
+
     fn failure_evidence(&self, order_id: &str) -> Option<String> {
         self.failure_evidence
             .lock()
             .expect("failure evidence lock")
             .get(order_id)
             .cloned()
+    }
+
+    fn fail_next_commit(&self) {
+        *self.fail_next_commit.lock().expect("commit failure lock") = true;
+    }
+
+    fn fulfillment_status(&self, order_id: &str) -> String {
+        self.contexts
+            .lock()
+            .expect("contexts lock")
+            .get(order_id)
+            .expect("context")
+            .fulfillment_status
+            .clone()
     }
 }
 
@@ -1082,6 +1192,18 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
         Box::pin(async { Ok(true) })
     }
 
+    fn mark_coupon_subscription_remote_fulfilled<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()> {
+        let mut contexts = self.contexts.lock().expect("contexts lock");
+        if let Some(current) = contexts.get_mut(&context.order_id) {
+            current.fulfillment_status = "processing_membership_granted".to_owned();
+        }
+        Box::pin(async { Ok(()) })
+    }
+
     fn release_account_value_fulfillment_reservation<'a>(
         &'a self,
         _command: &'a FulfillAccountValueOrderCommand,
@@ -1096,6 +1218,10 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
         _command: FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
     ) -> AccountValueFulfillmentFuture<'a, FulfillAccountValueOrderOutcome> {
+        if *self.fail_next_commit.lock().expect("commit failure lock") {
+            *self.fail_next_commit.lock().expect("commit failure lock") = false;
+            return Box::pin(async { Err(CommerceServiceError::storage("injected local commit failure")) });
+        }
         *self.commit_calls.lock().expect("commit lock") += 1;
         let mut contexts = self.contexts.lock().expect("contexts lock");
         let Some(current) = contexts.get_mut(&context.order_id) else {
