@@ -47,11 +47,12 @@
     "preconditions": "实现 validate 在订单 refund_status 推进前拒绝不支持的业务退款；默认 no-op 仅适用于无前置条件的 handler"
   },
   "entitlementRefunds": {
-    "policy": "membership/subscription 主题、payment callback 或 order-item snapshot 中 targetAsset/assetCode=subscription，以及 refund request target_asset=subscription，均 fail-closed",
-    "error": "unsupported-capability",
-    "scope": "webhook、同步退款申请、幂等回放、同步执行、订单状态同步与 PSP 提交共用守卫；Membership 提供权威权益撤销/补偿 operation 前不得本地伪造",
-    "nonSuccess": "failed/canceled 仅释放 hold；processing 不移动资金，允许查询 PSP 对账",
-    "reconciliation": "PSP succeeded 后业务 validate 或订单结算守卫返回 unsupported-capability：不写 refunded、不执行 handler.handle；同一事务写 refund_status=reconciliation_required 和 commerce_order_event(event_type=refund_reconciliation_required, reason_code=entitlement_reversal_unavailable)，编排仍返回原错误"
+    "policy": "membership/subscription 订单（subject、payment callback 或 order-item snapshot 的 targetAsset/assetCode=subscription）纳入订单退款工作流：退款金额必须等于已捕获的 order_total 金额，target_asset 必须为 subscription，补偿只允许在 provider 退款成功之后经 MembershipPurchaseRefundPort 以 membership-refund:{refundId} 身份幂等执行（含 add_seats 席位扩容订单）",
+    "error": "优惠券发放的订阅（coupon_recharge + couponBenefit.kind=subscription）仍 fail-closed 为 unsupported-capability（promotion 无券核销反转、membership 无优惠券订阅撤销契约）；金额非捕获金额为 conflict；target 非 subscription 为 validation；捕获金额无法证明为 invalid-state",
+    "scope": "退款申请创建、幂等回放、同步执行共用同一 basis 校验；webhook 侧由 RefundNotifyHandler.validate 在订单 refund_status 推进前完成权益补偿或拒绝",
+    "nonSuccess": "provider 退款失败只标记 provider_refund_failed 且不调用权益补偿；processing 不移动资金，允许查询 PSP 对账；权益补偿失败保留 provider_refund_processing，使 Retry 以同一退款单身份重放而非二次补偿",
+    "settlement": "权益退款终态在一个事务内写 commerce_order_refund_request.status=refunded、commerce_order.refund_status=refunded 与 commerce_order_event(refund_succeeded、entitlement_refund_succeeded)；已终态请求的重放为 no-op",
+    "reconciliation": "PSP succeeded 后权益补偿仍不可用（asset_reversal 未配置或 coupon 契约缺失）：不写 refunded、不执行 handler.handle；同一事务写 refund_status=reconciliation_required 和 commerce_order_event(event_type=refund_reconciliation_required, reason_code=entitlement_reversal_unavailable)，编排仍返回原错误"
   },
   "security": {
     "rejectedAudit": "验签/规范化失败持久化 commerce_payment_webhook_event（status=rejected，系统租户 '0'，事件指纹 = sha256(body) 去重；payload 仅存 '{}'，原始体不落库——防未验证/攻击者数据持久化）",
