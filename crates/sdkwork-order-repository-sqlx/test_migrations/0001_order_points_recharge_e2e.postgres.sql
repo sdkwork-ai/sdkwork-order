@@ -46,7 +46,10 @@ ALTER TABLE commerce_order
     ADD COLUMN IF NOT EXISTS fulfillment_credit_attempt BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS fulfillment_credit_request_no TEXT,
     ADD COLUMN IF NOT EXISTS fulfillment_credit_idempotency_key TEXT,
-    ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT;
+    ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT,
+    ADD COLUMN IF NOT EXISTS scene_code TEXT,
+    ADD COLUMN IF NOT EXISTS tags TEXT,
+    ADD COLUMN IF NOT EXISTS remark TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
     ON commerce_order (updated_at, id)
@@ -319,8 +322,9 @@ CREATE TABLE IF NOT EXISTS commerce_after_sales_request (
 CREATE INDEX IF NOT EXISTS idx_after_sales_request_tenant_owner
     ON commerce_after_sales_request(tenant_id, owner_user_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_after_sales_request_idempotency
-    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency
+    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 -- Additive for pre-existing test databases created before the refund link.
 ALTER TABLE commerce_after_sales_request

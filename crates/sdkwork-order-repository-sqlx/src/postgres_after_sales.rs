@@ -64,7 +64,7 @@ impl PostgresCommerceOrderStore {
             .clone()
             .unwrap_or_else(|| detail.summary.currency_code.clone());
 
-        sqlx::query(
+        let insert_result = sqlx::query(
             r#"
             INSERT INTO commerce_after_sales_request
                 (id, tenant_id, organization_id, after_sales_no, order_id, owner_user_id,
@@ -93,8 +93,25 @@ impl PostgresCommerceOrderStore {
         .bind(&now)
         .bind(&now)
         .execute(&mut *tx)
-        .await
-        .map_err(|error| store_error("failed to insert after sales request", error))?;
+        .await;
+        if let Err(error) = insert_result {
+            let error = store_error("failed to insert after sales request", error);
+            if error.kind() == &sdkwork_contract_service::CommerceServiceErrorKind::Conflict {
+                // Concurrent identical submissions both passed the
+                // read-before-insert replay check. The unique
+                // (tenant_id, order_id, idempotency_key) index makes exactly
+                // one insert win; the loser replays the persisted case instead
+                // of surfacing a duplicate error.
+                let _ = tx.rollback().await;
+                if let Some(existing) = self
+                    .find_after_sales_request_by_idempotency(&command)
+                    .await?
+                {
+                    return Ok(existing);
+                }
+            }
+            return Err(error);
+        }
 
         // 写入行项明细（部分退款 / 换货场景）。
         for item in &command.items {
@@ -1116,4 +1133,53 @@ fn optional_string_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<Str
 
 fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
     optional_string_cell(row, column).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod after_sales_idempotency_index_tests {
+    /// The duplicate-case guard must be a database invariant: two concurrent
+    /// identical submissions cannot both pass the service replay check.
+    #[test]
+    fn after_sales_idempotency_boundary_is_unique_in_baseline_and_migration() {
+        let baseline =
+            include_str!("../../../database/ddl/baseline/postgres/0001_order_baseline.sql");
+        let migration = include_str!(
+            "../../../database/migrations/postgres/0032_after_sales_request_idempotency_unique.up.sql"
+        );
+
+        for (label, sql) in [("baseline", baseline), ("migration", migration)] {
+            assert!(
+                sql.contains(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency"
+                ),
+                "{label} must create the unique after-sales idempotency index"
+            );
+            assert!(
+                sql.contains(
+                    "ON commerce_after_sales_request(tenant_id, order_id, idempotency_key)"
+                ),
+                "{label} must bind the unique boundary to (tenant_id, order_id, idempotency_key)"
+            );
+            assert!(
+                sql.contains("WHERE idempotency_key IS NOT NULL"),
+                "{label} must keep the index partial so legacy NULL keys are tolerated"
+            );
+            assert!(
+                !sql.contains("CREATE INDEX IF NOT EXISTS idx_after_sales_request_idempotency"),
+                "{label} must not keep creating the superseded non-unique index"
+            );
+        }
+
+        assert!(
+            baseline
+                .matches("CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency")
+                .count()
+                >= 2,
+            "both the baseline table section and the folded 0008 migration section must be unique"
+        );
+        assert!(
+            migration.contains("DROP INDEX IF EXISTS idx_after_sales_request_idempotency"),
+            "the migration must supersede the old non-unique index"
+        );
+    }
 }

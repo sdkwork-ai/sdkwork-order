@@ -541,8 +541,9 @@ CREATE TABLE IF NOT EXISTS commerce_after_sales_request (
 CREATE INDEX IF NOT EXISTS idx_after_sales_request_tenant_owner
     ON commerce_after_sales_request(tenant_id, owner_user_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_after_sales_request_idempotency
-    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency
+    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS commerce_after_sales_request_item (
     id TEXT NOT NULL PRIMARY KEY,
@@ -1020,8 +1021,9 @@ CREATE TABLE IF NOT EXISTS commerce_after_sales_request (
 CREATE INDEX IF NOT EXISTS idx_after_sales_request_tenant_owner
     ON commerce_after_sales_request(tenant_id, owner_user_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_after_sales_request_idempotency
-    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency
+    ON commerce_after_sales_request(tenant_id, order_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS commerce_after_sales_request_item (
     id TEXT NOT NULL PRIMARY KEY,
