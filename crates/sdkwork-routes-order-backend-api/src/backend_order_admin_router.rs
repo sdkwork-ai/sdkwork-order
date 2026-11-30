@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::extract::{Extension, Path, Query, RawQuery, State};
@@ -9,14 +11,14 @@ use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_order_repository_sqlx::{PostgresCommerceOrderStore, PostgresCommerceRechargeStore};
 use sdkwork_order_service::{
-    parse_optional_scene, AccountValueAssetCode, AddOrderTagsCommand, CancelManagementOrderCommand,
-    CloseManagementOrderCommand, CreateOrderRefundRequestCommand, NoopPromotionDiscountPort,
-    OrderCancellationListQuery, OrderCancellationPage, OrderCancellationView,
-    OrderClassificationView, OrderManagementDetailQuery, OrderManagementEventListQuery,
-    OrderManagementEventPage, OrderManagementEventView, OrderManagementFacetView,
-    OrderManagementListPage, OrderManagementListQuery, OrderOwnerDetail, OrderOwnerSummary,
-    OrderTag, OrderTagSet, PhysicalInventoryReservationPort, PromotionDiscountPort,
-    ReplaceOrderClassificationCommand, ORDER_TAG_MAX_COUNT,
+    parse_optional_scene, AccountValueAssetCode, AccountValueRequestView, AddOrderTagsCommand,
+    CancelManagementOrderCommand, CloseManagementOrderCommand, CreateOrderRefundRequestCommand,
+    NoopPromotionDiscountPort, OrderCancellationListQuery, OrderCancellationPage,
+    OrderCancellationView, OrderClassificationView, OrderManagementDetailQuery,
+    OrderManagementEventListQuery, OrderManagementEventPage, OrderManagementEventView,
+    OrderManagementFacetView, OrderManagementListPage, OrderManagementListQuery, OrderOwnerDetail,
+    OrderOwnerSummary, OrderTag, OrderTagSet, PhysicalInventoryReservationPort,
+    PromotionDiscountPort, ReplaceOrderClassificationCommand, ORDER_TAG_MAX_COUNT,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
 use sdkwork_web_core::WebRequestContext;
@@ -53,11 +55,66 @@ mod permissions {
 struct BackendOrderAdminState {
     orders: BackendManagementOrderStore,
     payments: BackendManagementPaymentStore,
-    recharge: PostgresCommerceRechargeStore,
+    refunds: Arc<dyn BackendAdminRefundPort>,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
     /// Promotion-owned discount reservations. A terminal cancel/close must
     /// release the order's reservation, not only the expiration sweeper.
     promotion: Arc<dyn PromotionDiscountPort>,
+}
+
+type BackendAdminRefundFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
+
+/// Backend admin refund-request boundary.
+///
+/// Kept behind a port so the route/handler layer can be exercised with a fake
+/// store in unit tests. The production adapter owns the owner lookup on the
+/// order store and the refund-request insert on the recharge store; the handler
+/// owns request parsing, target/amount validation and command construction.
+trait BackendAdminRefundPort: Send + Sync {
+    fn resolve_owner_user_id<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> BackendAdminRefundFuture<'a, String>;
+
+    fn create_admin_order_refund_request<'a>(
+        &'a self,
+        command: CreateOrderRefundRequestCommand,
+    ) -> BackendAdminRefundFuture<'a, AccountValueRequestView>;
+}
+
+#[derive(Clone)]
+struct PostgresBackendAdminRefundPort {
+    orders: BackendManagementOrderStore,
+    recharge: PostgresCommerceRechargeStore,
+}
+
+impl BackendAdminRefundPort for PostgresBackendAdminRefundPort {
+    fn resolve_owner_user_id<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> BackendAdminRefundFuture<'a, String> {
+        let orders = self.orders.clone();
+        Box::pin(async move {
+            resolve_management_order_owner_user_id(&orders, tenant_id, organization_id, order_id)
+                .await
+        })
+    }
+
+    fn create_admin_order_refund_request<'a>(
+        &'a self,
+        command: CreateOrderRefundRequestCommand,
+    ) -> BackendAdminRefundFuture<'a, AccountValueRequestView> {
+        Box::pin(async move {
+            self.recharge
+                .create_admin_order_refund_request(command)
+                .await
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,10 +344,14 @@ fn build_backend_order_admin_router(
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
     promotion: Arc<dyn PromotionDiscountPort>,
 ) -> Router {
+    let refunds: Arc<dyn BackendAdminRefundPort> = Arc::new(PostgresBackendAdminRefundPort {
+        orders: orders.clone(),
+        recharge,
+    });
     let state = BackendOrderAdminState {
         orders,
         payments,
-        recharge,
+        refunds,
         inventory,
         promotion,
     };
@@ -613,10 +674,42 @@ async fn close_order(
     }
 }
 
-fn validate_admin_refund_amount(value: &str, field_name: &str) -> Result<CommerceMoney, String> {
+/// Resolves the admin refund target, which is required because it selects the
+/// order's reversal path.
+///
+/// `token_bank` covers Token Bank orders, `points`/`cash` their orders, and
+/// `subscription` membership or coupon-granted subscription orders. There is no
+/// default: guessing `token_bank` is what made subscription refunds impossible.
+fn required_admin_refund_target(value: Option<&str>) -> Result<AccountValueAssetCode, String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Err("targetAsset is required".to_string());
+    };
+    AccountValueAssetCode::parse(value).map_err(|error| error.message().to_string())
+}
+
+fn validate_admin_refund_amount_for_target(
+    value: &str,
+    target_asset: AccountValueAssetCode,
+) -> Result<CommerceMoney, String> {
+    // A subscription refund may be exactly 0 when the original order captured no
+    // money (a coupon-granted subscription); the repository still requires the
+    // amount to equal the captured amount exactly. Every other target keeps the
+    // positive-amount rule.
+    validate_admin_refund_amount_with_zero(
+        value,
+        "refund amount",
+        target_asset == AccountValueAssetCode::Subscription,
+    )
+}
+
+fn validate_admin_refund_amount_with_zero(
+    value: &str,
+    field_name: &str,
+    allow_zero: bool,
+) -> Result<CommerceMoney, String> {
     let cents =
         admin_money_cents(value).map_err(|_| format!("{field_name} must be a decimal amount"))?;
-    if cents <= 0 {
+    if cents < 0 || (!allow_zero && cents == 0) {
         return Err(format!("{field_name} must be greater than zero"));
     }
     CommerceMoney::new(&cents.to_string()).map_err(str::to_string)
@@ -636,6 +729,9 @@ fn validate_admin_currency_code(value: Option<&str>) -> Result<String, String> {
 
 fn admin_money_cents(amount: &str) -> Result<i64, ()> {
     let value = amount.trim();
+    if value.starts_with('-') {
+        return Err(());
+    }
     let mut parts = value.split('.');
     let whole = parts
         .next()
@@ -696,7 +792,11 @@ async fn create_refund_request(
             Ok(value) => value,
             Err(response) => return *response,
         };
-    let amount = match validate_admin_refund_amount(&body.amount, "refund amount") {
+    let target_asset = match required_admin_refund_target(body.target_asset.as_deref()) {
+        Ok(value) => value,
+        Err(message) => return validation(ctx, message),
+    };
+    let amount = match validate_admin_refund_amount_for_target(&body.amount, target_asset) {
         Ok(value) => value,
         Err(message) => return validation(ctx, message),
     };
@@ -705,18 +805,14 @@ async fn create_refund_request(
             Ok(value) => value,
             Err(message) => return validation(ctx, message),
         };
-    let target_asset =
-        match AccountValueAssetCode::parse(body.target_asset.as_deref().unwrap_or("token_bank")) {
-            Ok(value) => value,
-            Err(error) => return validation(ctx, error.message()),
-        };
-    let owner_user_id = match resolve_management_order_owner_user_id(
-        &state.orders,
-        &subject.tenant_id,
-        subject.organization_id.as_deref(),
-        &order_id,
-    )
-    .await
+    let owner_user_id = match state
+        .refunds
+        .resolve_owner_user_id(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &order_id,
+        )
+        .await
     {
         Ok(owner) => owner,
         Err(error) => return map_service_error(ctx, error),
@@ -745,7 +841,7 @@ async fn create_refund_request(
     command.reason_code = body.reason_code;
     command.reason_detail = body.reason_message;
     match state
-        .recharge
+        .refunds
         .create_admin_order_refund_request(command)
         .await
     {
@@ -1131,16 +1227,39 @@ fn format_order_status_name(status: &str) -> String {
 
 #[cfg(test)]
 mod admin_refund_request_tests {
-    use super::{admin_money_cents, validate_admin_currency_code, validate_admin_refund_amount};
+    use std::sync::Mutex;
+
+    use axum::extract::{Extension, Path, State};
+    use axum::http::{HeaderMap, HeaderValue, StatusCode};
+    use axum::Json;
+    use sdkwork_iam_context_service::{AuthLevel, DeploymentMode, Environment, IamAppContext};
+    use sdkwork_order_repository_sqlx::PostgresCommerceOrderStore;
+    use sdkwork_order_service::{
+        AccountValueOrderSubject, AccountValueRequestView, CreateOrderRefundRequestCommand,
+        NoopPromotionDiscountPort, UnavailablePhysicalInventoryReservationPort,
+    };
+    use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
+    use sdkwork_web_core::{
+        ServerRequestId, WebApiSurface, WebAuthMode, WebOperationBinding, WebRequestContext,
+        WebTransportFacts,
+    };
+
+    use super::{
+        admin_money_cents, create_refund_request, required_admin_refund_target,
+        validate_admin_currency_code, validate_admin_refund_amount_for_target,
+        AdminCreateRefundRequestBody, BackendAdminRefundFuture, BackendAdminRefundPort,
+        BackendManagementOrderStore, BackendManagementPaymentStore, BackendOrderAdminState,
+    };
 
     #[test]
     fn refund_amount_must_be_positive() {
-        assert!(validate_admin_refund_amount("0.00", "refund amount").is_err());
-        assert!(validate_admin_refund_amount("-1.00", "refund amount").is_err());
-        assert!(validate_admin_refund_amount("abc", "refund amount").is_err());
-        assert!(validate_admin_refund_amount("1.234", "refund amount").is_err());
-        assert!(validate_admin_refund_amount("50.00", "refund amount").is_ok());
-        assert!(validate_admin_refund_amount("100", "refund amount").is_ok());
+        let token_bank = sdkwork_order_service::AccountValueAssetCode::TokenBank;
+        assert!(validate_admin_refund_amount_for_target("0.00", token_bank).is_err());
+        assert!(validate_admin_refund_amount_for_target("-1.00", token_bank).is_err());
+        assert!(validate_admin_refund_amount_for_target("abc", token_bank).is_err());
+        assert!(validate_admin_refund_amount_for_target("1.234", token_bank).is_err());
+        assert!(validate_admin_refund_amount_for_target("50.00", token_bank).is_ok());
+        assert!(validate_admin_refund_amount_for_target("100", token_bank).is_ok());
     }
 
     #[test]
@@ -1158,5 +1277,260 @@ mod admin_refund_request_tests {
         assert_eq!(validate_admin_currency_code(Some("usd")).unwrap(), "USD");
         assert!(validate_admin_currency_code(Some("US")).is_err());
         assert!(validate_admin_currency_code(Some("US1")).is_err());
+    }
+
+    #[test]
+    fn refund_target_is_required_and_only_accepts_domain_assets() {
+        assert_eq!(
+            required_admin_refund_target(Some("token_bank")).expect("token bank"),
+            sdkwork_order_service::AccountValueAssetCode::TokenBank
+        );
+        assert_eq!(
+            required_admin_refund_target(Some(" points ")).expect("points"),
+            sdkwork_order_service::AccountValueAssetCode::Points
+        );
+        assert_eq!(
+            required_admin_refund_target(Some("cash")).expect("cash"),
+            sdkwork_order_service::AccountValueAssetCode::Cash
+        );
+        assert_eq!(
+            required_admin_refund_target(Some("subscription")).expect("subscription"),
+            sdkwork_order_service::AccountValueAssetCode::Subscription
+        );
+        assert_eq!(
+            required_admin_refund_target(None).expect_err("missing target"),
+            "targetAsset is required"
+        );
+        assert_eq!(
+            required_admin_refund_target(Some("  ")).expect_err("blank target"),
+            "targetAsset is required"
+        );
+        assert!(
+            required_admin_refund_target(Some("gift_card")).is_err(),
+            "unsupported targets must be rejected"
+        );
+    }
+
+    #[test]
+    fn subscription_refund_may_be_zero_while_other_targets_stay_positive() {
+        let subscription = sdkwork_order_service::AccountValueAssetCode::Subscription;
+        assert_eq!(
+            validate_admin_refund_amount_for_target("0", subscription)
+                .expect("coupon-granted subscription refund")
+                .as_str(),
+            "0"
+        );
+        assert!(validate_admin_refund_amount_for_target(
+            "0",
+            sdkwork_order_service::AccountValueAssetCode::TokenBank
+        )
+        .is_err());
+        assert!(validate_admin_refund_amount_for_target("-0.50", subscription).is_err());
+    }
+
+    #[derive(Default)]
+    struct FakeAdminRefundPort {
+        commands: Mutex<Vec<CreateOrderRefundRequestCommand>>,
+    }
+
+    impl FakeAdminRefundPort {
+        fn commands(&self) -> Vec<CreateOrderRefundRequestCommand> {
+            self.commands.lock().expect("commands lock").clone()
+        }
+    }
+
+    impl BackendAdminRefundPort for FakeAdminRefundPort {
+        fn resolve_owner_user_id<'a>(
+            &'a self,
+            _tenant_id: &'a str,
+            _organization_id: Option<&'a str>,
+            _order_id: &'a str,
+        ) -> BackendAdminRefundFuture<'a, String> {
+            Box::pin(async move { Ok("user-1".to_owned()) })
+        }
+
+        fn create_admin_order_refund_request<'a>(
+            &'a self,
+            command: CreateOrderRefundRequestCommand,
+        ) -> BackendAdminRefundFuture<'a, AccountValueRequestView> {
+            self.commands
+                .lock()
+                .expect("commands lock")
+                .push(command.clone());
+            let view = AccountValueRequestView::new(
+                &command.refund_request_id,
+                &command.request_no,
+                Some(&command.original_order_id),
+                &command.owner_user_id,
+                AccountValueOrderSubject::RefundRequest,
+                command.target_asset,
+                command.amount,
+                &command.currency_code,
+                "requested",
+                None,
+                "2026-01-01T00:00:00.000Z",
+                "2026-01-01T00:00:00.000Z",
+            )
+            .expect("refund request view");
+            Box::pin(async move { Ok(view) })
+        }
+    }
+
+    fn backend_operator_context() -> IamAppContext {
+        IamAppContext::new(
+            "100001",
+            Some("org-1"),
+            "900001",
+            "session-1",
+            "sdkwork-order-backend",
+            Environment::Dev,
+            DeploymentMode::Saas,
+            AuthLevel::Mfa,
+            vec!["tenant:100001".to_owned(), "organization:org-1".to_owned()],
+            vec!["commerce.orders.manage".to_owned()],
+        )
+    }
+
+    fn backend_web_context() -> WebRequestContext {
+        WebRequestContext {
+            request_id: ServerRequestId("request-admin-refund-1".to_owned()),
+            api_surface: WebApiSurface::BackendApi,
+            auth_mode: WebAuthMode::DualToken,
+            transport: WebTransportFacts {
+                path: "/backend/v3/api/orders/order-sub-1/refund_requests".to_owned(),
+                method: "POST".to_owned(),
+                auth_token_present: true,
+                access_token_present: true,
+                api_key_present: false,
+                ingress_token_present: false,
+                oauth_bearer_present: false,
+                agent_token_present: false,
+            },
+            principal: None,
+            locale: None,
+            client_kind: None,
+            operation: Some(WebOperationBinding {
+                operation_id: "orders.admin.refundRequests.create".to_owned(),
+                route_template: "/backend/v3/api/orders/{orderId}/refund_requests".to_owned(),
+                rate_limit_tier: None,
+                idempotent: true,
+            }),
+            trace_id: Some("trace-admin-refund-1".to_owned()),
+            idempotency_key: None,
+        }
+    }
+
+    fn test_state(refunds: std::sync::Arc<FakeAdminRefundPort>) -> BackendOrderAdminState {
+        let pool = sqlx::PgPool::connect_lazy("postgresql://postgres@127.0.0.1:1/postgres")
+            .expect("lazy pool");
+        let credentials = ProviderCredentialBundle::from_env();
+        let registry = std::sync::Arc::new(PaymentProviderRegistry::from_credentials(
+            credentials.clone(),
+        ));
+        BackendOrderAdminState {
+            orders: BackendManagementOrderStore::Postgres(std::sync::Arc::new(
+                PostgresCommerceOrderStore::new(pool.clone()),
+            )),
+            payments: BackendManagementPaymentStore::Postgres {
+                pool,
+                registry,
+                credentials,
+            },
+            refunds,
+            inventory: std::sync::Arc::new(UnavailablePhysicalInventoryReservationPort),
+            promotion: std::sync::Arc::new(NoopPromotionDiscountPort),
+        }
+    }
+
+    async fn call_create_refund(
+        state: BackendOrderAdminState,
+        body: AdminCreateRefundRequestBody,
+    ) -> axum::response::Response {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "Idempotency-Key",
+            HeaderValue::from_static("admin-refund-1"),
+        );
+        headers.insert(
+            "Sdkwork-Request-No",
+            HeaderValue::from_static("ADMIN-REFUND-1"),
+        );
+        create_refund_request(
+            State(state),
+            Extension(backend_operator_context()),
+            Extension(backend_web_context()),
+            headers,
+            Path("order-sub-1".to_owned()),
+            Json(body),
+        )
+        .await
+    }
+
+    fn refund_body(target_asset: &str, amount: &str) -> AdminCreateRefundRequestBody {
+        AdminCreateRefundRequestBody {
+            amount: amount.to_owned(),
+            currency_code: Some("CNY".to_owned()),
+            target_asset: Some(target_asset.to_owned()),
+            reason_code: Some("member_request".to_owned()),
+            reason_message: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_route_creates_a_subscription_target_refund() {
+        let refunds = std::sync::Arc::new(FakeAdminRefundPort::default());
+        let response = call_create_refund(
+            test_state(refunds.clone()),
+            refund_body("subscription", "0"),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let commands = refunds.commands();
+        assert_eq!(commands.len(), 1);
+        let command = &commands[0];
+        assert_eq!(
+            command.target_asset,
+            sdkwork_order_service::AccountValueAssetCode::Subscription,
+            "the admin route must pass the requested target through, not default it"
+        );
+        assert_eq!(command.amount.as_str(), "0");
+        assert_eq!(command.currency_code, "CNY");
+        assert_eq!(command.original_order_id, "order-sub-1");
+        assert_eq!(command.owner_user_id, "user-1");
+        assert_eq!(command.request_no, "ADMIN-REFUND-1");
+        assert_eq!(command.idempotency_key, "admin-refund-1");
+        assert_eq!(
+            command.refund_request_id,
+            "refund-100001-user-1-admin-refund-1"
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_route_rejects_an_unsupported_or_missing_target() {
+        let refunds = std::sync::Arc::new(FakeAdminRefundPort::default());
+        let unsupported =
+            call_create_refund(test_state(refunds.clone()), refund_body("gift_card", "100")).await;
+        assert_eq!(unsupported.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            refunds.commands().is_empty(),
+            "an unsupported target must never reach the refund store"
+        );
+
+        let mut missing = refund_body("subscription", "100");
+        missing.target_asset = None;
+        let response = call_create_refund(test_state(refunds.clone()), missing).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("problem body");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("problem json");
+        assert!(
+            body["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("targetAsset is required")),
+            "missing targetAsset must be reported as a validation error: {body}"
+        );
+        assert!(refunds.commands().is_empty());
     }
 }
