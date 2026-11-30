@@ -23,6 +23,12 @@ const HTTP_ROUTES: &[HttpRoute] = &[
     ),
     HttpRoute::dual_token(
         HttpMethod::Get,
+        "/backend/v3/api/orders/facets",
+        "orders",
+        "orders.admin.facets.list",
+    ),
+    HttpRoute::dual_token(
+        HttpMethod::Get,
         "/backend/v3/api/orders/{orderId}",
         "orders",
         "orders.admin.retrieve",
@@ -357,6 +363,7 @@ mod tests {
     #[test]
     fn openapi_operations_are_declared_in_manifest() {
         let manifest = backend_route_manifest();
+        let declared = exact_declared_routes(&manifest);
         let openapi: serde_json::Value = serde_json::from_str(include_str!(
             "../../../apis/backend-api/order/order-backend-api.openapi.json"
         ))
@@ -377,8 +384,9 @@ mod tests {
                     operation["operationId"].is_string(),
                     "{method} {path} must declare an operationId"
                 );
+                let key = (method.to_owned(), path.to_owned());
                 assert!(
-                    manifest.match_route(method, path).is_some(),
+                    declared.contains(&key),
                     "OpenAPI operation {method} {path} ({}) is missing from the route manifest",
                     operation["operationId"]
                 );
@@ -393,17 +401,38 @@ mod tests {
     #[test]
     fn router_declarations_are_declared_in_manifest() {
         let manifest = backend_route_manifest();
+        let declared = exact_declared_routes(&manifest);
         let routes = declared_router_routes();
         assert!(
             !routes.is_empty(),
             "router scan found no backend routes; the static scan is broken"
         );
         for (method, path) in routes {
+            let key = (method.clone(), path.clone());
             assert!(
-                manifest.match_route(&method, &path).is_some(),
+                declared.contains(&key),
                 "router route {method} {path} is missing from the route manifest"
             );
         }
+    }
+
+    /// Exact `(method, path)` manifest pairs.
+    ///
+    /// `HttpRouteManifest::match_route` is a runtime matcher that treats a
+    /// template segment as a wildcard, so `/orders/facets` would match the
+    /// `/orders/{orderId}` template and hide a missing literal route. Contract
+    /// checks must compare the declared pairs exactly instead.
+    fn exact_declared_routes(manifest: &HttpRouteManifest) -> Vec<(String, String)> {
+        manifest
+            .routes()
+            .iter()
+            .map(|route| {
+                (
+                    manifest_method_wire(route.method).to_owned(),
+                    route.path.to_owned(),
+                )
+            })
+            .collect()
     }
 
     /// Extract `(method, path)` pairs from the `.route(...)` chains the backend
