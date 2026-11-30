@@ -21,7 +21,7 @@ async fn promotion_retry_claim_is_exclusive_and_completion_requires_the_lease() 
             r#"
             INSERT INTO commerce_order_promotion_settlement_retry
                 (tenant_id, organization_id, order_id, owner_user_id, attempts, next_attempt_at)
-            VALUES ($1, '0', $2, 'owner', 1, NOW() - INTERVAL '1 second')
+            VALUES ($1, '0', $2, 'owner', 1, '2026-11-30T11:59:00.000Z'::timestamptz)
             "#,
         )
         .bind(&tenant)
@@ -82,7 +82,7 @@ async fn promotion_retry_claim_is_exclusive_and_completion_requires_the_lease() 
     assert_eq!(removed, 0);
 
     sqlx::query(
-        "UPDATE commerce_order_promotion_settlement_retry SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE tenant_id = $1 AND order_id = $2",
+        "UPDATE commerce_order_promotion_settlement_retry SET next_attempt_at = '2026-11-30T11:59:00.000Z'::timestamptz WHERE tenant_id = $1 AND order_id = $2",
     )
     .bind(&tenant)
     .bind(&order_b)
@@ -153,7 +153,7 @@ async fn promotion_retry_claim_is_exclusive_and_completion_requires_the_lease() 
     assert_eq!(last_error, "permanent promotion rejection");
 
     sqlx::query(
-        "UPDATE commerce_order_promotion_settlement_retry SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE tenant_id = $1 AND order_id = $2",
+        "UPDATE commerce_order_promotion_settlement_retry SET next_attempt_at = '2026-11-30T11:59:00.000Z'::timestamptz WHERE tenant_id = $1 AND order_id = $2",
     )
     .bind(&tenant)
     .bind(&order_b)
