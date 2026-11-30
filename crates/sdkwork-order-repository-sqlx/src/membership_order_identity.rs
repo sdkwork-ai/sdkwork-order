@@ -11,11 +11,15 @@ pub(crate) fn membership_order_request_fingerprint(
         "packageId": command.package_id,
         "paymentMethod": command.method,
         "paymentProduct": command.payment_product,
+        // Seat-priced actions (purchase/renew/upgrade/add_seats) are billed per
+        // seat, so the count is part of the request identity. Without it the
+        // same Idempotency-Key replayed with a different seat count would be
+        // accepted as a replay and silently return the old order.
+        "quantity": command.quantity,
         "source": command.source,
     });
     if command.action == "recharge" {
         fingerprint["grantQuantity"] = serde_json::json!(command.grant_quantity);
-        fingerprint["quantity"] = serde_json::json!(command.quantity);
     }
     sha256_hash(fingerprint.to_string().as_bytes())
 }
@@ -144,15 +148,62 @@ mod tests {
         );
     }
 
+    fn command_for_action(action: &str) -> CreateMembershipOrderCommand {
+        CreateMembershipOrderCommand::new(
+            "tenant-1",
+            Some("0"),
+            "user-1",
+            "201",
+            action,
+            "wechat_pay",
+            "wechat_native",
+            "order-1",
+            "item-1",
+            "MB1",
+            "MEMBERSHIP1",
+            "2026-07-26T00:00:00Z",
+            "2026-07-26T00:30:00Z",
+            "idem-1",
+            None,
+            None,
+            None,
+            None,
+            1,
+        )
+        .expect("membership command")
+    }
+
     #[test]
-    fn ordinary_purchase_keeps_its_historical_transport_fingerprint() {
-        let original = command("wechat_pay", "wechat_native");
+    fn seat_quantity_changes_the_transport_fingerprint_for_every_seat_action() {
+        for action in ["purchase", "renew", "upgrade", "add_seats"] {
+            let single_seat = command_for_action(action);
+            let mut five_seats = single_seat.clone();
+            five_seats.quantity = 5;
+            assert_ne!(
+                membership_order_request_fingerprint(&single_seat),
+                membership_order_request_fingerprint(&five_seats),
+                "{action} must bind the seat quantity into the idempotency fingerprint"
+            );
+        }
+    }
+
+    #[test]
+    fn identical_seat_replay_still_matches_but_a_different_quantity_conflicts() {
+        let original = command_for_action("purchase");
+        let persisted = membership_order_request_fingerprint(&original);
+        ensure_membership_request_fingerprint_matches(
+            &persisted,
+            &membership_order_request_fingerprint(&original),
+        )
+        .expect("identical replay must match");
+
         let mut expanded = original.clone();
         expanded.quantity = 5;
-        assert_eq!(
-            membership_order_request_fingerprint(&original),
-            membership_order_request_fingerprint(&expanded)
-        );
+        assert!(ensure_membership_request_fingerprint_matches(
+            &persisted,
+            &membership_order_request_fingerprint(&expanded)
+        )
+        .is_err());
     }
 
     #[test]

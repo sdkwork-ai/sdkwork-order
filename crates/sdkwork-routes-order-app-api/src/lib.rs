@@ -67,8 +67,9 @@ pub use order_discount_router::{
 };
 pub use order_router::{
     app_order_router_with_postgres_pool, app_order_router_with_postgres_pool_and_inventory,
-    build_app_order_router, build_app_order_router_with_inventory, CommerceOrderFuture,
-    CommerceOrderStore, OwnerOrderPaymentStore,
+    app_order_router_with_postgres_pool_and_inventory_and_promotion, build_app_order_router,
+    build_app_order_router_with_inventory, build_app_order_router_with_inventory_and_promotion,
+    CommerceOrderFuture, CommerceOrderStore, OwnerOrderPaymentStore,
 };
 pub use payment_webhook_router::{
     app_payment_webhook_router_with_postgres_pool,

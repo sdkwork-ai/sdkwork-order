@@ -10,12 +10,13 @@ use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_order_repository_sqlx::{PostgresCommerceOrderStore, PostgresCommerceRechargeStore};
 use sdkwork_order_service::{
     parse_optional_scene, AccountValueAssetCode, AddOrderTagsCommand, CancelManagementOrderCommand,
-    CloseManagementOrderCommand, CreateOrderRefundRequestCommand, OrderCancellationListQuery,
-    OrderCancellationPage, OrderCancellationView, OrderClassificationView,
-    OrderManagementDetailQuery, OrderManagementEventListQuery, OrderManagementEventPage,
-    OrderManagementEventView, OrderManagementFacetView, OrderManagementListPage,
-    OrderManagementListQuery, OrderOwnerDetail, OrderOwnerSummary, OrderTag, OrderTagSet,
-    PhysicalInventoryReservationPort, ReplaceOrderClassificationCommand, ORDER_TAG_MAX_COUNT,
+    CloseManagementOrderCommand, CreateOrderRefundRequestCommand, NoopPromotionDiscountPort,
+    OrderCancellationListQuery, OrderCancellationPage, OrderCancellationView,
+    OrderClassificationView, OrderManagementDetailQuery, OrderManagementEventListQuery,
+    OrderManagementEventPage, OrderManagementEventView, OrderManagementFacetView,
+    OrderManagementListPage, OrderManagementListQuery, OrderOwnerDetail, OrderOwnerSummary,
+    OrderTag, OrderTagSet, PhysicalInventoryReservationPort, PromotionDiscountPort,
+    ReplaceOrderClassificationCommand, ORDER_TAG_MAX_COUNT,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
 use sdkwork_web_core::WebRequestContext;
@@ -54,6 +55,9 @@ struct BackendOrderAdminState {
     payments: BackendManagementPaymentStore,
     recharge: PostgresCommerceRechargeStore,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    /// Promotion-owned discount reservations. A terminal cancel/close must
+    /// release the order's reservation, not only the expiration sweeper.
+    promotion: Arc<dyn PromotionDiscountPort>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -245,6 +249,18 @@ pub fn backend_order_admin_router_with_postgres_pool(
     pool: PgPool,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
 ) -> Router {
+    backend_order_admin_router_with_postgres_pool_and_promotion(
+        pool,
+        inventory,
+        Arc::new(NoopPromotionDiscountPort),
+    )
+}
+
+pub fn backend_order_admin_router_with_postgres_pool_and_promotion(
+    pool: PgPool,
+    inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    promotion: Arc<dyn PromotionDiscountPort>,
+) -> Router {
     let credentials = ProviderCredentialBundle::from_env();
     let registry = Arc::new(PaymentProviderRegistry::from_credentials(
         credentials.clone(),
@@ -260,6 +276,7 @@ pub fn backend_order_admin_router_with_postgres_pool(
         },
         PostgresCommerceRechargeStore::new(pool),
         inventory,
+        promotion,
     )
 }
 
@@ -268,12 +285,14 @@ fn build_backend_order_admin_router(
     payments: BackendManagementPaymentStore,
     recharge: PostgresCommerceRechargeStore,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    promotion: Arc<dyn PromotionDiscountPort>,
 ) -> Router {
     let state = BackendOrderAdminState {
         orders,
         payments,
         recharge,
         inventory,
+        promotion,
     };
     Router::new()
         .route("/backend/v3/api/orders", get(list_orders))
@@ -533,6 +552,7 @@ async fn cancel_order(
         &state.orders,
         &state.payments,
         state.inventory.as_ref(),
+        state.promotion.as_ref(),
         command,
     )
     .await
@@ -582,6 +602,7 @@ async fn close_order(
         &state.orders,
         &state.payments,
         state.inventory.as_ref(),
+        state.promotion.as_ref(),
         command,
     )
     .await

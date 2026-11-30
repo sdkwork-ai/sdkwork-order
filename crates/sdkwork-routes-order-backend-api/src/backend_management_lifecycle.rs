@@ -6,8 +6,9 @@ use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_repository_sqlx::PostgresCommerceOrderStore;
 use sdkwork_order_service::{
     physical_inventory_release_idempotency_key, physical_order_fulfillment_requires_release,
-    CancelManagementOrderCommand, CloseManagementOrderCommand, OrderOwnerDetailQuery,
-    PhysicalInventoryReservationPort, ReleasePhysicalOrderInventoryRequest,
+    release_order_promotion_discount, CancelManagementOrderCommand, CloseManagementOrderCommand,
+    OrderOwnerDetailQuery, PhysicalInventoryReservationPort, PromotionDiscountPort,
+    ReleasePhysicalOrderInventoryRequest,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
 use sdkwork_payment_repository_sqlx::cancel_owner_order_payments_with_provider_postgres;
@@ -32,6 +33,7 @@ pub async fn cancel_management_order_with_payments(
     orders: &BackendManagementOrderStore,
     payments: &BackendManagementPaymentStore,
     inventory: &dyn PhysicalInventoryReservationPort,
+    promotion: &dyn PromotionDiscountPort,
     command: CancelManagementOrderCommand,
 ) -> Result<(), CommerceServiceError> {
     let owner_user_id = resolve_management_order_owner_user_id(
@@ -68,11 +70,16 @@ pub async fn cancel_management_order_with_payments(
         &owner_user_id,
     )
     .await?;
+    let tenant_id = command.tenant_id.clone();
+    let organization_id = command.organization_id.clone();
+    let order_id = command.order_id.clone();
     match orders {
         BackendManagementOrderStore::Postgres(store) => {
             store.cancel_management_order(command).await?
         }
     }
+    release_promotion_discount_or_log(promotion, &tenant_id, organization_id.as_deref(), &order_id)
+        .await;
     if requires_inventory_release {
         inventory.release_physical_order_inventory(release).await?;
     }
@@ -83,6 +90,7 @@ pub async fn close_management_order_with_payments(
     orders: &BackendManagementOrderStore,
     payments: &BackendManagementPaymentStore,
     inventory: &dyn PhysicalInventoryReservationPort,
+    promotion: &dyn PromotionDiscountPort,
     command: CloseManagementOrderCommand,
 ) -> Result<(), CommerceServiceError> {
     let owner_user_id = resolve_management_order_owner_user_id(
@@ -118,15 +126,42 @@ pub async fn close_management_order_with_payments(
         &owner_user_id,
     )
     .await?;
+    let tenant_id = command.tenant_id.clone();
+    let organization_id = command.organization_id.clone();
+    let order_id = command.order_id.clone();
     match orders {
         BackendManagementOrderStore::Postgres(store) => {
             store.close_management_order(command).await?
         }
     }
+    release_promotion_discount_or_log(promotion, &tenant_id, organization_id.as_deref(), &order_id)
+        .await;
     if requires_inventory_release {
         inventory.release_physical_order_inventory(release).await?;
     }
     Ok(())
+}
+
+/// Best-effort release of the order's promotion discount reservation after the
+/// cancel/close transaction committed. Release is idempotent, so a replay of
+/// the cancel/close command is a no-op; a promotion outage is logged because
+/// the promotion stale sweeper remains the backstop.
+async fn release_promotion_discount_or_log(
+    promotion: &dyn PromotionDiscountPort,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+) {
+    if let Err(error) =
+        release_order_promotion_discount(promotion, tenant_id, organization_id, order_id).await
+    {
+        tracing::warn!(
+            target = "order.management_lifecycle",
+            order_id = %order_id,
+            error = ?error,
+            "failed to release promotion discount reservations for the terminal order"
+        );
+    }
 }
 
 /// Whether the order holds a physical inventory reservation that must be

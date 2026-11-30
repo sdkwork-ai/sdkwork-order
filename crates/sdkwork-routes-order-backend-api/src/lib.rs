@@ -15,7 +15,10 @@ pub use backend_commerce_admin_router::{
     backend_commerce_admin_router_with_postgres_pool,
     backend_commerce_admin_router_with_postgres_pool_and_ports,
 };
-pub use backend_order_admin_router::backend_order_admin_router_with_postgres_pool;
+pub use backend_order_admin_router::{
+    backend_order_admin_router_with_postgres_pool,
+    backend_order_admin_router_with_postgres_pool_and_promotion,
+};
 pub use payment_confirmation_router::{
     payment_confirmation_router_with_postgres_pool,
     payment_confirmation_router_with_postgres_pool_and_coupon,

@@ -532,3 +532,75 @@ test("account value app and backend APIs expose complete order-owned workflows",
     );
   }
 });
+
+test("order baseline creates every table repository SQL writes", () => {
+  const baselinePath = path.join(
+    repoRoot,
+    "database/ddl/baseline/postgres/0001_order_baseline.sql",
+  );
+  const baseline = fs
+    .readFileSync(baselinePath, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//gu, " ")
+    .replace(/--[^\n]*/gu, " ");
+  const createdTables = new Set();
+  for (const match of baseline.matchAll(
+    /CREATE TABLE(?: IF NOT EXISTS)?\s+([a-z0-9_]+)/giu,
+  )) {
+    createdTables.add(match[1].toLowerCase());
+  }
+
+  // A fresh install applies the baseline and records every migration as already
+  // applied, so a table that exists only in a migration is never created. These
+  // two were exactly that gap (0027 / 0028 + 0030).
+  const requiredBaselineTables = [
+    "commerce_order_asset_refund_reversal",
+    "commerce_order_promotion_settlement_retry",
+  ];
+  for (const table of requiredBaselineTables) {
+    assert.ok(
+      createdTables.has(table),
+      `${table} must be created by the order baseline; a table present only in migrations is unreachable on a fresh install`,
+    );
+  }
+
+  // Tables another module's baseline owns. The order repository may read/write
+  // them through cross-module contracts, but must not create them here.
+  const foreignOwnedTables = new Set([
+    "commerce_inventory_stock", // sdkwork-inventory
+    "commerce_payment_attempt",
+    "commerce_payment_channel",
+    "commerce_payment_intent",
+    "commerce_payment_method",
+    "commerce_refund", // sdkwork-payment
+    "commerce_product_sku",
+    "commerce_product_spu", // sdkwork-merchandise
+  ]);
+
+  const repositorySourceRoot = path.join(
+    repoRoot,
+    "crates/sdkwork-order-repository-sqlx/src",
+  );
+  const repositorySql = fs
+    .readdirSync(repositorySourceRoot, { recursive: true })
+    .filter((entry) => String(entry).endsWith(".rs"))
+    .map((entry) =>
+      fs.readFileSync(path.join(repositorySourceRoot, String(entry)), "utf8"),
+    )
+    .join("\n");
+  const referencedTables = new Set();
+  for (const match of repositorySql.matchAll(
+    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(commerce_[a-z0-9_]+)/giu,
+  )) {
+    referencedTables.add(match[1].toLowerCase());
+  }
+
+  for (const table of referencedTables) {
+    if (foreignOwnedTables.has(table)) {
+      continue;
+    }
+    assert.ok(
+      createdTables.has(table),
+      `${table} is written by repository SQL but missing from the order baseline`,
+    );
+  }
+});

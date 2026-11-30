@@ -87,3 +87,18 @@ tables:
   - name: commerce_demand_claim_event
     lifecycle_status: active
     owner: sdkwork-order
+  - name: commerce_carrier
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_cart
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_cart_item
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_order_asset_refund_reversal
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_order_promotion_settlement_retry
+    lifecycle_status: active
+    owner: sdkwork-order

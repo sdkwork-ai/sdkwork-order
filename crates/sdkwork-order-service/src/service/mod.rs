@@ -5,6 +5,7 @@ mod order_payment_settlement;
 mod payment_notify;
 mod payment_notify_orchestration;
 mod points_recharge_fulfillment;
+mod promotion_release;
 mod refund_notify_orchestration;
 
 pub use account_value_fulfillment::{
@@ -47,6 +48,7 @@ pub use points_recharge_fulfillment::{
     default_fulfill_points_recharge_command, fulfill_points_recharge_order,
     ledger_business_type_for_points_recharge, mark_points_recharge_payment_succeeded,
 };
+pub use promotion_release::release_order_promotion_discount;
 pub use refund_notify_orchestration::{
     default_refund_notify_handler_registry, process_refund_notify, process_refund_notify_verified,
     DefaultRefundNotifyHandlerRegistry, RefundNotifyProcessingOutcome,

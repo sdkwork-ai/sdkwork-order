@@ -11,10 +11,11 @@ use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_order_repository_sqlx::PostgresCommerceOrderStore;
 use sdkwork_order_service::{
-    CancelOwnerOrderCommand, OrderOwnerDetail, OrderOwnerDetailQuery, OrderOwnerEventListQuery,
-    OrderOwnerEventPage, OrderOwnerEventView, OrderOwnerListPage, OrderOwnerListQuery,
-    OrderOwnerPaymentStatus, OrderOwnerStatistics, OrderOwnerSummary, PayOwnerOrderCommand,
-    PayOwnerOrderCommandInput, PayOwnerOrderOutcome, PhysicalInventoryReservationPort,
+    CancelOwnerOrderCommand, NoopPromotionDiscountPort, OrderOwnerDetail, OrderOwnerDetailQuery,
+    OrderOwnerEventListQuery, OrderOwnerEventPage, OrderOwnerEventView, OrderOwnerListPage,
+    OrderOwnerListQuery, OrderOwnerPaymentStatus, OrderOwnerStatistics, OrderOwnerSummary,
+    PayOwnerOrderCommand, PayOwnerOrderCommandInput, PayOwnerOrderOutcome,
+    PhysicalInventoryReservationPort, PromotionDiscountPort,
     UnavailablePhysicalInventoryReservationPort,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
@@ -103,6 +104,9 @@ struct AppOrderState {
     payments: Arc<dyn OwnerOrderPaymentStore>,
     payment_records: Arc<dyn OrderPaymentRecordStore>,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    /// Promotion-owned discount reservations. Cancel must release the order's
+    /// reservation, not only the expiration sweeper.
+    promotion: Arc<dyn PromotionDiscountPort>,
 }
 
 pub trait OrderPaymentRecordStore: Send + Sync {
@@ -381,6 +385,22 @@ pub fn app_order_router_with_postgres_pool_and_inventory(
     )
 }
 
+pub fn app_order_router_with_postgres_pool_and_inventory_and_promotion(
+    pool: PgPool,
+    registry: Arc<PaymentProviderRegistry>,
+    credentials: ProviderCredentialBundle,
+    inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    promotion: Arc<dyn PromotionDiscountPort>,
+) -> Router {
+    build_app_order_router_with_inventory_and_promotion(
+        Arc::new(PostgresCommerceOrderStore::new(pool.clone())),
+        enriched_postgres_owner_order_payments(pool.clone(), registry, credentials),
+        Arc::new(PostgresCommercePaymentRecordStore::new(pool)),
+        inventory,
+        promotion,
+    )
+}
+
 pub fn build_app_order_router(
     store: Arc<dyn CommerceOrderStore>,
     payments: Arc<dyn OwnerOrderPaymentStore>,
@@ -399,6 +419,22 @@ pub fn build_app_order_router_with_inventory(
     payments: Arc<dyn OwnerOrderPaymentStore>,
     payment_records: Arc<dyn OrderPaymentRecordStore>,
     inventory: Arc<dyn PhysicalInventoryReservationPort>,
+) -> Router {
+    build_app_order_router_with_inventory_and_promotion(
+        store,
+        payments,
+        payment_records,
+        inventory,
+        Arc::new(NoopPromotionDiscountPort),
+    )
+}
+
+pub fn build_app_order_router_with_inventory_and_promotion(
+    store: Arc<dyn CommerceOrderStore>,
+    payments: Arc<dyn OwnerOrderPaymentStore>,
+    payment_records: Arc<dyn OrderPaymentRecordStore>,
+    inventory: Arc<dyn PhysicalInventoryReservationPort>,
+    promotion: Arc<dyn PromotionDiscountPort>,
 ) -> Router {
     Router::new()
         .route("/app/v3/api/orders", get(list_orders))
@@ -433,6 +469,7 @@ pub fn build_app_order_router_with_inventory(
             payments,
             payment_records,
             inventory,
+            promotion,
         })
 }
 
@@ -742,6 +779,7 @@ async fn cancel_order_impl(
         &*state.store,
         &*state.payments,
         &*state.inventory,
+        &*state.promotion,
         command,
         &write_headers.request_no,
     )

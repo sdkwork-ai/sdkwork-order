@@ -12,7 +12,7 @@ use crate::{
     app_fulfillment_router_with_postgres_pool,
     app_membership_order_router_with_postgres_pool_and_payments,
     app_order_discount_router_with_postgres_pool,
-    app_order_router_with_postgres_pool_and_inventory,
+    app_order_router_with_postgres_pool_and_inventory_and_promotion,
     app_payment_webhook_router_with_postgres_pool_and_integrations,
     app_shipment_router_with_postgres_pool, build_app_checkout_router_with_integrations_and_cart,
     build_app_recharge_checkout_router_with_integrations,
@@ -51,12 +51,15 @@ pub fn build_order_app_business_router(host: Arc<OrderServiceHost>) -> Router {
 
     Router::new()
         .merge(app_cart_router_with_postgres_pool(pool.clone()))
-        .merge(app_order_router_with_postgres_pool_and_inventory(
-            pool.clone(),
-            registry.clone(),
-            credentials.clone(),
-            physical_inventory.clone(),
-        ))
+        .merge(
+            app_order_router_with_postgres_pool_and_inventory_and_promotion(
+                pool.clone(),
+                registry.clone(),
+                credentials.clone(),
+                physical_inventory.clone(),
+                promotion_discount_port.clone(),
+            ),
+        )
         .merge(build_app_checkout_router_with_integrations_and_cart(
             Arc::new(PostgresCommerceOrderStore::new(pool.clone())),
             physical_checkout_resolver.clone(),

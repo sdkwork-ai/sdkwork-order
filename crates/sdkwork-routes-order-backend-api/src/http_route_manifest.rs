@@ -29,6 +29,20 @@ const HTTP_ROUTES: &[HttpRoute] = &[
     ),
     HttpRoute::dual_token(
         HttpMethod::Post,
+        "/backend/v3/api/orders/{orderId}/tags",
+        "orders",
+        "orders.admin.tags.create",
+    )
+    .with_idempotent(true),
+    HttpRoute::dual_token(
+        HttpMethod::Put,
+        "/backend/v3/api/orders/{orderId}/classification",
+        "orders",
+        "orders.admin.classification.update",
+    )
+    .with_idempotent(true),
+    HttpRoute::dual_token(
+        HttpMethod::Post,
         "/backend/v3/api/orders/{orderId}/cancel",
         "orders",
         "orders.admin.cancel",
@@ -39,6 +53,13 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "/backend/v3/api/orders/{orderId}/close",
         "orders",
         "orders.admin.close",
+    )
+    .with_idempotent(true),
+    HttpRoute::dual_token(
+        HttpMethod::Post,
+        "/backend/v3/api/orders/{orderId}/refund_requests",
+        "orders",
+        "orders.admin.refundRequests.create",
     )
     .with_idempotent(true),
     HttpRoute::dual_token(
@@ -327,6 +348,97 @@ mod tests {
                 route.path
             );
         }
+    }
+
+    /// Every operation the backend OpenAPI authority publishes must have a
+    /// manifest entry. A handler mounted in a router but missing here answers
+    /// `404 route-not-in-manifest` at the gateway, so the authority and the
+    /// manifest are the same routing contract in both directions.
+    #[test]
+    fn openapi_operations_are_declared_in_manifest() {
+        let manifest = backend_route_manifest();
+        let openapi: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../apis/backend-api/order/order-backend-api.openapi.json"
+        ))
+        .expect("parse backend openapi authority");
+
+        let paths = openapi["paths"]
+            .as_object()
+            .expect("openapi paths must be an object");
+        for (path, item) in paths {
+            let operations = item.as_object().unwrap_or_else(|| {
+                panic!("openapi path {path} must be an object");
+            });
+            for method in ["get", "post", "put", "patch", "delete"] {
+                let Some(operation) = operations.get(method) else {
+                    continue;
+                };
+                assert!(
+                    operation["operationId"].is_string(),
+                    "{method} {path} must declare an operationId"
+                );
+                assert!(
+                    manifest.match_route(method, path).is_some(),
+                    "OpenAPI operation {method} {path} ({}) is missing from the route manifest",
+                    operation["operationId"]
+                );
+            }
+        }
+    }
+
+    /// The routers are the code that actually mounts handlers; the manifest is
+    /// the gateway's authorization set. Scanning the router declarations closes
+    /// the last hop so a handler that is mounted but never manifested (or the
+    /// reverse) fails this test instead of surfacing as a production 404.
+    #[test]
+    fn router_declarations_are_declared_in_manifest() {
+        let manifest = backend_route_manifest();
+        let routes = declared_router_routes();
+        assert!(
+            !routes.is_empty(),
+            "router scan found no backend routes; the static scan is broken"
+        );
+        for (method, path) in routes {
+            assert!(
+                manifest.match_route(&method, &path).is_some(),
+                "router route {method} {path} is missing from the route manifest"
+            );
+        }
+    }
+
+    /// Extract `(method, path)` pairs from the `.route(...)` chains the backend
+    /// router modules declare. The route builders live in this crate, so the
+    /// scan is a static contract check rather than runtime reflection (axum's
+    /// `Router` does not expose its registered routes).
+    fn declared_router_routes() -> Vec<(String, String)> {
+        let sources = [
+            include_str!("backend_order_admin_router.rs"),
+            include_str!("backend_commerce_admin_router.rs"),
+            include_str!("payment_confirmation_router.rs"),
+        ];
+        let mut routes = Vec::new();
+        for source in sources {
+            let mut cursor = 0usize;
+            while let Some(offset) = source[cursor..].find(".route(") {
+                let start = cursor + offset;
+                let next = source[start + ".route(".len()..]
+                    .find(".route(")
+                    .map(|index| start + ".route(".len() + index)
+                    .unwrap_or(source.len());
+                let segment = &source[start..next];
+                if let Some(path) = segment.split('"').nth(1) {
+                    if path.starts_with(BACKEND_API_PREFIX) {
+                        for method in ["get", "post", "put", "patch", "delete"] {
+                            if segment.contains(&format!("{method}(")) {
+                                routes.push((method.to_owned(), path.to_owned()));
+                            }
+                        }
+                    }
+                }
+                cursor = next;
+            }
+        }
+        routes
     }
 
     fn manifest_method_wire(method: HttpMethod) -> &'static str {

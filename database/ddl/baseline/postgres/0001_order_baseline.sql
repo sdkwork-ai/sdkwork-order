@@ -2954,3 +2954,115 @@ ALTER TABLE commerce_order_event
 
 ALTER TABLE commerce_order_event
     ALTER COLUMN organization_id SET NOT NULL;
+
+-- folded migration: migrations/postgres/0027_order_asset_refund_reversal.up.sql
+-- sdkwork:migration
+-- id: 0027_order_asset_refund_reversal
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Durable, per-refund asset reversal reservations. The row is
+--   committed before the ledger call so concurrent partial refunds serialize
+--   their cumulative calculation and a crash leaves an exactly replayable
+--   pending reversal.
+-- reversible: false
+-- rollback: forward-fix (the refund reversal table retains financial
+--   reconciliation evidence)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+CREATE TABLE IF NOT EXISTS commerce_order_asset_refund_reversal (
+    refund_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    payment_attempt_id TEXT NOT NULL,
+    asset_amount NUMERIC(38, 0) NOT NULL CHECK (asset_amount >= 0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    applied_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_asset_refund_reversal_order
+    ON commerce_order_asset_refund_reversal (tenant_id, organization_id, order_id, status);
+
+-- folded migration: migrations/postgres/0028_order_promotion_settlement_retry.up.sql
+-- sdkwork:migration
+-- id: 0028_order_promotion_settlement_retry
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Durable promotion settlement retry. A unique order task is upserted
+--   after a confirmed payment; the compensation worker retries with bounded
+--   backoff.
+-- reversible: false
+-- rollback: forward-fix (the settlement retry table retains pending
+--   fulfillment evidence)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+CREATE TABLE IF NOT EXISTS commerce_order_promotion_settlement_retry (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    out_trade_no TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMPTZ NOT NULL,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, organization_id, order_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_promotion_retry_due
+    ON commerce_order_promotion_settlement_retry (next_attempt_at, tenant_id, organization_id, order_id);
+
+-- folded migration: migrations/postgres/0029_order_asset_refund_reversal_amount.up.sql
+-- sdkwork:migration
+-- id: 0029_order_asset_refund_reversal_amount
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Persist the requested refund amount on the asset reversal
+--   reservation so the settlement calculation and reconciliation can
+--   distinguish the refund request from the asset-side amount actually
+--   reversed.
+-- reversible: false
+-- rollback: forward-fix (the nullable refund amount preserves refund
+--   reconciliation evidence)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+ALTER TABLE commerce_order_asset_refund_reversal
+    ADD COLUMN IF NOT EXISTS refund_amount NUMERIC(20, 0);
+
+ALTER TABLE commerce_order_asset_refund_reversal
+    DROP CONSTRAINT IF EXISTS ck_order_asset_refund_reversal_refund_amount;
+
+ALTER TABLE commerce_order_asset_refund_reversal
+    ADD CONSTRAINT ck_order_asset_refund_reversal_refund_amount
+    CHECK (refund_amount IS NULL OR refund_amount > 0);
+
+-- folded migration: migrations/postgres/0030_order_promotion_settlement_retry_status.up.sql
+-- sdkwork:migration
+-- id: 0030_order_promotion_settlement_retry_status
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Track whether a promotion settlement retry is still retrying or
+--   has terminally failed, so the compensation worker stops claiming terminal
+--   rows.
+-- reversible: true
+-- rollback: down-migration (drop the settlement retry status column)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+ALTER TABLE commerce_order_promotion_settlement_retry
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'retrying'
+    CHECK (status IN ('retrying', 'failed'));
