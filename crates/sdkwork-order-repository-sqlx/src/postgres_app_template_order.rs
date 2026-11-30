@@ -622,6 +622,9 @@ async fn insert_order(
         "status": if is_free { "paid" } else { "pending_payment" },
         "payment_status": if is_free { "success" } else { "pending" },
         "fulfillment_status": if is_free { "fulfilled" } else { "unfulfilled" },
+        // `jsonb_populate_record` writes NULL for every absent key, which
+        // overrides the column default. State the non-null attempt counter.
+        "fulfillment_credit_attempt": 0,
         "refund_status": "none",
         "currency_code": template.currency_code,
         "request_no": command.out_trade_no,

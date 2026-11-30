@@ -443,7 +443,10 @@ async fn load_membership_order_in_tx(
 
     let order_no = string_cell(&row, "order_no");
     let out_trade_no = string_cell(&row, "out_trade_no");
-    let amount = commerce_money_cell(&row, "amount", "membership order amount")?;
+    // `payable_amount`/`total_amount` are persisted integer minor units (money
+    // columns are NUMERIC(20,0)). Converting them with the catalog-price helper
+    // would multiply by 100 on every replay.
+    let amount = persisted_money_cell(&row, "amount", "membership order amount")?;
     // 订阅期额度充值无时长概念，回放时按 0 处理
     let duration_days = if string_cell(&row, "membership_action") == "recharge" {
         0
@@ -678,6 +681,9 @@ async fn insert_membership_order(
         "pay_status": "pending",
         "payment_status": "pending",
         "fulfillment_status": "unfulfilled",
+        // `jsonb_populate_record` writes NULL for every absent key, which
+        // overrides the column default. State the non-null attempt counter.
+        "fulfillment_credit_attempt": 0,
         "refund_status": "none",
         "total_amount": order_total,
         "currency_code": package.currency_code,
@@ -886,6 +892,21 @@ fn commerce_money_cell(
         .map_err(|_| CommerceServiceError::storage(format!("invalid {field_name}: {value}")))?;
     CommerceMoney::new(&cents.to_string())
         .map_err(|message| CommerceServiceError::storage(format!("{message}: {value}")))
+}
+
+/// Reads a persisted money column that is already integer minor units.
+///
+/// Money columns are `NUMERIC(20,0)`; applying the catalog-price (major → minor)
+/// conversion to them multiplies the amount by 100 on every replay.
+fn persisted_money_cell(
+    row: &sqlx::postgres::PgRow,
+    column: &str,
+    field_name: &str,
+) -> Result<CommerceMoney, CommerceServiceError> {
+    let value = string_cell(row, column);
+    CommerceMoney::new(value.trim()).map_err(|message| {
+        CommerceServiceError::storage(format!("invalid {field_name}: {message}: {value}"))
+    })
 }
 
 fn money_cents(amount: &str) -> Result<i64, CommerceServiceError> {
