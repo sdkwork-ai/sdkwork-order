@@ -125,7 +125,9 @@ async fn postgres_membership_recharge_uses_catalog_price_and_replays_idempotentl
         .await
         .expect("server-priced membership recharge");
     assert_eq!(outcome.package_id, "201");
-    assert_eq!(outcome.amount.as_str(), "68");
+    // The catalog stores "68.00" (major units); the order amount is normalized
+    // to integer minor units.
+    assert_eq!(outcome.amount.as_str(), "6800");
     assert_eq!(outcome.duration_days, 0);
 
     let snapshot_grant: String = sqlx::query_scalar(

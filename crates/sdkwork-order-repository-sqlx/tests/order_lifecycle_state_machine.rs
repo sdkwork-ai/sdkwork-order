@@ -14,8 +14,15 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Row};
 
-async fn fixture() -> Option<PgPool> {
-    order_points_recharge_e2e_postgres_pool_from_env().await
+/// These tests share one tenant and fixed order ids in a shared e2e schema, and
+/// their cleanup deletes overlapping rows; running them concurrently lets one
+/// test's multi-row cleanup deadlock with another test's row lock.
+static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn fixture() -> Option<(PgPool, tokio::sync::MutexGuard<'static, ()>)> {
+    let serial = TEST_LOCK.lock().await;
+    let pool = order_points_recharge_e2e_postgres_pool_from_env().await?;
+    Some((pool, serial))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -66,7 +73,7 @@ async fn event_count(pool: &PgPool, order_id: &str, event_type: &str) -> i64 {
 #[tokio::test]
 async fn recovery_success_notify_on_failed_order_preserves_cancelled_with_audit_and_replay_idempotency(
 ) {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -146,7 +153,7 @@ async fn recovery_success_notify_on_failed_order_preserves_cancelled_with_audit_
 
 #[tokio::test]
 async fn refund_notify_advances_order_refund_status_with_terminal_guard() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -196,7 +203,7 @@ async fn refund_notify_advances_order_refund_status_with_terminal_guard() {
 
 #[tokio::test]
 async fn refund_reconciliation_is_audited_idempotently_and_cannot_be_downgraded() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -296,7 +303,7 @@ async fn refund_reconciliation_is_audited_idempotently_and_cannot_be_downgraded(
 
 #[tokio::test]
 async fn entitlement_refunds_fail_closed_across_notify_sync_and_creation_paths() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -381,7 +388,7 @@ async fn entitlement_refunds_fail_closed_across_notify_sync_and_creation_paths()
                 INSERT INTO commerce_payment_attempt
                     (id, tenant_id, organization_id, owner_user_id, order_id, status,
                      callback_payload, created_at, updated_at)
-                VALUES ($1, 'tenant-1', '0', 'user-1', $2, 'succeeded', $3, NOW(), NOW())
+                VALUES ($1, 'tenant-1', '0', 'user-1', $2, 'succeeded', $3::jsonb, NOW(), NOW())
                 "#,
             )
             .bind(format!("attempt-{order_id}"))
@@ -463,7 +470,7 @@ async fn entitlement_refunds_fail_closed_across_notify_sync_and_creation_paths()
 
 #[tokio::test]
 async fn payment_failure_webhook_preserves_paid_and_fulfilled_orders() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -533,7 +540,7 @@ async fn payment_failure_webhook_preserves_paid_and_fulfilled_orders() {
 
 #[tokio::test]
 async fn payment_failure_webhook_marks_pending_order_cancelled_but_preserves_terminal() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -601,7 +608,7 @@ async fn payment_failure_webhook_marks_pending_order_cancelled_but_preserves_ter
 
 #[tokio::test]
 async fn expiration_sweep_transitions_due_orders_with_events() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -649,7 +656,7 @@ async fn expiration_sweep_transitions_due_orders_with_events() {
 
 #[tokio::test]
 async fn receipt_confirmation_completes_paid_physical_orders() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -706,7 +713,7 @@ async fn receipt_confirmation_completes_paid_physical_orders() {
 
 #[tokio::test]
 async fn merchant_shipment_advance_marks_orders_shipped() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
@@ -806,7 +813,7 @@ async fn merchant_shipment_advance_marks_orders_shipped() {
 
 #[tokio::test]
 async fn refund_request_rejects_unpaid_orders() {
-    let Some(pool) = fixture().await else {
+    let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };

@@ -627,7 +627,8 @@ mod tests {
             "CREATE TABLE commerce_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL)",
             "CREATE TABLE commerce_payment_channel (id TEXT PRIMARY KEY, provider_account_id TEXT)",
             "CREATE TABLE commerce_payment_intent (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMPTZ, deleted_at TEXT)",
-            "CREATE TABLE commerce_payment_attempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, payment_intent_id TEXT NOT NULL, provider_code TEXT NOT NULL, channel_id TEXT, out_trade_no TEXT NOT NULL, amount TEXT NOT NULL, currency_code TEXT NOT NULL, status TEXT NOT NULL, callback_payload JSONB NOT NULL DEFAULT '{}'::jsonb, idempotency_key TEXT NOT NULL, paid_at TIMESTAMPTZ, updated_at TIMESTAMPTZ, deleted_at TEXT)",
+            "CREATE TABLE commerce_payment_attempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, payment_intent_id TEXT NOT NULL, provider_code TEXT NOT NULL, channel_id TEXT, out_trade_no TEXT NOT NULL, amount TEXT NOT NULL, currency_code TEXT NOT NULL, status TEXT NOT NULL, callback_payload JSONB NOT NULL DEFAULT '{}'::jsonb, idempotency_key TEXT NOT NULL, paid_at TIMESTAMPTZ, updated_at TIMESTAMPTZ, deleted_at TEXT, provider_transaction_id TEXT)",
+            "CREATE TABLE commerce_payment_event (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT NOT NULL DEFAULT '0', payment_intent_id TEXT NOT NULL, payment_attempt_id TEXT, refund_id TEXT, event_type TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, provider_code TEXT, provider_transaction_id TEXT, out_trade_no TEXT, amount NUMERIC(18,2) NOT NULL, currency_code TEXT NOT NULL, source TEXT NOT NULL, actor_id TEXT, payload_json JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
         ] {
             sqlx::query(sqlx::AssertSqlSafe(statement))
                 .execute(&pool)
@@ -675,7 +676,9 @@ mod tests {
             organization_id: Some("org-1".to_owned()),
             owner_user_id: "user-1".to_owned(),
             order_id: "order-1".to_owned(),
-            payment_attempt_id: None,
+            // A second same-scope attempt exists, so the query must name the
+            // attempt: an ambiguous reconciliation fails closed by design.
+            payment_attempt_id: Some("attempt-1".to_owned()),
         };
         let queried = adapter
             .reconcile_owner_order_payment(request.clone())

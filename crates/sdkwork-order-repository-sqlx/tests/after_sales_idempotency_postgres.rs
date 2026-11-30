@@ -33,6 +33,20 @@ async fn cleanup(pool: &sqlx::PgPool) {
 }
 
 async fn seed_paid_order(pool: &sqlx::PgPool) {
+    // The shared e2e schema can retain rows for this order from an interrupted
+    // earlier run; replace them instead of silently keeping a broken breakdown.
+    let _ = sqlx::query("DELETE FROM commerce_order_amount_breakdown WHERE order_id = $1")
+        .bind(ORDER_ID)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM commerce_order_item WHERE order_id = $1")
+        .bind(ORDER_ID)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM commerce_order WHERE id = $1")
+        .bind(ORDER_ID)
+        .execute(pool)
+        .await;
     sqlx::query(
         r#"
         INSERT INTO commerce_order
@@ -43,7 +57,6 @@ async fn seed_paid_order(pool: &sqlx::PgPool) {
             ($1, $2, $3, $4, 'ORDER-AFTER-SALES-1', 'paid', 'physical_goods', 'CNY',
              'success', 'fulfilled', 'none', 'request-after-sales-1',
              'order-after-sales-1', NOW(), NOW(), NOW())
-        ON CONFLICT (id) DO NOTHING
         "#,
     )
     .bind(ORDER_ID)
@@ -61,7 +74,6 @@ async fn seed_paid_order(pool: &sqlx::PgPool) {
              discount_amount, payable_amount, currency_code, created_at)
         VALUES
             ('order-after-sales-1-amount', $1, $2, $3, 'order_total', 500, 0, 500, 'CNY', NOW())
-        ON CONFLICT (id) DO NOTHING
         "#,
     )
     .bind(TENANT)

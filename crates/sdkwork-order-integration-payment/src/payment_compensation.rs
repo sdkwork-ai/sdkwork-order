@@ -732,6 +732,10 @@ async fn compensate_refund(
             "out_refund_no": refund.refund_no,
             "refund_status": raw_status,
             "amount": refund_amount_minor,
+            // The sandbox provider query reports no currency, so the synthetic
+            // event must carry the claimed refund's persisted currency or the
+            // settlement gate rejects the delivery.
+            "currency": refund.currency_code,
             "out_trade_no": context.out_trade_no,
             "source": "refund-compensation",
         }),

@@ -133,7 +133,9 @@ async fn promotion_retry_claim_is_exclusive_and_completion_requires_the_lease() 
             &tenant,
             Some("0"),
             &order_b,
-            "2026-11-30T12:20:00.000Z",
+            // The reschedule moved the claim lease to 12:30; a failure must be
+            // reported against the current lease, not the expired one.
+            "2026-11-30T12:30:00.000Z",
             "permanent promotion rejection",
         )
         .await

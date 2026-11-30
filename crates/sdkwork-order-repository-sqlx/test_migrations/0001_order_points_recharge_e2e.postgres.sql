@@ -140,6 +140,29 @@ CREATE TABLE IF NOT EXISTS commerce_payment_attempt (
     updated_at TIMESTAMPTZ NOT NULL
 );
 
+-- Payment confirmation writes append-only lifecycle events in the same
+-- transaction, so the order-side e2e schema must carry the payment-owned table.
+CREATE TABLE IF NOT EXISTS commerce_payment_event (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    payment_intent_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    refund_id TEXT,
+    event_type TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    provider_code TEXT,
+    provider_transaction_id TEXT,
+    out_trade_no TEXT,
+    amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    currency_code TEXT NOT NULL DEFAULT 'CNY',
+    source TEXT NOT NULL,
+    actor_id TEXT,
+    payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Refunds are owned by the payment module, but the order compensation pass
 -- claims due refunds through the payment repository port, so the e2e schema
 -- must carry the authoritative refund columns.

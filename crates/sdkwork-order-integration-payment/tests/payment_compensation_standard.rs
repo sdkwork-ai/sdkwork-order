@@ -72,6 +72,7 @@ async fn reset_fixture_tenant(pool: &PgPool) {
         "DELETE FROM commerce_refund_event WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_payment_webhook_event WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_refund WHERE tenant_id = 'tenant-1'",
+        "DELETE FROM commerce_payment_event WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_payment_attempt WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_payment_intent WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_order WHERE tenant_id = 'tenant-1'",
@@ -438,7 +439,18 @@ async fn sandbox_compensation_pass_marks_due_refund_succeeded_and_order_refunded
     assert_eq!(1, summary.refund_events_applied);
     assert_eq!(0, summary.errors);
 
-    assert_eq!("succeeded", refund_status(&pool, "refund-comp-1").await);
+    let deliveries: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT event_id, status, last_error FROM commerce_payment_webhook_event \
+         WHERE tenant_id = 'tenant-1' ORDER BY created_at DESC LIMIT 3",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("load refund compensation deliveries");
+    assert_eq!(
+        "succeeded",
+        refund_status(&pool, "refund-comp-1").await,
+        "deliveries: {deliveries:?}"
+    );
     assert_eq!(
         "refunded",
         order_refund_status(&pool, "order-comp-refund").await

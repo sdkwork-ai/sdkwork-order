@@ -46,7 +46,8 @@ async fn sandbox_refund_executor_creates_payment_refund_and_returns_payment_refe
 
     let row = sqlx::query(
         r#"
-        SELECT id, order_id, payment_attempt_id, amount, currency_code, status, idempotency_key
+        SELECT id, order_id, payment_attempt_id, CAST(amount AS TEXT) AS amount,
+               currency_code, status, idempotency_key
         FROM commerce_refund
         WHERE id = $1
         "#,
@@ -60,7 +61,7 @@ async fn sandbox_refund_executor_creates_payment_refund_and_returns_payment_refe
         row.get::<String, _>("payment_attempt_id"),
         "payment-attempt-1"
     );
-    assert_eq!(row.get::<String, _>("amount"), "500");
+    assert_eq!(row.get::<String, _>("amount"), "500.00");
     assert_eq!(row.get::<String, _>("currency_code"), "USD");
     assert_eq!(row.get::<String, _>("status"), "succeeded");
     assert_eq!(
@@ -480,7 +481,7 @@ CREATE TABLE commerce_refund (
     order_id TEXT NOT NULL,
     payment_attempt_id TEXT NOT NULL,
     refund_no TEXT NOT NULL,
-    amount TEXT NOT NULL,
+    amount NUMERIC(18,2) NOT NULL,
     currency_code TEXT NOT NULL,
     status TEXT NOT NULL,
     refund_reason_code TEXT,

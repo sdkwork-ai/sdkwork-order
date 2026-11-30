@@ -51,13 +51,31 @@ pub async fn order_points_recharge_e2e_postgres_pool_required_from_env() -> Resu
     let pool = PgPool::connect(&url).await.map_err(|error| {
         format!("failed to connect to SDKWORK_DATABASE_TEST_POSTGRES_URL: {error}")
     })?;
+    // Tests in one binary run concurrently and every one of them applies this
+    // fixture. Two concurrent `CREATE TABLE IF NOT EXISTS` statements still race
+    // on the catalog, so serialize the bootstrap behind a transaction-scoped
+    // advisory lock.
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| format!("failed to begin postgres e2e migration: {error}"))?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtext('sdkwork_order_points_recharge_e2e'))",
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| format!("failed to lock postgres e2e migration: {error}"))?;
     for statement in split_order_e2e_sql_statements(order_points_recharge_e2e_migration_sql()) {
         sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
-            .execute(&pool)
+            .execute(&mut *transaction)
             .await
             .map_err(|error| {
                 format!("postgres e2e migration failed ({error}); statement: {statement}")
             })?;
     }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| format!("failed to commit postgres e2e migration: {error}"))?;
     Ok(pool)
 }
