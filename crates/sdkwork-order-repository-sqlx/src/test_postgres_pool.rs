@@ -59,12 +59,10 @@ pub async fn order_points_recharge_e2e_postgres_pool_required_from_env() -> Resu
         .begin()
         .await
         .map_err(|error| format!("failed to begin postgres e2e migration: {error}"))?;
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtext('sdkwork_order_points_recharge_e2e'))",
-    )
-    .execute(&mut *transaction)
-    .await
-    .map_err(|error| format!("failed to lock postgres e2e migration: {error}"))?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('sdkwork_order_points_recharge_e2e'))")
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| format!("failed to lock postgres e2e migration: {error}"))?;
     for statement in split_order_e2e_sql_statements(order_points_recharge_e2e_migration_sql()) {
         sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .execute(&mut *transaction)
