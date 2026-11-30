@@ -48,10 +48,11 @@
   },
   "entitlementRefunds": {
     "policy": "membership/subscription 订单（subject、payment callback 或 order-item snapshot 的 targetAsset/assetCode=subscription）纳入订单退款工作流：退款金额必须等于已捕获的 order_total 金额，target_asset 必须为 subscription，补偿只允许在 provider 退款成功之后经 MembershipPurchaseRefundPort 以 membership-refund:{refundId} 身份幂等执行（含 add_seats 席位扩容订单）",
-    "error": "优惠券发放的订阅（coupon_recharge + couponBenefit.kind=subscription）仍 fail-closed 为 unsupported-capability（promotion 无券核销反转、membership 无优惠券订阅撤销契约）；金额非捕获金额为 conflict；target 非 subscription 为 validation；捕获金额无法证明为 invalid-state",
+    "couponGranted": "coupon_recharge + couponBenefit.kind=subscription 的券发放订阅通常捕获金额为 0：同步审批路径不再 fail-closed，按 coupon-redemption-reversal:{refundId} 先反转 promotion 券核销（恢复/作废钱包券与计数器），再按 membership-coupon-revoke:{refundId} 撤销 membership 券订阅及其权益发放；券权益只在 order 侧入账过资产时（token_bank/points/cash）才按 coupon-redemption-asset-reversal:{refundId} 冲销账本，subscription 权益不动 order 账本。0 捕获订单不调用 provider 退款，refundId 即退款申请 id；正捕获订单仍先执行 provider 退款",
+    "error": "同步路径：金额非捕获金额为 conflict；target 非 subscription 为 validation；捕获金额无法证明为 invalid-state；promotion 反转或 membership 撤销失败时保留 provider_refund_processing 并记录 entitlement_refund_progress 审计载荷，由 Retry 以同一 refundId 幂等重放。webhook 侧仍由 RefundNotifyHandler.validate 在订单 refund_status 推进前完成权益补偿或拒绝（PSP 发起的券订阅退款不存在，因为 0 捕获订单不产生 provider 退款）",
     "scope": "退款申请创建、幂等回放、同步执行共用同一 basis 校验；webhook 侧由 RefundNotifyHandler.validate 在订单 refund_status 推进前完成权益补偿或拒绝",
     "nonSuccess": "provider 退款失败只标记 provider_refund_failed 且不调用权益补偿；processing 不移动资金，允许查询 PSP 对账；权益补偿失败保留 provider_refund_processing，使 Retry 以同一退款单身份重放而非二次补偿",
-    "settlement": "权益退款终态在一个事务内写 commerce_order_refund_request.status=refunded、commerce_order.refund_status=refunded 与 commerce_order_event(refund_succeeded、entitlement_refund_succeeded)；已终态请求的重放为 no-op",
+    "settlement": "权益退款终态在一个事务内写 commerce_order_refund_request.status=refunded、commerce_order.refund_status=refunded 与 commerce_order_event(refund_succeeded、entitlement_refund_succeeded)；券订阅退款的 entitlement_refund_succeeded 以 payload_json 记录 couponReversal（钱包券、恢复状态、订阅、撤销 grant 数、是否重放、是否冲销 order 资产），已终态请求的重放为 no-op",
     "reconciliation": "PSP succeeded 后权益补偿仍不可用（asset_reversal 未配置或 coupon 契约缺失）：不写 refunded、不执行 handler.handle；同一事务写 refund_status=reconciliation_required 和 commerce_order_event(event_type=refund_reconciliation_required, reason_code=entitlement_reversal_unavailable)，编排仍返回原错误"
   },
   "security": {

@@ -222,6 +222,18 @@ Continuous plans create a distinct `token_bank_plan_purchase` order for the firs
 6. provider-confirmed success commits account reversal; deterministic failure releases the account hold
 ```
 
+### Coupon-granted subscription refund
+
+```text
+1. order resolves the coupon-granted basis (coupon_recharge subject + subscription coupon benefit): captured amount and currency come from the single order_total breakdown (normally 0)
+2. refund request creation requires target_asset=subscription and the exact captured amount; a 0-captured refund moves no provider money
+3. approval reverses the promotion coupon redemption (coupon-redemption-reversal:{refundId}) before anything else
+4. an order-side asset credit is reversed only when the coupon benefit credited one (token_bank/points/cash); a subscription benefit credits the membership module only
+5. the membership coupon subscription and exactly its entitlement grants are revoked (membership-coupon-revoke:{refundId})
+6. success terminalizes the refund request, the owner order refund status and the refund/entitlement audit events in one transaction; the entitlement event payload records the coupon reversal facts
+7. a failure after an earlier step committed keeps the request in provider_refund_processing and records an entitlement_refund_progress audit event, so retry resumes the same idempotent owning-module calls
+```
+
 ### Cash withdrawal
 
 ```text
@@ -247,6 +259,9 @@ Canonical idempotency scopes:
 | Coupon recharge fulfillment | `coupon-recharge:fulfill:{orderId}` |
 | Refund account hold | `refund-request:account-hold:{refundRequestId}` |
 | Refund provider execution | `refund-request:payment-refund:{refundRequestId}` |
+| Coupon redemption reversal (refund) | `coupon-redemption-reversal:{refundId}` |
+| Coupon order-side asset reversal (refund) | `coupon-redemption-asset-reversal:{refundId}` |
+| Coupon subscription revoke (refund) | `membership-coupon-revoke:{refundId}` |
 | Withdrawal account hold | `withdrawal:account-hold:{withdrawalRequestId}` |
 | Withdrawal provider execution | `withdrawal:payment-payout:{withdrawalRequestId}` |
 
@@ -328,4 +343,3 @@ The account-value recharge path now supports the `mobile_cashier_h5` product and
 - Clients switched: `createSdkworkTokenBankRechargeService` (`token_bank_recharge` → `token_bank`), Cloud Router Token Plan modal + Playground, and the H5 Token Bank top-up (`token_bank_recharge` + `packageId`; the catalog those "plans" read is `recharges/packages`, a one-off top-up, so no plan period is involved).
 
 Remaining follow-ups: `account_recharge_package` and `coupon_recharge` still use their existing grant/benefit paths, and historical orders keep their original subject (no data migration is performed).
-

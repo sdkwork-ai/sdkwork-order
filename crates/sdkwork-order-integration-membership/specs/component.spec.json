@@ -56,6 +56,14 @@
       {
         "name": "MembershipPurchaseFulfillmentPort adapter",
         "export": "src/lib.rs"
+      },
+      {
+        "name": "MembershipPurchaseRefundPort adapter",
+        "export": "src/lib.rs"
+      },
+      {
+        "name": "CouponSubscriptionRevokePort adapter",
+        "export": "src/lib.rs"
       }
     ],
     "requiredPorts": [
@@ -65,7 +73,9 @@
       }
     ],
     "runtimeEntrypoints": [
-      "membership_purchase_fulfillment_port_from_database_pool"
+      "membership_purchase_fulfillment_port_from_database_pool",
+      "membership_purchase_refund_port_from_database_pool",
+      "membership_coupon_subscription_revoke_port_from_database_pool"
     ],
     "routeManifest": null,
     "sdkClients": [],

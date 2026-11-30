@@ -69,6 +69,10 @@ its quota grants), both idempotent. Until both exist, the order refund workflow 
 the target with `unsupported_capability` and the exact message in
 `COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE`; no compensation is invented locally.
 
+> Follow-up (2026-11-30): both owning-module contracts now exist and are wired into the
+> order refund workflow. This section is retained as the historical gap record; see
+> `REVIEW-20261130-coupon-subscription-refund.md` for the implemented flow and evidence.
+
 ## Verification
 
 - `cargo test -p sdkwork-order-service --lib` — 101 passed.

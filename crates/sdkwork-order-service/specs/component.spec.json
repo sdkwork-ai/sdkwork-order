@@ -107,7 +107,7 @@
       "payment_notify building block: PaymentNotifyHandler, PaymentNotifyHandlerRegistry, PaymentNotifyContext, default_payment_notify_handler_registry, process_payment_notify",
       "refund_notify building block: process_refund_notify, RefundNotifyIngestPort, RefundNotifyStatePort (spec: specs/refund-notify.spec.json)",
       "settlement entrypoints: settle_owner_order_after_payment_success, settle_owner_order_after_payment_success_with_registry",
-      "entitlement refund workflow: execute_account_value_request_review routes membership/subscription refunds through MembershipPurchaseRefundPort after the provider refund and settles via AccountValueRequestExecutionStore::settle_entitlement_refund",
+      "entitlement refund workflow: execute_account_value_request_review routes paid membership/subscription refunds through MembershipPurchaseRefundPort after the provider refund, and coupon-granted subscription refunds through CouponRedemptionReversalPort then CouponSubscriptionRevokePort (reversing an order-side asset credit only when the coupon benefit credited one), settling via AccountValueRequestExecutionStore::settle_entitlement_refund",
       "account value fencing: AccountValueLedgerCommand::with_fence, AccountValueLedgerCommand::with_compensation, account_value_transaction_no",
       "account value recovery: recover_account_value_credit_intent, AccountValueCreditRecovery"
     ],
@@ -131,6 +131,8 @@
       "AccountPointsCreditPort",
       "AccountValueLedgerPort",
       "CouponRedemptionPort",
+      "CouponRedemptionReversalPort",
+      "CouponSubscriptionRevokePort",
       "MembershipPurchaseFulfillmentPort",
       "MembershipPurchaseRefundPort",
       "PhysicalGoodsFulfillmentPort"
