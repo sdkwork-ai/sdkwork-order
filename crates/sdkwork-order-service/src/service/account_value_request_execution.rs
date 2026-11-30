@@ -12,12 +12,13 @@ use crate::{
     ReleasePhysicalOrderInventoryRequest, ReviewAccountValueRequestCommand,
 };
 
-pub async fn execute_account_value_request_review<S, L, R, P, I>(
+pub async fn execute_account_value_request_review<S, L, R, P, I, M>(
     store: &S,
     ledger_port: &L,
     refund_executor: &R,
     payout_executor: &P,
     inventory: &I,
+    membership_refund: &M,
     command: ReviewAccountValueRequestCommand,
 ) -> Result<AccountValueRequestView, CommerceServiceError>
 where
@@ -26,6 +27,7 @@ where
     R: PaymentRefundExecutorPort + ?Sized,
     P: PaymentPayoutExecutorPort + ?Sized,
     I: PhysicalInventoryReservationPort + ?Sized,
+    M: crate::MembershipPurchaseRefundPort + ?Sized,
 {
     let Some(request) = store
         .load_account_value_request_for_execution(&command)
@@ -54,6 +56,7 @@ where
                 store,
                 ledger_port,
                 refund_executor,
+                membership_refund,
                 inventory,
                 command,
                 request,
@@ -69,10 +72,11 @@ where
     }
 }
 
-async fn execute_refund_request<S, L, R, I>(
+async fn execute_refund_request<S, L, R, M, I>(
     store: &S,
     ledger_port: &L,
     refund_executor: &R,
+    membership_refund: &M,
     inventory: &I,
     command: ReviewAccountValueRequestCommand,
     request: AccountValueRequestView,
@@ -81,26 +85,79 @@ where
     S: AccountValueRequestExecutionStore + ?Sized,
     L: AccountValueLedgerPort + ?Sized,
     R: PaymentRefundExecutorPort + ?Sized,
+    M: crate::MembershipPurchaseRefundPort + ?Sized,
     I: PhysicalInventoryReservationPort + ?Sized,
 {
     if request.status == "refunded" {
         return Ok(request);
     }
-    let original_order_id = request.original_order_id.as_deref().ok_or_else(|| {
+    let original_order_id = request.original_order_id.clone().ok_or_else(|| {
         CommerceServiceError::validation("refund request requires original_order_id")
     })?;
-    if request.target_asset == AccountValueAssetCode::Subscription {
-        return Err(CommerceServiceError::unsupported_capability(
-            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
-        ));
-    }
-    store
-        .ensure_original_order_refund_supported(
+    match store
+        .load_original_order_refund_basis(
             &command.tenant_id,
             command.organization_id.as_deref(),
-            original_order_id,
+            &original_order_id,
         )
-        .await?;
+        .await?
+    {
+        crate::OriginalOrderRefundBasis::CouponGrantedSubscription => {
+            Err(CommerceServiceError::unsupported_capability(
+                crate::COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
+            ))
+        }
+        crate::OriginalOrderRefundBasis::PaidMembership(basis) => {
+            execute_entitlement_refund(
+                store,
+                refund_executor,
+                membership_refund,
+                command,
+                request,
+                &original_order_id,
+                basis,
+            )
+            .await
+        }
+        crate::OriginalOrderRefundBasis::None => {
+            execute_account_asset_refund_request(
+                store,
+                ledger_port,
+                refund_executor,
+                inventory,
+                command,
+                request,
+                &original_order_id,
+            )
+            .await
+        }
+    }
+}
+
+/// Settles a refund of an account-value asset (points, Token Bank, cash): the
+/// amount is held in the account ledger, refunded by the provider, and the hold
+/// is settled once the money left.
+#[allow(clippy::too_many_arguments)]
+async fn execute_account_asset_refund_request<S, L, R, I>(
+    store: &S,
+    ledger_port: &L,
+    refund_executor: &R,
+    inventory: &I,
+    command: ReviewAccountValueRequestCommand,
+    request: AccountValueRequestView,
+    original_order_id: &str,
+) -> Result<AccountValueRequestView, CommerceServiceError>
+where
+    S: AccountValueRequestExecutionStore + ?Sized,
+    L: AccountValueLedgerPort + ?Sized,
+    R: PaymentRefundExecutorPort + ?Sized,
+    I: PhysicalInventoryReservationPort + ?Sized,
+{
+    if request.target_asset == AccountValueAssetCode::Subscription {
+        return Err(CommerceServiceError::validation(
+            "a subscription refund request requires a membership/subscription order",
+        ));
+    }
     let hold_id = ensure_account_hold(
         store,
         ledger_port,
@@ -222,6 +279,160 @@ where
                 &provider_outcome,
                 "provider_refund_failed",
                 &hold_id,
+            )
+            .await
+        }
+        ProviderRefundOutcomeClass::Unknown => Err(CommerceServiceError::conflict(
+            "payment refund executor returned an unsupported status",
+        )),
+    }
+}
+
+/// Settles a refund of a membership/subscription entitlement.
+///
+/// The captured paid amount is validated before any money moves (the
+/// membership owner compares it exactly too), the provider refund runs first,
+/// and the entitlement is compensated only after the provider refund
+/// succeeded. The compensation carries the PSP-webhook identity
+/// (`membership-refund:{refundId}` over the linked merchant refund number), so
+/// a webhook that races this path is a membership-owned replay, and the
+/// refund-request/owner-order/audit transition is written in one transaction.
+#[allow(clippy::too_many_arguments)]
+async fn execute_entitlement_refund<S, R, M>(
+    store: &S,
+    refund_executor: &R,
+    membership_refund: &M,
+    command: ReviewAccountValueRequestCommand,
+    request: AccountValueRequestView,
+    original_order_id: &str,
+    basis: crate::EntitlementRefundBasis,
+) -> Result<AccountValueRequestView, CommerceServiceError>
+where
+    S: AccountValueRequestExecutionStore + ?Sized,
+    R: PaymentRefundExecutorPort + ?Sized,
+    M: crate::MembershipPurchaseRefundPort + ?Sized,
+{
+    if request.target_asset != AccountValueAssetCode::Subscription {
+        return Err(CommerceServiceError::validation(
+            "membership refund requests must target the subscription asset",
+        ));
+    }
+    let paid_amount = CommerceMoney::new(&basis.paid_amount.to_string())
+        .map_err(CommerceServiceError::storage)?;
+    if request.provider_execution_amount() != paid_amount {
+        return Err(CommerceServiceError::conflict(
+            "membership refund must equal the captured paid order amount",
+        ));
+    }
+    if !request
+        .provider_execution_currency_code()
+        .eq_ignore_ascii_case(&basis.currency_code)
+    {
+        return Err(CommerceServiceError::conflict(
+            "membership refund currency must match the captured paid order currency",
+        ));
+    }
+
+    // The entitlement is not an account-value asset: no account hold exists to
+    // place or settle. The request only tracks the provider refund lifecycle.
+    mark_request_status(store, &command, "provider_refund_processing", None, None).await?;
+
+    let provider_outcome = match refund_executor
+        .execute_provider_refund(PaymentRefundExecutionRequest {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            owner_user_id: request.owner_user_id.clone(),
+            refund_request_id: request.request_id.clone(),
+            original_order_id: original_order_id.to_owned(),
+            amount: request.provider_execution_amount(),
+            currency_code: request.provider_execution_currency_code().to_owned(),
+            request_no: command.request_no.clone(),
+            idempotency_key: refund_payment_execution_idempotency_key(&request.request_id),
+        })
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if provider_execution_error_is_deterministic(&error) => {
+            mark_request_status(store, &command, "provider_refund_failed", None, None).await?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+
+    match provider_refund_outcome_class(&provider_outcome.status) {
+        ProviderRefundOutcomeClass::Succeeded => {
+            let refund_id = provider_outcome
+                .provider_reference_id
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CommerceServiceError::storage(
+                        "provider refund succeeded without a refund reference",
+                    )
+                })?;
+            let refund_no = store
+                .load_linked_refund_number(
+                    &command.tenant_id,
+                    command.organization_id.as_deref(),
+                    &request.request_id,
+                )
+                .await?;
+            let compensation = membership_refund
+                .compensate_paid_purchase(crate::MembershipPurchaseRefundCommand {
+                    subject: crate::MembershipPurchaseRefundSubject {
+                        tenant_id: command.tenant_id.clone(),
+                        organization_id: command.organization_id.clone(),
+                        owner_user_id: request.owner_user_id.clone(),
+                    },
+                    refund_id: refund_id.clone(),
+                    refund_no: refund_no.clone(),
+                    order_id: original_order_id.to_owned(),
+                    amount: basis.paid_amount,
+                    currency_code: basis.currency_code.clone(),
+                    request_no: refund_no,
+                    idempotency_key: format!("membership-refund:{refund_id}"),
+                })
+                .await?;
+            if !compensation.accepted {
+                return Err(CommerceServiceError::invalid_state(
+                    "membership refund compensation was not accepted",
+                ));
+            }
+            // The request stays in-flight until this terminal transition commits;
+            // a failure here leaves a replayable request whose retry hits the
+            // membership receipt as a replay instead of a second compensation.
+            store
+                .settle_entitlement_refund(crate::EntitlementRefundSettlementCommand {
+                    tenant_id: command.tenant_id.clone(),
+                    organization_id: command.organization_id.clone(),
+                    request_id: request.request_id.clone(),
+                    original_order_id: original_order_id.to_owned(),
+                    owner_user_id: request.owner_user_id.clone(),
+                    provider_reference_id: refund_id,
+                    reason_code: command.reason_code.clone(),
+                    review_comment: command.review_comment.clone(),
+                    request_no: command.request_no.clone(),
+                    idempotency_key: command.idempotency_key.clone(),
+                })
+                .await
+        }
+        ProviderRefundOutcomeClass::Processing => {
+            mark_request_status(
+                store,
+                &command,
+                "provider_refund_processing",
+                provider_outcome.provider_reference_id.as_deref(),
+                None,
+            )
+            .await
+        }
+        ProviderRefundOutcomeClass::Failed => {
+            mark_request_status(
+                store,
+                &command,
+                "provider_refund_failed",
+                provider_outcome.provider_reference_id.as_deref(),
+                None,
             )
             .await
         }

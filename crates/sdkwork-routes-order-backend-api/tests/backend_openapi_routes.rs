@@ -8,10 +8,11 @@ use sdkwork_order_service::{
     AccountPointsCreditFuture, AccountPointsCreditPort, AccountValueFuture,
     AccountValueLedgerCommand, AccountValueLedgerOperation, AccountValueLedgerOutcome,
     AccountValueLedgerPort, NoopAccountValueLedgerPort, NoopAppTemplatePurchaseFulfillmentPort,
-    NoopMembershipPurchaseFulfillmentPort, NoopPaymentPayoutExecutorPort,
-    NoopPaymentRefundExecutorPort, PaymentExecutorOutcome, PaymentPayoutExecutorPort,
-    PaymentRefundExecutionRequest, PaymentRefundExecutorPort, PointsRechargeCreditOutcome,
-    PointsRechargeCreditRequest, UnavailablePhysicalInventoryReservationPort,
+    NoopMembershipPurchaseFulfillmentPort, NoopMembershipPurchaseRefundPort,
+    NoopPaymentPayoutExecutorPort, NoopPaymentRefundExecutorPort, PaymentExecutorOutcome,
+    PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
+    PointsRechargeCreditOutcome, PointsRechargeCreditRequest,
+    UnavailablePhysicalInventoryReservationPort,
 };
 use sdkwork_routes_order_backend_api::{
     backend_commerce_admin_router_with_postgres_pool_and_ports,
@@ -79,6 +80,7 @@ fn build_test_backend_router_with_ledger(
                 payment_refund_executor_port,
                 payment_payout_executor_port,
                 Arc::new(UnavailablePhysicalInventoryReservationPort),
+                Arc::new(NoopMembershipPurchaseRefundPort),
             ))
             .merge(payment_confirmation_router_with_postgres_pool(
                 pool,

@@ -5,6 +5,7 @@ use sdkwork_order_integration_account::{
 };
 use sdkwork_order_integration_deployments::app_template_purchase_fulfillment_port_from_database_pool;
 use sdkwork_order_integration_membership::membership_purchase_fulfillment_port_from_database_pool;
+use sdkwork_order_integration_membership::membership_purchase_refund_port_from_database_pool;
 use sdkwork_order_integration_partner::order_partner_relation_port_from_database_pool;
 use sdkwork_order_integration_payment::{
     owner_order_payment_reconciliation_port_from_database_pool,
@@ -17,7 +18,7 @@ use sdkwork_order_integration_promotion::{
 pub use sdkwork_order_service::order_service_contract;
 use sdkwork_order_service::{
     AccountPointsCreditPort, AccountValueLedgerPort, AppTemplatePurchaseFulfillmentPort,
-    CouponRedemptionPort, MembershipPurchaseFulfillmentPort,
+    CouponRedemptionPort, MembershipPurchaseFulfillmentPort, MembershipPurchaseRefundPort,
     NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort,
     NoopPaymentPayoutExecutorPort, NoopPromotionDiscountPort, OrderPartnerRelationPort,
     OwnerOrderPaymentReconciliationPort, PaymentPayoutExecutorPort, PaymentRefundExecutorPort,
@@ -48,6 +49,7 @@ pub struct OrderServiceHost {
     coupon_redemption_port: Arc<dyn CouponRedemptionPort>,
     promotion_discount_port: Arc<dyn PromotionDiscountPort>,
     membership_fulfillment_port: Arc<dyn MembershipPurchaseFulfillmentPort>,
+    membership_refund_port: Arc<dyn MembershipPurchaseRefundPort>,
     app_template_fulfillment_port: Arc<dyn AppTemplatePurchaseFulfillmentPort>,
     owner_order_payment_reconciliation_port: Arc<dyn OwnerOrderPaymentReconciliationPort>,
     partner_relation_port: Arc<dyn OrderPartnerRelationPort>,
@@ -92,6 +94,8 @@ impl OrderServiceHost {
         let promotion_discount_port = promotion_discount_port_from_database_pool(database.pool());
         let membership_fulfillment_port =
             membership_purchase_fulfillment_port_from_database_pool(database.pool())?;
+        let membership_refund_port =
+            membership_purchase_refund_port_from_database_pool(database.pool())?;
         let app_template_fulfillment_port =
             app_template_purchase_fulfillment_port_from_database_pool(database.pool())?;
         let owner_order_payment_reconciliation_port =
@@ -114,6 +118,7 @@ impl OrderServiceHost {
             coupon_redemption_port,
             promotion_discount_port,
             membership_fulfillment_port,
+            membership_refund_port,
             app_template_fulfillment_port,
             owner_order_payment_reconciliation_port,
             partner_relation_port,
@@ -131,6 +136,7 @@ impl OrderServiceHost {
         account_credit_port: Arc<dyn AccountPointsCreditPort>,
         account_value_ledger_port: Arc<dyn AccountValueLedgerPort>,
         membership_fulfillment_port: Arc<dyn MembershipPurchaseFulfillmentPort>,
+        membership_refund_port: Arc<dyn MembershipPurchaseRefundPort>,
         payment_refund_executor_port: Arc<dyn PaymentRefundExecutorPort>,
         payment_payout_executor_port: Arc<dyn PaymentPayoutExecutorPort>,
     ) -> Self {
@@ -140,6 +146,7 @@ impl OrderServiceHost {
             account_value_ledger_port,
             Arc::new(NoopCouponRedemptionPort),
             membership_fulfillment_port,
+            membership_refund_port,
             payment_refund_executor_port,
             payment_payout_executor_port,
         )
@@ -152,6 +159,7 @@ impl OrderServiceHost {
         account_value_ledger_port: Arc<dyn AccountValueLedgerPort>,
         coupon_redemption_port: Arc<dyn CouponRedemptionPort>,
         membership_fulfillment_port: Arc<dyn MembershipPurchaseFulfillmentPort>,
+        membership_refund_port: Arc<dyn MembershipPurchaseRefundPort>,
         payment_refund_executor_port: Arc<dyn PaymentRefundExecutorPort>,
         payment_payout_executor_port: Arc<dyn PaymentPayoutExecutorPort>,
     ) -> Self {
@@ -165,6 +173,7 @@ impl OrderServiceHost {
             coupon_redemption_port,
             promotion_discount_port: Arc::new(NoopPromotionDiscountPort),
             membership_fulfillment_port,
+            membership_refund_port,
             app_template_fulfillment_port: Arc::new(NoopAppTemplatePurchaseFulfillmentPort),
             owner_order_payment_reconciliation_port,
             partner_relation_port,
@@ -205,6 +214,11 @@ impl OrderServiceHost {
 
     pub fn membership_fulfillment_port(&self) -> Arc<dyn MembershipPurchaseFulfillmentPort> {
         self.membership_fulfillment_port.clone()
+    }
+
+    /// Membership entitlement reversal port used by the order refund workflow.
+    pub fn membership_purchase_refund_port(&self) -> Arc<dyn MembershipPurchaseRefundPort> {
+        self.membership_refund_port.clone()
     }
 
     pub fn app_template_fulfillment_port(&self) -> Arc<dyn AppTemplatePurchaseFulfillmentPort> {

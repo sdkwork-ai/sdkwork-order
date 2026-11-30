@@ -326,20 +326,105 @@ impl CouponRedemptionPort for NoopCouponRedemptionPort {
     }
 }
 
+/// Fail-closed message for coupon-granted subscription refunds.
+///
+/// A coupon redemption grants the subscription from the membership module and
+/// consumes the entitlement from the promotion module. Neither owning module
+/// exposes the reversal contract this refund workflow would have to call:
+/// promotion has no coupon-redemption reversal (its reversal surface only rolls
+/// back an applied order discount) and membership has no coupon-subscription
+/// revoke (its compensation command requires a paid purchase snapshot). Money
+/// must never be refunded while that entitlement stays granted, so order
+/// creation and approval reject the target with this message.
+pub const COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE: &str =
+    "coupon-granted subscription refunds are unavailable: no promotion-owned coupon redemption reversal and no membership-owned coupon subscription revoke capability is exposed";
+
+/// Membership/subscription entitlement facts of the original order behind a
+/// refund request.
+///
+/// A membership order has no account-value asset to hold: the entitlement and
+/// the money that bought it live in the owning membership module. The order
+/// refund workflow therefore bounds the refund by the exact captured amount and
+/// reverses the entitlement through [`crate::MembershipPurchaseRefundPort`]
+/// only after the provider refund succeeded.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntitlementRefundBasis {
+    /// Captured (discounted) order amount in integer minor units.
+    pub paid_amount: i64,
+    /// ISO 4217 currency of the captured amount.
+    pub currency_code: String,
+    /// Membership fulfillment action resolved from the order snapshot
+    /// (`purchase`/`renew`/`upgrade`/`add_seats`/`recharge`); `None` for legacy
+    /// subscription orders whose snapshot predates the action field.
+    pub membership_action: Option<String>,
+    /// Seat quantity of an `add_seats` order (the number of seats to add).
+    pub seat_quantity: Option<i64>,
+}
+
+/// Refund basis resolved from the original order before any money moves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OriginalOrderRefundBasis {
+    /// The original order grants no membership/subscription entitlement.
+    None,
+    /// A paid membership/subscription purchase the membership refund port can
+    /// compensate idempotently, including `add_seats` seat expansion.
+    PaidMembership(EntitlementRefundBasis),
+    /// A subscription granted by a coupon redemption; see
+    /// [`COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE`].
+    CouponGrantedSubscription,
+}
+
+/// One entitlement refund terminalized through the order refund workflow.
+///
+/// The refund-request terminal status, the owner-order refund status and the
+/// refund/entitlement audit events are written in a single transaction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntitlementRefundSettlementCommand {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub request_id: String,
+    pub original_order_id: String,
+    pub owner_user_id: String,
+    /// Provider (commerce) refund id returned by the refund executor. It is also
+    /// the membership compensation's `refund_id`.
+    pub provider_reference_id: String,
+    pub reason_code: Option<String>,
+    pub review_comment: Option<String>,
+    pub request_no: String,
+    pub idempotency_key: String,
+}
+
 pub trait AccountValueRequestExecutionStore: Send + Sync {
     fn load_account_value_request_for_execution<'a>(
         &'a self,
         command: &'a ReviewAccountValueRequestCommand,
     ) -> AccountValueFuture<'a, Option<AccountValueRequestView>>;
 
-    /// Rejects refunds whose original order requires an owning entitlement
-    /// revoke/compensation operation before any account hold is placed.
-    fn ensure_original_order_refund_supported<'a>(
+    /// Resolves the original order's refund basis before any money moves.
+    ///
+    /// Implementations MUST fail closed when an entitlement order's captured
+    /// amount cannot be determined exactly, and MUST report a coupon-granted
+    /// subscription as [`OriginalOrderRefundBasis::CouponGrantedSubscription`].
+    fn load_original_order_refund_basis<'a>(
         &'a self,
         tenant_id: &'a str,
         organization_id: Option<&'a str>,
         order_id: &'a str,
-    ) -> AccountValueFuture<'a, ()>;
+    ) -> AccountValueFuture<'a, OriginalOrderRefundBasis>;
+
+    /// Merchant refund number of the provider refund linked to a refund request
+    /// by the deterministic execution idempotency key.
+    ///
+    /// The membership compensation identity must match the PSP-webhook identity
+    /// (`membership-refund:{refundId}` over the same refund number), so a
+    /// webhook delivery that races the synchronous settlement is seen by the
+    /// membership owner as a replay instead of a second compensation.
+    fn load_linked_refund_number<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AccountValueFuture<'a, String>;
 
     fn mark_account_value_request_status<'a>(
         &'a self,
@@ -356,6 +441,14 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         order_id: &'a str,
         refund_status: &'a str,
     ) -> AccountValueFuture<'a, ()>;
+
+    /// Terminalizes a membership entitlement refund: the refund-request status,
+    /// the owner-order refund status and the refund/entitlement audit events
+    /// commit together, and a replay of an already-settled request is a no-op.
+    fn settle_entitlement_refund<'a>(
+        &'a self,
+        command: EntitlementRefundSettlementCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView>;
 }
 
 pub type AccountValueFulfillmentFuture<'a, T> =

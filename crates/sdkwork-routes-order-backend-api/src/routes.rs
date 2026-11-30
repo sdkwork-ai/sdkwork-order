@@ -44,6 +44,7 @@ pub fn build_order_backend_business_router(host: Arc<OrderServiceHost>) -> Route
             payment_refund_executor_port.clone(),
             payment_payout_executor_port.clone(),
             host.physical_inventory_reservation_port(),
+            host.membership_purchase_refund_port(),
         ))
         .merge(payment_confirmation_router_with_postgres_pool_and_ports(
             pool.clone(),

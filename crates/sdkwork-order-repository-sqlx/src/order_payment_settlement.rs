@@ -595,11 +595,6 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
             terminal_preserved,
         });
     }
-    if refund_status == ORDER_REFUND_STATUS_REFUNDED {
-        ensure_order_entitlement_refund_supported(&mut tx, tenant_id, organization_id, order_id)
-            .await?;
-    }
-
     let now = paid_at_now();
     sqlx::query(
         r#"
@@ -781,31 +776,82 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
     })
 }
 
-pub(crate) async fn ensure_order_entitlement_refund_supported(
+/// Entitlement refund facts resolved from order-owned tables.
+///
+/// A membership/subscription order carries its purchased or coupon-granted
+/// entitlement in the owning membership module; the order side only records the
+/// captured amount, the currency, the fulfillment action and whether the
+/// entitlement came from a coupon redemption.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OrderEntitlementRefundFacts {
+    /// The order grants a membership/subscription entitlement.
+    pub membership_entitlement: bool,
+    /// The entitlement was granted by a coupon redemption (no captured money).
+    pub coupon_granted: bool,
+    pub membership_action: Option<String>,
+    /// Seat quantity of an `add_seats` order (the number of seats to add).
+    pub seat_quantity: Option<i64>,
+    /// Captured amount of the single `order_total` breakdown, in minor units.
+    pub paid_amount: Option<i64>,
+    pub currency_code: Option<String>,
+}
+
+/// Loads the entitlement refund facts inside an existing order transaction.
+pub(crate) async fn load_order_entitlement_refund_facts(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
     organization_id: Option<&str>,
     order_id: &str,
-) -> Result<(), CommerceServiceError> {
-    let requires_entitlement_reversal = sqlx::query_scalar::<_, bool>(
+) -> Result<Option<OrderEntitlementRefundFacts>, CommerceServiceError> {
+    let row = sqlx::query(
         r#"
-        SELECT COALESCE(BOOL_OR(
-            o.subject IN ('membership', 'subscription')
-            OR LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'targetAsset', '')) = 'subscription'
-            OR LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'assetCode', '')) = 'subscription'
-            OR LOWER(NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'targetAsset', '')) = 'subscription'
-            OR LOWER(NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'assetCode', '')) = 'subscription'
-        ), FALSE)
+        SELECT
+            o.subject,
+            o.currency_code,
+            o.membership_action,
+            (
+                SELECT oi.sku_snapshot_json::text
+                FROM commerce_order_item oi
+                WHERE oi.tenant_id = o.tenant_id
+                  AND oi.organization_id = o.organization_id
+                  AND oi.order_id = o.id
+                ORDER BY oi.created_at ASC, oi.id ASC
+                LIMIT 1
+            ) AS sku_snapshot_json,
+            (
+                SELECT COUNT(*)
+                FROM commerce_order_amount_breakdown b
+                WHERE b.tenant_id = o.tenant_id
+                  AND b.organization_id = o.organization_id
+                  AND b.order_id = o.id
+                  AND b.allocation_type = 'order_total'
+            ) AS order_total_count,
+            (
+                SELECT b.payable_amount::text
+                FROM commerce_order_amount_breakdown b
+                WHERE b.tenant_id = o.tenant_id
+                  AND b.organization_id = o.organization_id
+                  AND b.order_id = o.id
+                  AND b.allocation_type = 'order_total'
+                ORDER BY b.created_at ASC, b.id ASC
+                LIMIT 1
+            ) AS payable_amount,
+            EXISTS (
+                SELECT 1
+                FROM commerce_payment_attempt pa
+                WHERE pa.tenant_id = o.tenant_id
+                  AND pa.organization_id = o.organization_id
+                  AND pa.order_id = o.id
+                  AND (
+                      LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'targetAsset', '')) = 'subscription'
+                      OR LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'assetCode', '')) = 'subscription'
+                  )
+            ) AS payment_targets_subscription
         FROM commerce_order o
-        LEFT JOIN commerce_order_item oi
-          ON oi.tenant_id = o.tenant_id AND oi.organization_id = o.organization_id
-         AND oi.order_id = o.id
-        LEFT JOIN commerce_payment_attempt pa
-          ON pa.tenant_id = o.tenant_id AND pa.organization_id = o.organization_id
-         AND pa.order_id = o.id
         WHERE o.tenant_id = CAST($1 AS TEXT)
           AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
           AND o.id = CAST($3 AS TEXT)
+        LIMIT 1
         "#,
     )
     .bind(tenant_id)
@@ -814,15 +860,121 @@ pub(crate) async fn ensure_order_entitlement_refund_supported(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {
-        map_sqlx_store_error("failed to validate refund entitlement reversal", error)
-    })?
-    .ok_or_else(|| CommerceServiceError::not_found("original order was not found for refund"))?;
-    if requires_entitlement_reversal {
-        return Err(CommerceServiceError::unsupported_capability(
-            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
+        map_sqlx_store_error("failed to load entitlement refund facts", error)
+    })?;
+    row.map(entitlement_refund_facts_from_row).transpose()
+}
+
+/// Loads the entitlement refund facts through a short read-only transaction.
+pub(crate) async fn load_order_entitlement_refund_facts_postgres(
+    pool: &PgPool,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+) -> Result<Option<OrderEntitlementRefundFacts>, CommerceServiceError> {
+    let mut tx = pool.begin().await.map_err(|error| {
+        map_sqlx_store_error("failed to begin entitlement refund facts read", error)
+    })?;
+    let facts =
+        load_order_entitlement_refund_facts(&mut tx, tenant_id, organization_id, order_id).await?;
+    tx.rollback().await.map_err(|error| {
+        map_sqlx_store_error("failed to close entitlement refund facts read", error)
+    })?;
+    Ok(facts)
+}
+
+fn entitlement_refund_facts_from_row(
+    row: sqlx::postgres::PgRow,
+) -> Result<OrderEntitlementRefundFacts, CommerceServiceError> {
+    let subject = row
+        .try_get::<String, _>("subject")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let snapshot = row
+        .try_get::<Option<String>, _>("sku_snapshot_json")
+        .ok()
+        .flatten()
+        .map(|value| {
+            serde_json::from_str::<serde_json::Value>(&value).unwrap_or(serde_json::json!({}))
+        })
+        .unwrap_or_else(|| serde_json::json!({}));
+    let snapshot_targets_subscription = ["targetAsset", "assetCode"].iter().any(|key| {
+        snapshot
+            .get(*key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("subscription"))
+    });
+    let snapshot_coupon_subscription = snapshot
+        .get("couponBenefit")
+        .and_then(|benefit| benefit.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("subscription"));
+    let payment_targets_subscription = row
+        .try_get::<bool, _>("payment_targets_subscription")
+        .unwrap_or(false);
+    let membership_entitlement = matches!(subject.as_str(), "membership" | "subscription")
+        || snapshot_targets_subscription
+        || payment_targets_subscription;
+    let coupon_granted =
+        membership_entitlement && (subject == "coupon_recharge" || snapshot_coupon_subscription);
+    let membership_action = row
+        .try_get::<Option<String>, _>("membership_action")
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            snapshot
+                .get("action")
+                .and_then(serde_json::Value::as_str)
+                .map(|value| value.trim().to_ascii_lowercase())
+                .filter(|value| !value.is_empty())
+        });
+    let seat_quantity = snapshot
+        .get("quantity")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|value| *value > 0);
+    let order_total_count = row.try_get::<i64, _>("order_total_count").unwrap_or(0);
+    let paid_amount = if order_total_count == 1 {
+        row.try_get::<Option<String>, _>("payable_amount")
+            .ok()
+            .flatten()
+            .map(|value| parse_entitlement_minor_amount(&value))
+            .transpose()?
+    } else {
+        None
+    };
+    let currency_code = row
+        .try_get::<Option<String>, _>("currency_code")
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_ascii_uppercase())
+        .filter(|value| !value.is_empty());
+    Ok(OrderEntitlementRefundFacts {
+        membership_entitlement,
+        coupon_granted,
+        membership_action,
+        seat_quantity,
+        paid_amount,
+        currency_code,
+    })
+}
+
+/// Parses a captured order amount stored as a numeric text cell. Order amounts
+/// are integer minor units; a `.00` scale suffix is tolerated because the column
+/// type may expose a fixed scale.
+fn parse_entitlement_minor_amount(value: &str) -> Result<i64, CommerceServiceError> {
+    let value = value.trim();
+    let normalized = value.strip_suffix(".00").unwrap_or(value);
+    if normalized.is_empty() || !normalized.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(CommerceServiceError::invalid_state(
+            "membership order captured amount is not an integer minor-unit amount",
         ));
     }
-    Ok(())
+    normalized.parse::<i64>().map_err(|_| {
+        CommerceServiceError::invalid_state("membership order captured amount is out of range")
+    })
 }
 
 fn paid_at_now() -> String {

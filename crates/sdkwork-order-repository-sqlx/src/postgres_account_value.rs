@@ -7,7 +7,8 @@ use sdkwork_order_service::{
     AccountValueRequestListQuery, AccountValueRequestStatusCommand, AccountValueRequestView,
     CouponRedemptionBenefit, CreateAccountRechargeOrderCommand, CreateAccountRechargeOrderOutcome,
     CreateCashWithdrawalRequestCommand, CreateCouponRechargeOrderCommand,
-    CreateOrderRefundRequestCommand, RetireAccountValuePackageCommand, RetireTokenBankPlanCommand,
+    CreateOrderRefundRequestCommand, EntitlementRefundBasis, EntitlementRefundSettlementCommand,
+    OriginalOrderRefundBasis, RetireAccountValuePackageCommand, RetireTokenBankPlanCommand,
     ReviewAccountValueRequestCommand, TokenBankPlanItem, TokenBankPlanListPage,
     TokenBankPlanPeriod, UpsertAccountValuePackageCommand, UpsertTokenBankPlanCommand,
 };
@@ -16,8 +17,10 @@ use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput},
     order_payment_settlement::{
-        ensure_order_entitlement_refund_supported, mark_owner_order_refund_status_postgres,
+        load_order_entitlement_refund_facts, load_order_entitlement_refund_facts_postgres,
+        mark_owner_order_refund_status_postgres, OrderEntitlementRefundFacts,
     },
     postgres_recharge::PostgresCommerceRechargeStore,
     recharge_order_identity::{
@@ -696,11 +699,6 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: CreateOrderRefundRequestCommand,
     ) -> Result<AccountValueRequestView, CommerceServiceError> {
-        if command.target_asset == AccountValueAssetCode::Subscription {
-            return Err(CommerceServiceError::unsupported_capability(
-                "membership and subscription refunds require an owning entitlement revoke/compensation operation",
-            ));
-        }
         if let Some(view) = self
             .load_refund_request_by_idempotency(
                 &command.tenant_id,
@@ -727,11 +725,14 @@ impl PostgresCommerceRechargeStore {
             .execute(&mut *tx)
             .await
             .map_err(|error| store_error("failed to lock refund bounds", error))?;
-        ensure_order_entitlement_refund_supported(
+        ensure_refund_request_matches_original_order(
             &mut tx,
             &command.tenant_id,
             command.organization_id.as_deref(),
             &command.original_order_id,
+            command.target_asset,
+            &command.amount,
+            &command.currency_code,
         )
         .await?;
 
@@ -1390,11 +1391,14 @@ impl PostgresCommerceRechargeStore {
             .begin()
             .await
             .map_err(|error| store_error("failed to begin refund replay validation", error))?;
-        ensure_order_entitlement_refund_supported(
+        ensure_refund_request_matches_original_order(
             &mut tx,
             &command.tenant_id,
             command.organization_id.as_deref(),
             &command.original_order_id,
+            command.target_asset,
+            &command.amount,
+            &command.currency_code,
         )
         .await?;
         tx.commit()
@@ -1767,28 +1771,59 @@ impl PostgresCommerceRechargeStore {
 }
 
 impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
-    fn ensure_original_order_refund_supported<'a>(
+    fn load_original_order_refund_basis<'a>(
         &'a self,
         tenant_id: &'a str,
         organization_id: Option<&'a str>,
         order_id: &'a str,
-    ) -> AccountValueFuture<'a, ()> {
+    ) -> AccountValueFuture<'a, OriginalOrderRefundBasis> {
         let pool = self.pool().clone();
         Box::pin(async move {
-            let mut tx = pool
-                .begin()
-                .await
-                .map_err(|error| store_error("failed to begin refund support validation", error))?;
-            ensure_order_entitlement_refund_supported(
-                &mut tx,
+            let Some(facts) = load_order_entitlement_refund_facts_postgres(
+                &pool,
                 tenant_id,
                 organization_id,
                 order_id,
             )
-            .await?;
-            tx.commit()
-                .await
-                .map_err(|error| store_error("failed to commit refund support validation", error))
+            .await?
+            else {
+                return Ok(OriginalOrderRefundBasis::None);
+            };
+            entitlement_refund_basis(facts)
+        })
+    }
+
+    fn load_linked_refund_number<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AccountValueFuture<'a, String> {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            sqlx::query_scalar::<_, String>(
+                r#"
+                SELECT c.refund_no
+                FROM commerce_refund c
+                WHERE c.tenant_id = CAST($1 AS TEXT)
+                  AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $2 IS NULL))
+                  AND c.idempotency_key = 'refund-request:payment-refund:' || CAST($3 AS TEXT)
+                  AND c.deleted_at IS NULL
+                ORDER BY c.created_at DESC, c.id DESC
+                LIMIT 1
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(request_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| store_error("failed to load linked provider refund number", error))?
+            .ok_or_else(|| {
+                CommerceServiceError::storage(
+                    "linked provider refund was not found for the settled refund request",
+                )
+            })
         })
     }
 
@@ -1853,6 +1888,318 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
             .await?;
             Ok(())
         })
+    }
+
+    fn settle_entitlement_refund<'a>(
+        &'a self,
+        command: EntitlementRefundSettlementCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        Box::pin(async move { self.settle_order_entitlement_refund(command).await })
+    }
+}
+
+const ENTITLEMENT_REFUND_SUCCEEDED_EVENT_TYPE: &str = "entitlement_refund_succeeded";
+const ORDER_REFUND_SUCCEEDED_EVENT_TYPE: &str = "refund_succeeded";
+
+impl PostgresCommerceRechargeStore {
+    /// Terminalizes a membership entitlement refund in one transaction.
+    ///
+    /// The refund request must still be in-flight
+    /// (`provider_refund_processing`); an already `refunded` request replays the
+    /// persisted view. The transition and the refund/entitlement audit events
+    /// commit together, so an observer can never see a refunded order whose
+    /// entitlement reversal was not recorded (or the inverse).
+    pub async fn settle_order_entitlement_refund(
+        &self,
+        command: EntitlementRefundSettlementCommand,
+    ) -> Result<AccountValueRequestView, CommerceServiceError> {
+        let mut tx =
+            self.pool().begin().await.map_err(|error| {
+                store_error("failed to begin entitlement refund settlement", error)
+            })?;
+        let current_request_status = sqlx::query_scalar::<_, String>(
+            r#"
+            SELECT status
+            FROM commerce_order_refund_request
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND id = CAST($3 AS TEXT)
+            LIMIT 1
+            FOR UPDATE
+            "#,
+        )
+        .bind(&command.tenant_id)
+        .bind(command.organization_id.as_deref())
+        .bind(&command.request_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| {
+            store_error(
+                "failed to lock refund request for entitlement settlement",
+                error,
+            )
+        })?
+        .ok_or_else(|| CommerceServiceError::not_found("refund request was not found"))?;
+        if current_request_status == "refunded" {
+            tx.rollback()
+                .await
+                .map_err(|error| store_error("failed to close entitlement refund replay", error))?;
+            return self
+                .retrieve_order_refund_request(AccountValueRequestDetailQuery {
+                    tenant_id: command.tenant_id,
+                    organization_id: command.organization_id,
+                    owner_user_id: None,
+                    subject: Some(AccountValueOrderSubject::RefundRequest),
+                    request_id: command.request_id,
+                })
+                .await?
+                .ok_or_else(|| {
+                    CommerceServiceError::storage("entitlement refund replay was not persisted")
+                });
+        }
+        if current_request_status != "provider_refund_processing" {
+            return Err(CommerceServiceError::invalid_state(format!(
+                "refund request status {current_request_status} cannot be settled as refunded"
+            )));
+        }
+        let current_order_refund_status = sqlx::query_scalar::<_, Option<String>>(
+            r#"
+            SELECT refund_status
+            FROM commerce_order
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND owner_user_id = CAST($3 AS TEXT)
+              AND id = CAST($4 AS TEXT)
+            LIMIT 1
+            FOR UPDATE
+            "#,
+        )
+        .bind(&command.tenant_id)
+        .bind(command.organization_id.as_deref())
+        .bind(&command.owner_user_id)
+        .bind(&command.original_order_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| {
+            store_error(
+                "failed to lock owner order for entitlement settlement",
+                error,
+            )
+        })?
+        .ok_or_else(|| {
+            CommerceServiceError::not_found("owner order was not found for entitlement refund")
+        })?
+        .unwrap_or_else(|| "none".to_owned());
+
+        let now = current_command_timestamp();
+        let request_updated = sqlx::query(
+            r#"
+            UPDATE commerce_order_refund_request
+            SET status = 'refunded',
+                provider_reference_id = CAST($1 AS TEXT),
+                review_comment = COALESCE(CAST($2 AS TEXT), review_comment),
+                request_no = $3,
+                idempotency_key = $4,
+                updated_at = CAST($5 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($6 AS TEXT)
+              AND ((organization_id = CAST($7 AS TEXT)) OR (organization_id = '0' AND $7 IS NULL))
+              AND id = CAST($8 AS TEXT)
+              AND status = 'provider_refund_processing'
+            "#,
+        )
+        .bind(&command.provider_reference_id)
+        .bind(command.review_comment.as_deref())
+        .bind(&command.request_no)
+        .bind(&command.idempotency_key)
+        .bind(&now)
+        .bind(&command.tenant_id)
+        .bind(command.organization_id.as_deref())
+        .bind(&command.request_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to mark refund request refunded", error))?
+        .rows_affected();
+        if request_updated != 1 {
+            return Err(CommerceServiceError::storage(
+                "refund request terminal update did not affect exactly one row",
+            ));
+        }
+        let order_updated = sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET refund_status = 'refunded',
+                updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+            "#,
+        )
+        .bind(&now)
+        .bind(&command.tenant_id)
+        .bind(command.organization_id.as_deref())
+        .bind(&command.owner_user_id)
+        .bind(&command.original_order_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| store_error("failed to mark owner order refunded", error))?
+        .rows_affected();
+        if order_updated != 1 {
+            return Err(CommerceServiceError::storage(
+                "owner order refund update did not affect exactly one row",
+            ));
+        }
+
+        // The canonical refund event keeps the same stable identity the refund
+        // notify path writes, so either path produces exactly one row.
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.original_order_id.clone(),
+                event_type: ORDER_REFUND_SUCCEEDED_EVENT_TYPE,
+                from_status: current_order_refund_status.clone(),
+                to_status: "refunded",
+                actor_type: "payment",
+                actor_id: None,
+                reason_code: None,
+                reason_message: Some("provider refund succeeded".to_owned()),
+                request_no: format!("order-refund-succeeded-{}", command.original_order_id),
+                idempotency_key: format!("order-refund-succeeded:{}", command.original_order_id),
+                now: now.clone(),
+            },
+        )
+        .await?;
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.original_order_id.clone(),
+                event_type: ENTITLEMENT_REFUND_SUCCEEDED_EVENT_TYPE,
+                from_status: current_order_refund_status,
+                to_status: "refunded",
+                actor_type: "system",
+                actor_id: None,
+                reason_code: command.reason_code.clone(),
+                reason_message: Some(
+                    "membership entitlement compensated through the membership refund port"
+                        .to_owned(),
+                ),
+                request_no: format!("entitlement-refund-succeeded-{}", command.request_id),
+                idempotency_key: format!("entitlement-refund-succeeded:{}", command.request_id),
+                now,
+            },
+        )
+        .await?;
+
+        tx.commit().await.map_err(|error| {
+            store_error("failed to commit entitlement refund settlement", error)
+        })?;
+        self.retrieve_order_refund_request(AccountValueRequestDetailQuery {
+            tenant_id: command.tenant_id,
+            organization_id: command.organization_id,
+            owner_user_id: None,
+            subject: Some(AccountValueOrderSubject::RefundRequest),
+            request_id: command.request_id,
+        })
+        .await?
+        .ok_or_else(|| {
+            CommerceServiceError::storage("entitlement refund settlement was not persisted")
+        })
+    }
+}
+
+fn entitlement_refund_basis(
+    facts: OrderEntitlementRefundFacts,
+) -> Result<OriginalOrderRefundBasis, CommerceServiceError> {
+    if !facts.membership_entitlement {
+        return Ok(OriginalOrderRefundBasis::None);
+    }
+    if facts.coupon_granted {
+        return Ok(OriginalOrderRefundBasis::CouponGrantedSubscription);
+    }
+    let paid_amount = facts.paid_amount.ok_or_else(|| {
+        CommerceServiceError::invalid_state(
+            "membership refund requires exactly one captured order_total amount",
+        )
+    })?;
+    if paid_amount <= 0 {
+        return Err(CommerceServiceError::invalid_state(
+            "membership refund requires a positive captured order amount",
+        ));
+    }
+    let currency_code = facts.currency_code.ok_or_else(|| {
+        CommerceServiceError::invalid_state(
+            "membership refund requires the captured order currency",
+        )
+    })?;
+    Ok(OriginalOrderRefundBasis::PaidMembership(
+        EntitlementRefundBasis {
+            paid_amount,
+            currency_code,
+            membership_action: facts.membership_action,
+            seat_quantity: facts.seat_quantity,
+        },
+    ))
+}
+
+/// Refund-request creation and replay validation.
+///
+/// A membership/subscription order is refundable only for its exact captured
+/// amount, with the `subscription` target asset (there is no account-value
+/// asset to hold), and only when the entitlement can actually be withdrawn.
+/// Any other order must not claim a subscription target.
+async fn ensure_refund_request_matches_original_order(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+    target_asset: AccountValueAssetCode,
+    amount: &CommerceMoney,
+    currency_code: &str,
+) -> Result<(), CommerceServiceError> {
+    let Some(facts) =
+        load_order_entitlement_refund_facts(tx, tenant_id, organization_id, order_id).await?
+    else {
+        // Refund-request creation already proves the order is paid through its
+        // `INSERT ... SELECT`; a missing order is reported by that statement.
+        return Ok(());
+    };
+    let basis = entitlement_refund_basis(facts)?;
+    match basis {
+        OriginalOrderRefundBasis::None => {
+            if target_asset == AccountValueAssetCode::Subscription {
+                return Err(CommerceServiceError::validation(
+                    "a subscription refund request requires a membership/subscription order",
+                ));
+            }
+            Ok(())
+        }
+        OriginalOrderRefundBasis::CouponGrantedSubscription => {
+            Err(CommerceServiceError::unsupported_capability(
+                sdkwork_order_service::COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
+            ))
+        }
+        OriginalOrderRefundBasis::PaidMembership(entitlement) => {
+            if target_asset != AccountValueAssetCode::Subscription {
+                return Err(CommerceServiceError::validation(
+                    "membership refund requests must target the subscription asset",
+                ));
+            }
+            if amount.as_str() != entitlement.paid_amount.to_string() {
+                return Err(CommerceServiceError::conflict(
+                    "membership refund must equal the captured paid order amount",
+                ));
+            }
+            if !currency_code.eq_ignore_ascii_case(&entitlement.currency_code) {
+                return Err(CommerceServiceError::conflict(
+                    "membership refund currency must match the captured paid order currency",
+                ));
+            }
+            Ok(())
+        }
     }
 }
 

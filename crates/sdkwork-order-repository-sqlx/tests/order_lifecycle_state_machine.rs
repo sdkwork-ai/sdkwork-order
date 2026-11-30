@@ -302,170 +302,170 @@ async fn refund_reconciliation_is_audited_idempotently_and_cannot_be_downgraded(
 }
 
 #[tokio::test]
-async fn entitlement_refunds_fail_closed_across_notify_sync_and_creation_paths() {
+async fn membership_refund_paths_accept_paid_orders_and_reject_unprovable_entitlements() {
     let Some((pool, _serial)) = fixture().await else {
         eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
         return;
     };
-    let cases: [(&str, &str, Option<&str>, Option<&str>); 6] = [
-        ("membership-subject", "membership", None, None),
-        ("subscription-subject", "subscription", None, None),
-        (
-            "item-target-asset",
-            "product",
-            Some(r#"{"targetAsset":"subscription"}"#),
-            None,
-        ),
-        (
-            "item-asset-code",
-            "product",
-            Some(r#"{"assetCode":"subscription"}"#),
-            None,
-        ),
-        (
-            "payment-target-asset",
-            "product",
-            None,
-            Some(r#"{"targetAsset":"subscription"}"#),
-        ),
-        (
-            "payment-asset-code",
-            "product",
-            None,
-            Some(r#"{"assetCode":"subscription"}"#),
-        ),
-    ];
-
-    for (suffix, subject, item_snapshot, callback_payload) in cases {
-        let order_id = format!("order-entitlement-{suffix}");
-        for statement in [
-            "DELETE FROM commerce_order_refund_request WHERE original_order_id = $1",
-            "DELETE FROM commerce_payment_attempt WHERE order_id = $1",
-            "DELETE FROM commerce_order_item WHERE order_id = $1",
-        ] {
-            sqlx::query(statement)
-                .bind(&order_id)
-                .execute(&pool)
-                .await
-                .expect("clean entitlement fixture");
-        }
-        insert_order(
-            &pool,
-            &order_id,
-            "paid",
-            "success",
-            Some("unfulfilled"),
-            None,
-        )
+    let order_id = "order-entitlement-membership";
+    for statement in [
+        "DELETE FROM commerce_order_refund_request WHERE original_order_id = $1",
+        "DELETE FROM commerce_payment_attempt WHERE order_id = $1",
+        "DELETE FROM commerce_order_item WHERE order_id = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(order_id)
+            .execute(&pool)
+            .await
+            .expect("clean entitlement fixture");
+    }
+    insert_order(&pool, order_id, "paid", "success", Some("fulfilled"), None)
         .await
-        .expect("seed entitlement order");
-        if subject != "product" {
-            sqlx::query("UPDATE commerce_order SET subject = $1 WHERE id = $2")
-                .bind(subject)
-                .bind(&order_id)
-                .execute(&pool)
-                .await
-                .expect("seed entitlement subject");
-        }
-        if let Some(snapshot) = item_snapshot {
-            sqlx::query(
-                r#"
-                INSERT INTO commerce_order_item
-                    (id, tenant_id, organization_id, order_id, sku_snapshot_json, created_at)
-                VALUES ($1, 'tenant-1', '0', $2, $3, NOW())
-                "#,
-            )
-            .bind(format!("item-{order_id}"))
-            .bind(&order_id)
-            .bind(snapshot)
-            .execute(&pool)
-            .await
-            .expect("seed entitlement order item");
-        }
-        if let Some(payload) = callback_payload {
-            sqlx::query(
-                r#"
-                INSERT INTO commerce_payment_attempt
-                    (id, tenant_id, organization_id, owner_user_id, order_id, status,
-                     callback_payload, created_at, updated_at)
-                VALUES ($1, 'tenant-1', '0', 'user-1', $2, 'succeeded', $3::jsonb, NOW(), NOW())
-                "#,
-            )
-            .bind(format!("attempt-{order_id}"))
-            .bind(&order_id)
-            .bind(payload)
-            .execute(&pool)
-            .await
-            .expect("seed entitlement payment evidence");
-        }
-
-        let order_store = PostgresCommerceOrderStore::new(pool.clone());
-        let attempt = sdkwork_order_service::OrderPaymentSettlementAttempt {
-            tenant_id: "tenant-1".to_owned(),
-            organization_id: Some("0".to_owned()),
-            owner_user_id: "user-1".to_owned(),
-            order_id: order_id.clone(),
-            payment_attempt_id: Some(format!("attempt-{order_id}")),
-            out_trade_no: Some(format!("trade-{order_id}")),
-        };
-        let error = order_store
-            .mark_owner_order_refund_status(&attempt, "refunded")
-            .await
-            .expect_err("notify path must reject entitlement refund");
-        assert_eq!(error.code(), "unsupported-capability");
-
-        let recharge_store = PostgresCommerceRechargeStore::new(pool.clone());
-        let error = recharge_store
-            .mark_owner_order_refunded("tenant-1", Some("0"), "user-1", &order_id, "refunded")
-            .await
-            .expect_err("sync path must not bypass entitlement guard");
-        assert_eq!(error.code(), "unsupported-capability");
-
-        let command = CreateOrderRefundRequestCommand::new(
-            "tenant-1",
-            Some("0"),
-            "user-1",
-            &format!("refund-request-{suffix}"),
-            &order_id,
-            AccountValueAssetCode::Points,
-            sdkwork_contract_service::CommerceMoney::new("100").expect("money"),
-            "CNY",
-            &format!("refund-idem-{suffix}"),
-        )
-        .expect("command");
-        let error = recharge_store
-            .create_order_refund_request(command.clone())
-            .await
-            .expect_err("creation path must reject entitlement refund");
-        assert_eq!(error.code(), "unsupported-capability");
-
-        sqlx::query(
-            r#"
-            INSERT INTO commerce_order_refund_request
-                (id, tenant_id, organization_id, request_no, original_order_id, owner_user_id,
-                 target_asset, amount, currency_code, status, idempotency_key, created_at, updated_at)
-            VALUES ($1, 'tenant-1', '0', $1, $2, 'user-1', 'points', 100, 'CNY',
-                    'requested', $3, NOW(), NOW())
-            "#,
-        )
-        .bind(&command.refund_request_id)
-        .bind(&order_id)
-        .bind(&command.idempotency_key)
+        .expect("seed membership order");
+    sqlx::query("UPDATE commerce_order SET subject = 'membership' WHERE id = $1")
+        .bind(order_id)
         .execute(&pool)
         .await
-            .expect("seed historical entitlement refund request");
-        let error = recharge_store
-            .create_order_refund_request(command)
-            .await
-            .expect_err("idempotent replay must not bypass entitlement guard");
-        assert_eq!(error.code(), "unsupported-capability");
+        .expect("seed membership subject");
 
-        let failed = order_store
-            .mark_owner_order_refund_status(&attempt, "refund_failed")
+    // The notify pipeline's refund handler validates that the entitlement
+    // compensation is available BEFORE the order refund state advances, so the
+    // order-owned state port no longer blanket-rejects an entitlement order.
+    let order_store = PostgresCommerceOrderStore::new(pool.clone());
+    let attempt = sdkwork_order_service::OrderPaymentSettlementAttempt {
+        tenant_id: "tenant-1".to_owned(),
+        organization_id: Some("0".to_owned()),
+        owner_user_id: "user-1".to_owned(),
+        order_id: order_id.to_owned(),
+        payment_attempt_id: Some(format!("attempt-{order_id}")),
+        out_trade_no: Some(format!("trade-{order_id}")),
+    };
+    let marked = order_store
+        .mark_owner_order_refund_status(&attempt, "refunded")
+        .await
+        .expect("notify path must accept a supported entitlement refund");
+    assert_eq!("refunded", marked.refund_status);
+    let replay = order_store
+        .mark_owner_order_refund_status(&attempt, "refunded")
+        .await
+        .expect("refunded replay is idempotent");
+    assert_eq!("refunded", replay.refund_status);
+
+    let recharge_store = PostgresCommerceRechargeStore::new(pool.clone());
+    recharge_store
+        .mark_owner_order_refunded("tenant-1", Some("0"), "user-1", order_id, "refunded")
+        .await
+        .expect("sync path follows the compensated entitlement refund");
+
+    // A membership order whose captured amount cannot be proven fails closed at
+    // refund-request creation.
+    let command = CreateOrderRefundRequestCommand::new(
+        "tenant-1",
+        Some("0"),
+        "user-1",
+        "refund-request-membership-unprovable",
+        order_id,
+        AccountValueAssetCode::Subscription,
+        sdkwork_contract_service::CommerceMoney::new("100").expect("money"),
+        "CNY",
+        "refund-idem-membership-unprovable",
+    )
+    .expect("command");
+    let error = recharge_store
+        .create_order_refund_request(command)
+        .await
+        .expect_err("membership refund without a captured amount must fail closed");
+    assert_eq!(error.code(), "invalid-state");
+
+    // A coupon-granted subscription has no money to refund and no reversal
+    // contract to call, so the target is rejected with the missing contract.
+    let coupon_order_id = "order-entitlement-coupon-subscription";
+    for statement in [
+        "DELETE FROM commerce_order_refund_request WHERE original_order_id = $1",
+        "DELETE FROM commerce_order_item WHERE order_id = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(coupon_order_id)
+            .execute(&pool)
             .await
-            .expect("failed entitlement refund needs no entitlement reversal");
-        assert_eq!("refund_failed", failed.refund_status);
+            .expect("clean coupon entitlement fixture");
     }
+    insert_order(
+        &pool,
+        coupon_order_id,
+        "paid",
+        "succeeded",
+        Some("fulfilled"),
+        None,
+    )
+    .await
+    .expect("seed coupon subscription order");
+    sqlx::query("UPDATE commerce_order SET subject = 'coupon_recharge' WHERE id = $1")
+        .bind(coupon_order_id)
+        .execute(&pool)
+        .await
+        .expect("seed coupon subject");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_item
+            (id, tenant_id, organization_id, order_id, sku_snapshot_json, created_at)
+        VALUES
+            ($1, 'tenant-1', '0', $2,
+             '{"targetAsset":"subscription","couponBenefit":{"kind":"subscription"}}', NOW())
+        "#,
+    )
+    .bind(format!("item-{coupon_order_id}"))
+    .bind(coupon_order_id)
+    .execute(&pool)
+    .await
+    .expect("seed coupon subscription item");
+    let command = CreateOrderRefundRequestCommand::new(
+        "tenant-1",
+        Some("0"),
+        "user-1",
+        "refund-request-coupon-subscription",
+        coupon_order_id,
+        AccountValueAssetCode::Subscription,
+        sdkwork_contract_service::CommerceMoney::new("100").expect("money"),
+        "CNY",
+        "refund-idem-coupon-subscription",
+    )
+    .expect("command");
+    let error = recharge_store
+        .create_order_refund_request(command)
+        .await
+        .expect_err("coupon-granted subscription refund must fail closed");
+    assert_eq!(error.code(), "unsupported-capability");
+    assert!(error.message().contains("coupon"));
+
+    // A non-entitlement order cannot claim the subscription target.
+    insert_order(
+        &pool,
+        "order-entitlement-product",
+        "paid",
+        "success",
+        Some("unfulfilled"),
+        None,
+    )
+    .await
+    .expect("seed product order");
+    let command = CreateOrderRefundRequestCommand::new(
+        "tenant-1",
+        Some("0"),
+        "user-1",
+        "refund-request-product-subscription",
+        "order-entitlement-product",
+        AccountValueAssetCode::Subscription,
+        sdkwork_contract_service::CommerceMoney::new("100").expect("money"),
+        "CNY",
+        "refund-idem-product-subscription",
+    )
+    .expect("command");
+    let error = recharge_store
+        .create_order_refund_request(command)
+        .await
+        .expect_err("subscription asset on a product order must fail closed");
+    assert_eq!(error.code(), "validation");
 }
 
 #[tokio::test]
