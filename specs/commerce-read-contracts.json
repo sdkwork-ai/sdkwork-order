@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.order.foreign-read-contract",
+  "module": "sdkwork-order",
+  "description": "Tables owned by another module that the order repository reads or writes directly. The order module and its dependency modules are composed against one authoritative PostgreSQL database and share repository crates, so these statements are an explicit, reviewed read contract rather than an accident. Adding a foreign table here requires the owning module's owner to confirm the shape; the static test fails when order source touches a foreign table that is not declared.",
+  "tables": [
+    {
+      "table": "commerce_payment_intent",
+      "owner": "sdkwork-payment",
+      "access": "read",
+      "reason": "Owner order settlement and refund reconciliation resolve the intent that anchors a captured payment."
+    },
+    {
+      "table": "commerce_payment_attempt",
+      "owner": "sdkwork-payment",
+      "access": "read",
+      "reason": "Refund capacity, late-payment recovery and reconciliation read the captured attempt and its provider facts."
+    },
+    {
+      "table": "commerce_payment_channel",
+      "owner": "sdkwork-payment",
+      "access": "read",
+      "reason": "Checkout resolves the payment channel snapshot for the order item."
+    },
+    {
+      "table": "commerce_payment_method",
+      "owner": "sdkwork-payment",
+      "access": "read",
+      "reason": "Checkout validates the requested payment method against the payment catalog."
+    },
+    {
+      "table": "commerce_refund",
+      "owner": "sdkwork-payment",
+      "access": "read",
+      "reason": "After-sales and refund execution correlate the order's refund request with the provider refund row."
+    },
+    {
+      "table": "commerce_product_sku",
+      "owner": "sdkwork-merchandise",
+      "access": "read",
+      "reason": "Physical and virtual order lines snapshot the SKU price and title at checkout."
+    },
+    {
+      "table": "commerce_product_spu",
+      "owner": "sdkwork-merchandise",
+      "access": "read",
+      "reason": "Physical order lines snapshot the SPU identity used by fulfillment and shipping."
+    },
+    {
+      "table": "membership_package",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Membership purchase/renew/upgrade/add_seats price the order from the membership catalog."
+    },
+    {
+      "table": "membership_package_group",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Membership catalog resolution walks the package group for catalog identity."
+    },
+    {
+      "table": "membership_plan_benefit",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Membership recharge resolves the plan benefit quantity that the order snapshot must match."
+    },
+    {
+      "table": "commerce_inventory_stock",
+      "owner": "sdkwork-inventory",
+      "access": "read",
+      "reason": "The cart shows available stock for physical SKUs before checkout; reservation still goes through the inventory port."
+    }
+  ]
+}

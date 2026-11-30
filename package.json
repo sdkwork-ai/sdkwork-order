@@ -16,7 +16,7 @@
     "verify": "pnpm exec sdkwork-app verify",
     "clean": "pnpm exec sdkwork-app clean",
     "start": "cargo run -p sdkwork-api-order-standalone-gateway --bin sdkwork-api-order-standalone-gateway",
-    "test:node": "node --test --test-reporter=spec tests/static/openapi-contract.test.mjs",
+    "test:node": "node --test --test-reporter=spec tests/static/openapi-contract.test.mjs tests/static/foreign-read-contract.test.mjs",
     "test:vitest": "vitest run --config vitest.config.ts --configLoader native --pool vmThreads",
     "test:postgres": "node scripts/test/postgres-parity.mjs",
     "test:postgres:required": "node scripts/test/postgres-parity.mjs --require-database",
