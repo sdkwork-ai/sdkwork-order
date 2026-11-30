@@ -5,7 +5,10 @@ use sdkwork_order_integration_account::{
 };
 use sdkwork_order_integration_deployments::app_template_purchase_fulfillment_port_from_database_pool;
 use sdkwork_order_integration_membership::membership_purchase_fulfillment_port_from_database_pool;
-use sdkwork_order_integration_membership::membership_purchase_refund_port_from_database_pool;
+use sdkwork_order_integration_membership::{
+    membership_coupon_subscription_revoke_port_from_database_pool,
+    membership_purchase_refund_port_from_database_pool,
+};
 use sdkwork_order_integration_partner::order_partner_relation_port_from_database_pool;
 use sdkwork_order_integration_payment::{
     owner_order_payment_reconciliation_port_from_database_pool,
@@ -13,13 +16,17 @@ use sdkwork_order_integration_payment::{
 };
 use sdkwork_order_integration_physical_commerce::physical_commerce_ports_from_env;
 use sdkwork_order_integration_promotion::{
-    promotion_coupon_redemption_port_from_database_pool, promotion_discount_port_from_database_pool,
+    promotion_coupon_redemption_port_from_database_pool,
+    promotion_coupon_redemption_reversal_port_from_database_pool,
+    promotion_discount_port_from_database_pool,
 };
 pub use sdkwork_order_service::order_service_contract;
 use sdkwork_order_service::{
     AccountPointsCreditPort, AccountValueLedgerPort, AppTemplatePurchaseFulfillmentPort,
-    CouponRedemptionPort, MembershipPurchaseFulfillmentPort, MembershipPurchaseRefundPort,
+    CouponRedemptionPort, CouponRedemptionReversalPort, CouponSubscriptionRevokePort,
+    MembershipPurchaseFulfillmentPort, MembershipPurchaseRefundPort,
     NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort,
+    NoopCouponRedemptionReversalPort, NoopCouponSubscriptionRevokePort,
     NoopPaymentPayoutExecutorPort, NoopPromotionDiscountPort, OrderPartnerRelationPort,
     OwnerOrderPaymentReconciliationPort, PaymentPayoutExecutorPort, PaymentRefundExecutorPort,
     PhysicalCheckoutResolverPort, PhysicalGoodsFulfillmentPort, PhysicalInventoryReservationPort,
@@ -47,6 +54,8 @@ pub struct OrderServiceHost {
     account_credit_port: Arc<dyn AccountPointsCreditPort>,
     account_value_ledger_port: Arc<dyn AccountValueLedgerPort>,
     coupon_redemption_port: Arc<dyn CouponRedemptionPort>,
+    coupon_redemption_reversal_port: Arc<dyn CouponRedemptionReversalPort>,
+    coupon_subscription_revoke_port: Arc<dyn CouponSubscriptionRevokePort>,
     promotion_discount_port: Arc<dyn PromotionDiscountPort>,
     membership_fulfillment_port: Arc<dyn MembershipPurchaseFulfillmentPort>,
     membership_refund_port: Arc<dyn MembershipPurchaseRefundPort>,
@@ -91,11 +100,15 @@ impl OrderServiceHost {
             account_value_ledger_port_from_database_pool(database.pool())?;
         let coupon_redemption_port =
             promotion_coupon_redemption_port_from_database_pool(database.pool());
+        let coupon_redemption_reversal_port =
+            promotion_coupon_redemption_reversal_port_from_database_pool(database.pool());
         let promotion_discount_port = promotion_discount_port_from_database_pool(database.pool());
         let membership_fulfillment_port =
             membership_purchase_fulfillment_port_from_database_pool(database.pool())?;
         let membership_refund_port =
             membership_purchase_refund_port_from_database_pool(database.pool())?;
+        let coupon_subscription_revoke_port =
+            membership_coupon_subscription_revoke_port_from_database_pool(database.pool())?;
         let app_template_fulfillment_port =
             app_template_purchase_fulfillment_port_from_database_pool(database.pool())?;
         let owner_order_payment_reconciliation_port =
@@ -116,6 +129,8 @@ impl OrderServiceHost {
             account_credit_port,
             account_value_ledger_port,
             coupon_redemption_port,
+            coupon_redemption_reversal_port,
+            coupon_subscription_revoke_port,
             promotion_discount_port,
             membership_fulfillment_port,
             membership_refund_port,
@@ -145,6 +160,8 @@ impl OrderServiceHost {
             account_credit_port,
             account_value_ledger_port,
             Arc::new(NoopCouponRedemptionPort),
+            Arc::new(NoopCouponRedemptionReversalPort),
+            Arc::new(NoopCouponSubscriptionRevokePort),
             membership_fulfillment_port,
             membership_refund_port,
             payment_refund_executor_port,
@@ -158,6 +175,8 @@ impl OrderServiceHost {
         account_credit_port: Arc<dyn AccountPointsCreditPort>,
         account_value_ledger_port: Arc<dyn AccountValueLedgerPort>,
         coupon_redemption_port: Arc<dyn CouponRedemptionPort>,
+        coupon_redemption_reversal_port: Arc<dyn CouponRedemptionReversalPort>,
+        coupon_subscription_revoke_port: Arc<dyn CouponSubscriptionRevokePort>,
         membership_fulfillment_port: Arc<dyn MembershipPurchaseFulfillmentPort>,
         membership_refund_port: Arc<dyn MembershipPurchaseRefundPort>,
         payment_refund_executor_port: Arc<dyn PaymentRefundExecutorPort>,
@@ -172,6 +191,8 @@ impl OrderServiceHost {
             account_value_ledger_port,
             coupon_redemption_port,
             promotion_discount_port: Arc::new(NoopPromotionDiscountPort),
+            coupon_redemption_reversal_port,
+            coupon_subscription_revoke_port,
             membership_fulfillment_port,
             membership_refund_port,
             app_template_fulfillment_port: Arc::new(NoopAppTemplatePurchaseFulfillmentPort),
@@ -206,6 +227,16 @@ impl OrderServiceHost {
 
     pub fn coupon_redemption_port(&self) -> Arc<dyn CouponRedemptionPort> {
         self.coupon_redemption_port.clone()
+    }
+
+    /// Promotion-owned coupon redemption reversal used by coupon refunds.
+    pub fn coupon_redemption_reversal_port(&self) -> Arc<dyn CouponRedemptionReversalPort> {
+        self.coupon_redemption_reversal_port.clone()
+    }
+
+    /// Membership-owned coupon subscription revoke used by coupon refunds.
+    pub fn coupon_subscription_revoke_port(&self) -> Arc<dyn CouponSubscriptionRevokePort> {
+        self.coupon_subscription_revoke_port.clone()
     }
 
     pub fn promotion_discount_port(&self) -> Arc<dyn PromotionDiscountPort> {

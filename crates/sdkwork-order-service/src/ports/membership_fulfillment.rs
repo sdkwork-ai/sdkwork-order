@@ -124,6 +124,66 @@ impl MembershipPurchaseRefundPort for NoopMembershipPurchaseRefundPort {
     }
 }
 
+/// Revokes a coupon-granted (zero-captured) membership subscription and exactly
+/// the entitlement grants its internal purchase created.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouponSubscriptionRevokeRequest {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub owner_user_id: String,
+    pub order_id: String,
+    pub request_no: String,
+    pub idempotency_key: String,
+    pub reason: String,
+}
+
+/// Recorded outcome of a coupon subscription revocation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouponSubscriptionRevokeOutcome {
+    pub accepted: bool,
+    /// The order (or idempotency key) was already revoked; recorded facts were
+    /// returned instead of acting again.
+    pub replayed: bool,
+    pub fulfillment_status: String,
+    pub revocation_id: String,
+    pub subscription_id: String,
+    pub revoked_grant_count: i64,
+}
+
+/// Membership-owned coupon subscription revocation used by order refunds.
+pub trait CouponSubscriptionRevokePort: Send + Sync {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome>;
+}
+
+/// Stable membership-owned identity of one refund's coupon subscription revoke.
+///
+/// `refund_id` is the provider refund id when money moved, and the refund
+/// request id for a zero-captured coupon redemption refund.
+pub fn membership_coupon_subscription_revoke_idempotency_key(refund_id: &str) -> String {
+    format!("membership-coupon-revoke:{refund_id}")
+}
+
+pub const MEMBERSHIP_COUPON_SUBSCRIPTION_REVOKE_PORT: &str =
+    "membership.coupon.subscription.revoke";
+
+pub struct NoopCouponSubscriptionRevokePort;
+
+impl CouponSubscriptionRevokePort for NoopCouponSubscriptionRevokePort {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        _request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership coupon subscription revoke port is not configured",
+            ))
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CouponSubscriptionFulfillmentRequest {
     pub tenant_id: String,

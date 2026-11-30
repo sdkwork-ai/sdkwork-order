@@ -60,6 +60,18 @@ pub async fn insert_order_event_postgres(
     tx: &mut Transaction<'_, Postgres>,
     input: &OrderLifecycleAuditInput,
 ) -> Result<(), CommerceServiceError> {
+    insert_order_event_with_payload_postgres(tx, input, "{}").await
+}
+
+/// Inserts one order audit event with an explicit JSON payload.
+///
+/// The payload carries business evidence that is larger than the summary
+/// columns (for example the coupon reversal facts of an entitlement refund).
+pub async fn insert_order_event_with_payload_postgres(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &OrderLifecycleAuditInput,
+    payload_json: &str,
+) -> Result<(), CommerceServiceError> {
     let event_id = stable_order_storage_id(&[
         "order-event",
         &input.tenant_id,
@@ -75,7 +87,7 @@ pub async fn insert_order_event_postgres(
              from_status, to_status, actor_type, actor_id, reason_code, message,
              payload_json, request_id, idempotency_key, created_at)
         VALUES
-            ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '{}', $13, $14,
+            ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $16, $13, $14,
              CAST($15 AS TIMESTAMPTZ))
         ON CONFLICT (id) DO NOTHING
         "#,
@@ -99,6 +111,7 @@ pub async fn insert_order_event_postgres(
     .bind(&input.request_no)
     .bind(&input.idempotency_key)
     .bind(&input.now)
+    .bind(payload_json)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert order event", error))?;

@@ -5,19 +5,23 @@ use sdkwork_order_service::{
     AccountValueOrderSubject, AccountValuePackageItem, AccountValuePackageListPage,
     AccountValueRequestDetailQuery, AccountValueRequestExecutionStore, AccountValueRequestListPage,
     AccountValueRequestListQuery, AccountValueRequestStatusCommand, AccountValueRequestView,
-    CouponRedemptionBenefit, CreateAccountRechargeOrderCommand, CreateAccountRechargeOrderOutcome,
-    CreateCashWithdrawalRequestCommand, CreateCouponRechargeOrderCommand,
-    CreateOrderRefundRequestCommand, EntitlementRefundBasis, EntitlementRefundSettlementCommand,
-    OriginalOrderRefundBasis, RetireAccountValuePackageCommand, RetireTokenBankPlanCommand,
-    ReviewAccountValueRequestCommand, TokenBankPlanItem, TokenBankPlanListPage,
-    TokenBankPlanPeriod, UpsertAccountValuePackageCommand, UpsertTokenBankPlanCommand,
+    CouponEntitlementRefundReversal, CouponRedemptionBenefit, CreateAccountRechargeOrderCommand,
+    CreateAccountRechargeOrderOutcome, CreateCashWithdrawalRequestCommand,
+    CreateCouponRechargeOrderCommand, CreateOrderRefundRequestCommand, EntitlementRefundBasis,
+    EntitlementRefundProgressCommand, EntitlementRefundSettlementCommand, OriginalOrderRefundBasis,
+    RetireAccountValuePackageCommand, RetireTokenBankPlanCommand, ReviewAccountValueRequestCommand,
+    TokenBankPlanItem, TokenBankPlanListPage, TokenBankPlanPeriod,
+    UpsertAccountValuePackageCommand, UpsertTokenBankPlanCommand,
 };
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput},
+    order_lifecycle::{
+        insert_order_event_postgres, insert_order_event_with_payload_postgres,
+        OrderLifecycleAuditInput,
+    },
     order_payment_settlement::{
         load_order_entitlement_refund_facts, load_order_entitlement_refund_facts_postgres,
         mark_owner_order_refund_status_postgres, OrderEntitlementRefundFacts,
@@ -1896,9 +1900,17 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
     ) -> AccountValueFuture<'a, AccountValueRequestView> {
         Box::pin(async move { self.settle_order_entitlement_refund(command).await })
     }
+
+    fn record_entitlement_refund_progress<'a>(
+        &'a self,
+        command: EntitlementRefundProgressCommand,
+    ) -> AccountValueFuture<'a, ()> {
+        Box::pin(async move { self.record_order_entitlement_refund_progress(command).await })
+    }
 }
 
 const ENTITLEMENT_REFUND_SUCCEEDED_EVENT_TYPE: &str = "entitlement_refund_succeeded";
+const ENTITLEMENT_REFUND_PROGRESS_EVENT_TYPE: &str = "entitlement_refund_progress";
 const ORDER_REFUND_SUCCEEDED_EVENT_TYPE: &str = "refund_succeeded";
 
 impl PostgresCommerceRechargeStore {
@@ -2071,7 +2083,9 @@ impl PostgresCommerceRechargeStore {
             },
         )
         .await?;
-        insert_order_event_postgres(
+        let (entitlement_message, entitlement_payload) =
+            entitlement_refund_event_evidence(&command);
+        insert_order_event_with_payload_postgres(
             &mut tx,
             &OrderLifecycleAuditInput {
                 tenant_id: command.tenant_id.clone(),
@@ -2083,14 +2097,12 @@ impl PostgresCommerceRechargeStore {
                 actor_type: "system",
                 actor_id: None,
                 reason_code: command.reason_code.clone(),
-                reason_message: Some(
-                    "membership entitlement compensated through the membership refund port"
-                        .to_owned(),
-                ),
+                reason_message: Some(entitlement_message),
                 request_no: format!("entitlement-refund-succeeded-{}", command.request_id),
                 idempotency_key: format!("entitlement-refund-succeeded:{}", command.request_id),
                 now,
             },
+            &entitlement_payload,
         )
         .await?;
 
@@ -2109,6 +2121,96 @@ impl PostgresCommerceRechargeStore {
             CommerceServiceError::storage("entitlement refund settlement was not persisted")
         })
     }
+
+    /// Records coupon-refund partial progress without terminalizing the refund.
+    ///
+    /// The refund request and owner order stay in-flight; the audit event
+    /// carries the coupon facts already applied and the stage that failed, so a
+    /// retry resumes the remaining idempotent owning-module calls.
+    pub async fn record_order_entitlement_refund_progress(
+        &self,
+        command: EntitlementRefundProgressCommand,
+    ) -> Result<(), CommerceServiceError> {
+        let now = current_command_timestamp();
+        let mut tx = self.pool().begin().await.map_err(|error| {
+            store_error("failed to begin entitlement refund progress audit", error)
+        })?;
+        insert_order_event_with_payload_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.original_order_id.clone(),
+                event_type: ENTITLEMENT_REFUND_PROGRESS_EVENT_TYPE,
+                from_status: "provider_refund_processing".to_owned(),
+                to_status: "provider_refund_processing",
+                actor_type: "system",
+                actor_id: None,
+                reason_code: Some(command.stage.clone()),
+                reason_message: command.failure_message.clone(),
+                request_no: format!("entitlement-refund-progress-{}", command.request_id),
+                idempotency_key: format!(
+                    "entitlement-refund-progress:{}:{}",
+                    command.request_id, command.stage
+                ),
+                now,
+            },
+            &coupon_refund_progress_payload(&command),
+        )
+        .await?;
+        tx.commit().await.map_err(|error| {
+            store_error("failed to commit entitlement refund progress audit", error)
+        })?;
+        Ok(())
+    }
+}
+
+/// Summary message and JSON payload of the `entitlement_refund_succeeded` event.
+fn entitlement_refund_event_evidence(
+    command: &EntitlementRefundSettlementCommand,
+) -> (String, String) {
+    match command.coupon_reversal.as_ref() {
+        Some(reversal) => (
+            "coupon redemption reversed and coupon-granted membership subscription revoked"
+                .to_owned(),
+            serde_json::json!({
+                "refundKind": "coupon_granted_subscription",
+                "couponReversal": coupon_reversal_payload(reversal),
+            })
+            .to_string(),
+        ),
+        None => (
+            "membership entitlement compensated through the membership refund port".to_owned(),
+            "{}".to_owned(),
+        ),
+    }
+}
+
+fn coupon_refund_progress_payload(command: &EntitlementRefundProgressCommand) -> String {
+    serde_json::json!({
+        "refundKind": "coupon_granted_subscription",
+        "stage": command.stage,
+        "failure": command.failure_message,
+        "couponReversal": command
+            .coupon_reversal
+            .as_ref()
+            .map(coupon_reversal_payload),
+    })
+    .to_string()
+}
+
+fn coupon_reversal_payload(reversal: &CouponEntitlementRefundReversal) -> serde_json::Value {
+    serde_json::json!({
+        "userCouponId": reversal.user_coupon_id,
+        "couponCode": reversal.coupon_code,
+        "restoredStatus": reversal.restored_status,
+        "restoredQuantity": reversal.restored_quantity,
+        "reversalReplayed": reversal.reversal_replayed,
+        "assetReversed": reversal.asset_reversed,
+        "subscriptionId": reversal.subscription_id,
+        "revokedGrantCount": reversal.revoked_grant_count,
+        "revokeReplayed": reversal.revoke_replayed,
+    })
 }
 
 fn entitlement_refund_basis(
@@ -2117,24 +2219,41 @@ fn entitlement_refund_basis(
     if !facts.membership_entitlement {
         return Ok(OriginalOrderRefundBasis::None);
     }
-    if facts.coupon_granted {
-        return Ok(OriginalOrderRefundBasis::CouponGrantedSubscription);
-    }
     let paid_amount = facts.paid_amount.ok_or_else(|| {
         CommerceServiceError::invalid_state(
             "membership refund requires exactly one captured order_total amount",
         )
     })?;
-    if paid_amount <= 0 {
-        return Err(CommerceServiceError::invalid_state(
-            "membership refund requires a positive captured order amount",
-        ));
-    }
     let currency_code = facts.currency_code.ok_or_else(|| {
         CommerceServiceError::invalid_state(
             "membership refund requires the captured order currency",
         )
     })?;
+    if facts.coupon_granted {
+        // A coupon redemption order normally captures zero money (the coupon
+        // grants the subscription itself); a future mixed coupon/payment order
+        // may capture a positive amount. Both are reversed through the coupon
+        // reversal + membership revoke path once the provider refund (if any)
+        // succeeds, so the exact captured amount is carried for validation.
+        if paid_amount < 0 {
+            return Err(CommerceServiceError::invalid_state(
+                "coupon-granted subscription refund requires a non-negative captured amount",
+            ));
+        }
+        return Ok(OriginalOrderRefundBasis::CouponGrantedSubscription(
+            EntitlementRefundBasis {
+                paid_amount,
+                currency_code,
+                membership_action: None,
+                seat_quantity: None,
+            },
+        ));
+    }
+    if paid_amount <= 0 {
+        return Err(CommerceServiceError::invalid_state(
+            "membership refund requires a positive captured order amount",
+        ));
+    }
     Ok(OriginalOrderRefundBasis::PaidMembership(
         EntitlementRefundBasis {
             paid_amount,
@@ -2177,10 +2296,23 @@ async fn ensure_refund_request_matches_original_order(
             }
             Ok(())
         }
-        OriginalOrderRefundBasis::CouponGrantedSubscription => {
-            Err(CommerceServiceError::unsupported_capability(
-                sdkwork_order_service::COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
-            ))
+        OriginalOrderRefundBasis::CouponGrantedSubscription(entitlement) => {
+            if target_asset != AccountValueAssetCode::Subscription {
+                return Err(CommerceServiceError::validation(
+                    "coupon-granted subscription refunds must target the subscription asset",
+                ));
+            }
+            if amount.as_str() != entitlement.paid_amount.to_string() {
+                return Err(CommerceServiceError::conflict(
+                    "coupon-granted subscription refund must equal the captured order amount",
+                ));
+            }
+            if !currency_code.eq_ignore_ascii_case(&entitlement.currency_code) {
+                return Err(CommerceServiceError::conflict(
+                    "coupon-granted subscription refund currency must match the captured order currency",
+                ));
+            }
+            Ok(())
         }
         OriginalOrderRefundBasis::PaidMembership(entitlement) => {
             if target_asset != AccountValueAssetCode::Subscription {

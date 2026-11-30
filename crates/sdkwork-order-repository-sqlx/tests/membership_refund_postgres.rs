@@ -19,13 +19,15 @@ use sdkwork_order_service::{
     execute_account_value_request_review, AccountValueAssetCode, AccountValueFuture,
     AccountValueLedgerCommand, AccountValueLedgerOutcome, AccountValueLedgerPort,
     AccountValueOrderSubject, AccountValueRequestExecutionStore, AccountValueRequestReviewAction,
-    AccountValueRequestView, CreateOrderRefundRequestCommand, MembershipPurchaseFulfillmentFuture,
-    MembershipPurchaseRefundCommand, MembershipPurchaseRefundOutcome, MembershipPurchaseRefundPort,
-    OriginalOrderRefundBasis, PaymentExecutorOutcome, PaymentPayoutExecutionRequest,
-    PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
-    PhysicalInventoryMutationOutcome, PhysicalInventoryReservationPort, PhysicalPurchaseFuture,
-    ReleasePhysicalOrderInventoryRequest, ReservePhysicalOrderInventoryRequest,
-    ReviewAccountValueRequestCommand,
+    AccountValueRequestView, CouponRedemptionReversalOutcome, CouponRedemptionReversalPort,
+    CouponRedemptionReversalRequest, CouponSubscriptionRevokeOutcome, CouponSubscriptionRevokePort,
+    CouponSubscriptionRevokeRequest, CreateOrderRefundRequestCommand,
+    MembershipPurchaseFulfillmentFuture, MembershipPurchaseRefundCommand,
+    MembershipPurchaseRefundOutcome, MembershipPurchaseRefundPort, OriginalOrderRefundBasis,
+    PaymentExecutorOutcome, PaymentPayoutExecutionRequest, PaymentPayoutExecutorPort,
+    PaymentRefundExecutionRequest, PaymentRefundExecutorPort, PhysicalInventoryMutationOutcome,
+    PhysicalInventoryReservationPort, PhysicalPurchaseFuture, ReleasePhysicalOrderInventoryRequest,
+    ReservePhysicalOrderInventoryRequest, ReviewAccountValueRequestCommand,
 };
 use sqlx::{PgPool, Row};
 
@@ -254,6 +256,8 @@ async fn run_refund(
         &NoopPayoutExecutorPort,
         &NoopInventoryPort,
         membership,
+        &UnavailableCouponReversalPort,
+        &UnavailableCouponRevokePort,
         approve_command(fixture),
     )
     .await
@@ -507,6 +511,36 @@ impl PaymentRefundExecutorPort for FakeRefundExecutorPort {
 }
 
 struct NoopPayoutExecutorPort;
+
+struct UnavailableCouponReversalPort;
+
+impl CouponRedemptionReversalPort for UnavailableCouponReversalPort {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        _request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "paid membership refunds never reverse a coupon redemption",
+            ))
+        })
+    }
+}
+
+struct UnavailableCouponRevokePort;
+
+impl CouponSubscriptionRevokePort for UnavailableCouponRevokePort {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        _request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "paid membership refunds never revoke a coupon subscription",
+            ))
+        })
+    }
+}
 
 impl PaymentPayoutExecutorPort for NoopPayoutExecutorPort {
     fn execute_provider_payout<'a>(

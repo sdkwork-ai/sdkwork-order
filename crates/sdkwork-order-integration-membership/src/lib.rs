@@ -5,11 +5,13 @@ use sdkwork_database_sqlx::DatabasePool;
 use sdkwork_membership_repository_sqlx::{
     AppMembershipStore, AppMembershipSubject, CompensateMembershipPurchaseCommand,
     FulfillPaidMembershipPurchaseCommand, GrantCouponSubscriptionCommand,
+    MembershipCouponSubscriptionRevokePort as MembershipCouponRevokeStorePort,
     MembershipPurchaseRefundPort as MembershipRefundStorePort, PostgresCommerceMembershipStore,
-    RechargeSubscriptionQuotaCommand,
+    RechargeSubscriptionQuotaCommand, RevokeCouponSubscriptionCommand,
 };
 use sdkwork_order_service::{
     CouponSubscriptionFulfillmentOutcome, CouponSubscriptionFulfillmentRequest,
+    CouponSubscriptionRevokeOutcome, CouponSubscriptionRevokePort, CouponSubscriptionRevokeRequest,
     MembershipPurchaseFulfillmentFuture, MembershipPurchaseFulfillmentOutcome,
     MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
     MembershipPurchaseRefundCommand, MembershipPurchaseRefundOutcome, MembershipPurchaseRefundPort,
@@ -145,6 +147,39 @@ impl MembershipPurchaseRefundPort for StoreMembershipFulfillmentAdapter {
     }
 }
 
+impl CouponSubscriptionRevokePort for StoreMembershipFulfillmentAdapter {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome> {
+        Box::pin(async move {
+            let subject = membership_subject(
+                &request.tenant_id,
+                request.organization_id.as_deref(),
+                &request.owner_user_id,
+            )?;
+            let outcome = self
+                .store
+                .revoke_coupon_subscription(RevokeCouponSubscriptionCommand {
+                    subject,
+                    order_id: request.order_id,
+                    request_no: request.request_no,
+                    idempotency_key: request.idempotency_key,
+                    reason: request.reason,
+                })
+                .await?;
+            Ok(CouponSubscriptionRevokeOutcome {
+                accepted: outcome.accepted,
+                replayed: outcome.replayed,
+                fulfillment_status: outcome.fulfillment_status,
+                revocation_id: outcome.revocation_id,
+                subscription_id: outcome.subscription_id,
+                revoked_grant_count: outcome.revoked_grant_count,
+            })
+        })
+    }
+}
+
 pub fn membership_purchase_fulfillment_port_from_database_pool(
     pool: &DatabasePool,
 ) -> Result<Arc<dyn MembershipPurchaseFulfillmentPort>, String> {
@@ -166,6 +201,23 @@ pub fn membership_purchase_refund_port_from_database_pool(
 pub fn membership_purchase_refund_port_from_postgres_pool(
     pool: sqlx::PgPool,
 ) -> Arc<dyn MembershipPurchaseRefundPort> {
+    Arc::new(StoreMembershipFulfillmentAdapter {
+        store: PostgresCommerceMembershipStore::new(pool),
+    })
+}
+
+pub fn membership_coupon_subscription_revoke_port_from_database_pool(
+    pool: &DatabasePool,
+) -> Result<Arc<dyn CouponSubscriptionRevokePort>, String> {
+    StoreMembershipFulfillmentAdapter::from_database_pool(pool).map(|adapter| {
+        let port: Arc<dyn CouponSubscriptionRevokePort> = Arc::new(adapter);
+        port
+    })
+}
+
+pub fn membership_coupon_subscription_revoke_port_from_postgres_pool(
+    pool: sqlx::PgPool,
+) -> Arc<dyn CouponSubscriptionRevokePort> {
     Arc::new(StoreMembershipFulfillmentAdapter {
         store: PostgresCommerceMembershipStore::new(pool),
     })

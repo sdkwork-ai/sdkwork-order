@@ -2,14 +2,16 @@ use sdkwork_commerce_promotion_repository_sqlx::PostgresCommercePromotionStore;
 use sdkwork_commerce_promotion_service::{
     ApplyPromotionDiscountCommand, PromotionCodeRedemptionCommand, PromotionOrderCouponBenefit,
     PromotionOrderCouponBenefitKind, PromotionSubscriptionPeriod, PromotionUserCouponItem,
+    ReversePromotionCodeRedemptionForOrderCommand,
 };
 use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_database_sqlx::DatabasePool;
 use sdkwork_order_service::{
-    AccountValueFuture, CouponRedemptionBenefit, CouponRedemptionOutcome, CouponRedemptionPort,
-    CouponRedemptionRequest, CouponSubscriptionPeriod, PromotionDiscountFuture,
-    PromotionDiscountOutcome, PromotionDiscountPort, PromotionDiscountRequest,
-    PromotionDiscountSettlementRequest,
+    AccountValueAssetCode, AccountValueFuture, CouponRedemptionBenefit, CouponRedemptionOutcome,
+    CouponRedemptionPort, CouponRedemptionRequest, CouponRedemptionReversalOutcome,
+    CouponRedemptionReversalPort, CouponRedemptionReversalRequest, CouponSubscriptionPeriod,
+    PromotionDiscountFuture, PromotionDiscountOutcome, PromotionDiscountPort,
+    PromotionDiscountRequest, PromotionDiscountSettlementRequest,
 };
 use std::sync::Arc;
 
@@ -85,6 +87,104 @@ pub fn promotion_coupon_redemption_port_from_database_pool(
     pool: &DatabasePool,
 ) -> Arc<dyn CouponRedemptionPort> {
     Arc::new(PromotionCouponRedemptionAdapter::from_database_pool(pool))
+}
+
+/// Promotion-owned reversal of one order's coupon-code redemption.
+///
+/// The order refund workflow calls this for a coupon-granted subscription
+/// refund. The promotion store keeps the whole reversal in one transaction and
+/// replays the recorded outcome instead of applying it twice.
+#[derive(Clone)]
+pub struct PromotionCouponRedemptionReversalAdapter {
+    store: PromotionStore,
+}
+
+impl PromotionCouponRedemptionReversalAdapter {
+    pub fn from_database_pool(pool: &DatabasePool) -> Self {
+        #[allow(unreachable_patterns)]
+        let pool = match pool {
+            DatabasePool::Postgres(pool, _) => pool,
+            _ => panic!("authoritative persistence requires a PostgreSQL pool (DATABASE_SPEC: authoritative-server)"),
+        };
+        Self {
+            store: PromotionStore {
+                postgres: PostgresCommercePromotionStore::new(pool.clone()),
+            },
+        }
+    }
+}
+
+impl CouponRedemptionReversalPort for PromotionCouponRedemptionReversalAdapter {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome> {
+        Box::pin(async move {
+            let command = ReversePromotionCodeRedemptionForOrderCommand::new(
+                &request.tenant_id,
+                request.organization_id.as_deref(),
+                &request.owner_user_id,
+                &request.order_id,
+                request.user_coupon_id.as_deref(),
+                &request.request_no,
+                &request.idempotency_key,
+                request.reason.as_deref(),
+            )?;
+            let outcome = self
+                .store
+                .postgres
+                .reverse_promotion_code_redemption_for_order(command)
+                .await?;
+            Ok(CouponRedemptionReversalOutcome {
+                order_id: outcome.order_id,
+                user_coupon_id: outcome.user_coupon_id,
+                coupon_code: outcome.coupon_code,
+                restored_status: outcome.restored_status,
+                restored_quantity: outcome.restored_quantity,
+                benefit_kind: outcome.benefit_kind.clone(),
+                granted_asset: coupon_benefit_asset(outcome.benefit_kind.as_deref()),
+                granted_amount: optional_minor_unit_money(outcome.granted_amount.as_deref())?,
+                granted_currency_code: outcome.currency_code,
+                replayed: outcome.replayed,
+            })
+        })
+    }
+}
+
+pub fn promotion_coupon_redemption_reversal_port_from_database_pool(
+    pool: &DatabasePool,
+) -> Arc<dyn CouponRedemptionReversalPort> {
+    Arc::new(PromotionCouponRedemptionReversalAdapter::from_database_pool(pool))
+}
+
+/// Order-side asset the recorded coupon benefit credited, when it credited one.
+///
+/// A `subscription` benefit is delivered by the membership module, so the order
+/// ledger holds no entry to reverse; the other kinds were credited by the order
+/// coupon fulfilment and are reversed by the refund workflow.
+fn coupon_benefit_asset(benefit_kind: Option<&str>) -> Option<AccountValueAssetCode> {
+    match benefit_kind?.trim().to_ascii_lowercase().as_str() {
+        "token_bank_credit" => Some(AccountValueAssetCode::TokenBank),
+        "points_credit" => Some(AccountValueAssetCode::Points),
+        "cash_credit" => Some(AccountValueAssetCode::Cash),
+        "subscription" => Some(AccountValueAssetCode::Subscription),
+        _ => None,
+    }
+}
+
+fn optional_minor_unit_money(
+    value: Option<&str>,
+) -> Result<Option<CommerceMoney>, CommerceServiceError> {
+    value
+        .map(|value| {
+            let minor_units = value.trim().parse::<i64>().map_err(|_| {
+                CommerceServiceError::storage(
+                    "promotion coupon granted amount is not integer minor units",
+                )
+            })?;
+            CommerceMoney::new(&minor_units.to_string()).map_err(CommerceServiceError::validation)
+        })
+        .transpose()
 }
 
 fn discount_amount_minor_from_item(
@@ -207,6 +307,44 @@ mod tests {
         assert!(
             discount_amount_minor_from_item(&decimal).is_err(),
             "the order boundary only accepts the promotion minor-unit integer"
+        );
+    }
+
+    #[test]
+    fn coupon_benefit_asset_maps_every_recorded_benefit_kind() {
+        assert_eq!(
+            coupon_benefit_asset(Some("subscription")),
+            Some(AccountValueAssetCode::Subscription)
+        );
+        assert_eq!(
+            coupon_benefit_asset(Some("token_bank_credit")),
+            Some(AccountValueAssetCode::TokenBank)
+        );
+        assert_eq!(
+            coupon_benefit_asset(Some("points_credit")),
+            Some(AccountValueAssetCode::Points)
+        );
+        assert_eq!(
+            coupon_benefit_asset(Some("cash_credit")),
+            Some(AccountValueAssetCode::Cash)
+        );
+        assert_eq!(coupon_benefit_asset(Some("unknown")), None);
+        assert_eq!(coupon_benefit_asset(None), None);
+    }
+
+    #[test]
+    fn reversal_granted_amount_is_read_as_integer_minor_units() {
+        assert_eq!(
+            optional_minor_unit_money(Some("130000000"))
+                .expect("minor units")
+                .expect("amount")
+                .as_str(),
+            "130000000"
+        );
+        assert!(optional_minor_unit_money(Some("130.00")).is_err());
+        assert_eq!(
+            optional_minor_unit_money(None).expect("absent benefit"),
+            None
         );
     }
 }

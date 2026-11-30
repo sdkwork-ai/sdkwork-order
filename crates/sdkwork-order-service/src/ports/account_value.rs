@@ -326,18 +326,83 @@ impl CouponRedemptionPort for NoopCouponRedemptionPort {
     }
 }
 
-/// Fail-closed message for coupon-granted subscription refunds.
+/// Reverses the promotion-owned coupon-code redemption one order consumed.
 ///
-/// A coupon redemption grants the subscription from the membership module and
-/// consumes the entitlement from the promotion module. Neither owning module
-/// exposes the reversal contract this refund workflow would have to call:
-/// promotion has no coupon-redemption reversal (its reversal surface only rolls
-/// back an applied order discount) and membership has no coupon-subscription
-/// revoke (its compensation command requires a paid purchase snapshot). Money
-/// must never be refunded while that entitlement stays granted, so order
-/// creation and approval reject the target with this message.
-pub const COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE: &str =
-    "coupon-granted subscription refunds are unavailable: no promotion-owned coupon redemption reversal and no membership-owned coupon subscription revoke capability is exposed";
+/// A coupon-granted subscription order is created by the coupon redemption API
+/// with a zero captured amount; refunding it withdraws the entitlement instead
+/// of moving money. The promotion owner restores or voids the wallet coupon and
+/// its stock/coupon-ledger counters in one transaction, and reports the recorded
+/// benefit so the order side can reverse an asset credit it made for itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouponRedemptionReversalRequest {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub owner_user_id: String,
+    /// The original order id the redemption link is keyed by.
+    pub order_id: String,
+    /// Wallet coupon the redemption wrote, when the caller already pinned it.
+    pub user_coupon_id: Option<String>,
+    pub request_no: String,
+    pub idempotency_key: String,
+    pub reason: Option<String>,
+}
+
+/// Recorded facts of a completed coupon-redemption reversal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouponRedemptionReversalOutcome {
+    pub order_id: String,
+    pub user_coupon_id: String,
+    pub coupon_code: String,
+    /// `voided` for a code-only redemption, `claimed` for a claimed coupon.
+    pub restored_status: String,
+    pub restored_quantity: i64,
+    /// Benefit snapshot recorded by the redemption (`subscription`,
+    /// `token_bank_credit`, `points_credit`, `cash_credit`).
+    pub benefit_kind: Option<String>,
+    /// Order-side asset the coupon fulfilment credited, when it credited one.
+    /// `None`/`Subscription` means the fulfilment delivered only the membership
+    /// entitlement, so there is no order ledger entry to reverse.
+    pub granted_asset: Option<AccountValueAssetCode>,
+    pub granted_amount: Option<CommerceMoney>,
+    pub granted_currency_code: Option<String>,
+    pub replayed: bool,
+}
+
+/// Promotion-owned reversal of one order's coupon-code redemption.
+pub trait CouponRedemptionReversalPort: Send + Sync {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome>;
+}
+
+pub struct NoopCouponRedemptionReversalPort;
+
+impl CouponRedemptionReversalPort for NoopCouponRedemptionReversalPort {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        _request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "coupon redemption reversal port is not configured",
+            ))
+        })
+    }
+}
+
+/// Stable promotion-owned identity of one refund's coupon reversal.
+///
+/// `refund_id` is the provider refund id when money moved, and the refund
+/// request id for a zero-captured coupon redemption refund.
+pub fn coupon_redemption_reversal_idempotency_key(refund_id: &str) -> String {
+    format!("coupon-redemption-reversal:{refund_id}")
+}
+
+/// Stable order-side ledger identity of the coupon asset compensation.
+pub fn coupon_reversal_ledger_idempotency_key(refund_id: &str) -> String {
+    format!("coupon-redemption-asset-reversal:{refund_id}")
+}
 
 /// Membership/subscription entitlement facts of the original order behind a
 /// refund request.
@@ -369,9 +434,57 @@ pub enum OriginalOrderRefundBasis {
     /// A paid membership/subscription purchase the membership refund port can
     /// compensate idempotently, including `add_seats` seat expansion.
     PaidMembership(EntitlementRefundBasis),
-    /// A subscription granted by a coupon redemption; see
-    /// [`COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE`].
-    CouponGrantedSubscription,
+    /// A subscription granted by a coupon redemption. The captured amount is
+    /// usually zero (the coupon grants the subscription itself); the refund
+    /// reverses the promotion redemption, any order-side asset credit, and the
+    /// membership subscription/grants.
+    CouponGrantedSubscription(EntitlementRefundBasis),
+}
+
+/// Coupon-owned reversal facts recorded by an entitlement refund.
+///
+/// The settlement writes these into the `entitlement_refund_succeeded` audit
+/// payload so the coupon, subscription and grant evidence is observable after
+/// the refund terminalizes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouponEntitlementRefundReversal {
+    pub user_coupon_id: String,
+    pub coupon_code: String,
+    /// Coupon status restored by the reversal: `voided` or `claimed`.
+    pub restored_status: String,
+    pub restored_quantity: i64,
+    pub reversal_replayed: bool,
+    /// Whether the order side credited an asset for the coupon benefit and this
+    /// refund reversed it too.
+    pub asset_reversed: bool,
+    pub subscription_id: String,
+    pub revoked_grant_count: i64,
+    pub revoke_replayed: bool,
+}
+
+/// Partial-progress evidence written while a coupon-granted refund is resumable.
+///
+/// When the membership revoke (or the order-side asset reversal) fails after
+/// the promotion reversal committed, the workflow must not mark the refund
+/// refunded. It records the applied facts as an order audit event and leaves the
+/// request in `provider_refund_processing`, so the existing retry path resumes
+/// the idempotent owning-module calls.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntitlementRefundProgressCommand {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub request_id: String,
+    pub original_order_id: String,
+    pub owner_user_id: String,
+    /// Stage the refund stopped at, such as
+    /// `membership_coupon_revoke_failed`.
+    pub stage: String,
+    /// Coupon facts already applied before the failure.
+    pub coupon_reversal: Option<CouponEntitlementRefundReversal>,
+    /// Failure detail of the resumable stage.
+    pub failure_message: Option<String>,
+    pub request_no: String,
+    pub idempotency_key: String,
 }
 
 /// One entitlement refund terminalized through the order refund workflow.
@@ -392,6 +505,9 @@ pub struct EntitlementRefundSettlementCommand {
     pub review_comment: Option<String>,
     pub request_no: String,
     pub idempotency_key: String,
+    /// Coupon reversal evidence for a coupon-granted subscription refund;
+    /// `None` for a paid membership compensation.
+    pub coupon_reversal: Option<CouponEntitlementRefundReversal>,
 }
 
 pub trait AccountValueRequestExecutionStore: Send + Sync {
@@ -449,6 +565,17 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         &'a self,
         command: EntitlementRefundSettlementCommand,
     ) -> AccountValueFuture<'a, AccountValueRequestView>;
+
+    /// Records coupon-refund partial progress without terminalizing the request.
+    ///
+    /// Implementations write an order audit event carrying the applied coupon
+    /// facts and the failed stage. They MUST leave the refund request and the
+    /// owner order in-flight, so the existing retry path resumes the remaining
+    /// idempotent owning-module calls instead of settling a half-reversed refund.
+    fn record_entitlement_refund_progress<'a>(
+        &'a self,
+        command: EntitlementRefundProgressCommand,
+    ) -> AccountValueFuture<'a, ()>;
 }
 
 pub type AccountValueFulfillmentFuture<'a, T> =

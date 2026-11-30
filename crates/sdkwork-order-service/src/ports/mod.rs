@@ -30,6 +30,7 @@ pub use account_ledger::{
 pub use account_value::{
     account_package_fulfillment_idempotency_key, account_value_transaction_no,
     coupon_recharge_fulfillment_idempotency_key, coupon_recharge_redemption_idempotency_key,
+    coupon_redemption_reversal_idempotency_key, coupon_reversal_ledger_idempotency_key,
     refund_account_hold_idempotency_key, refund_payment_execution_idempotency_key,
     token_bank_plan_purchase_idempotency_key, token_bank_plan_renewal_idempotency_key,
     token_bank_recharge_fulfillment_idempotency_key, withdrawal_account_hold_idempotency_key,
@@ -37,14 +38,16 @@ pub use account_value::{
     AccountValueCreditRecovery, AccountValueFulfillmentFuture, AccountValueFulfillmentStore,
     AccountValueFuture, AccountValueLedgerCommand, AccountValueLedgerOperation,
     AccountValueLedgerOutcome, AccountValueLedgerPort, AccountValueRequestExecutionStore,
-    AccountValueRequestStatusCommand, CouponRedemptionBenefit, CouponRedemptionOutcome,
-    CouponRedemptionPort, CouponRedemptionRequest, CouponSubscriptionPeriod,
-    EntitlementRefundBasis, EntitlementRefundSettlementCommand, NoopAccountValueLedgerPort,
-    NoopCouponRedemptionPort, NoopPaymentPayoutExecutorPort, NoopPaymentRefundExecutorPort,
+    AccountValueRequestStatusCommand, CouponEntitlementRefundReversal, CouponRedemptionBenefit,
+    CouponRedemptionOutcome, CouponRedemptionPort, CouponRedemptionRequest,
+    CouponRedemptionReversalOutcome, CouponRedemptionReversalPort, CouponRedemptionReversalRequest,
+    CouponSubscriptionPeriod, EntitlementRefundBasis, EntitlementRefundProgressCommand,
+    EntitlementRefundSettlementCommand, NoopAccountValueLedgerPort, NoopCouponRedemptionPort,
+    NoopCouponRedemptionReversalPort, NoopPaymentPayoutExecutorPort, NoopPaymentRefundExecutorPort,
     OriginalOrderRefundBasis, PaymentExecutorOutcome, PaymentPayoutExecutionRequest,
     PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
-    ACCOUNT_VALUE_LEDGER_PORT, COUPON_REDEMPTION_PORT, COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
-    PAYMENT_PAYOUT_EXECUTOR_PORT, PAYMENT_REFUND_EXECUTOR_PORT,
+    ACCOUNT_VALUE_LEDGER_PORT, COUPON_REDEMPTION_PORT, PAYMENT_PAYOUT_EXECUTOR_PORT,
+    PAYMENT_REFUND_EXECUTOR_PORT,
 };
 pub use promotion_discount::{
     NoopPromotionDiscountPort, PromotionDiscountFuture, PromotionDiscountOutcome,
@@ -58,14 +61,17 @@ pub use app_template_fulfillment::{
     APP_TEMPLATE_PURCHASE_FULFILLMENT_PORT,
 };
 pub use membership_fulfillment::{
+    membership_coupon_subscription_revoke_idempotency_key,
     membership_purchase_fulfillment_idempotency_key, membership_quota_recharge_idempotency_key,
     CouponSubscriptionFulfillmentOutcome, CouponSubscriptionFulfillmentRequest,
+    CouponSubscriptionRevokeOutcome, CouponSubscriptionRevokePort, CouponSubscriptionRevokeRequest,
     MembershipPurchaseFulfillmentFuture, MembershipPurchaseFulfillmentOutcome,
     MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
     MembershipPurchaseRefundCommand, MembershipPurchaseRefundOutcome, MembershipPurchaseRefundPort,
     MembershipPurchaseRefundSubject, MembershipPurchaseSettlementSnapshot,
     MembershipQuotaRechargeFulfillmentOutcome, MembershipQuotaRechargeFulfillmentRequest,
-    NoopMembershipPurchaseFulfillmentPort, NoopMembershipPurchaseRefundPort,
+    NoopCouponSubscriptionRevokePort, NoopMembershipPurchaseFulfillmentPort,
+    NoopMembershipPurchaseRefundPort, MEMBERSHIP_COUPON_SUBSCRIPTION_REVOKE_PORT,
     MEMBERSHIP_PURCHASE_FULFILLMENT_PORT, MEMBERSHIP_PURCHASE_REFUND_PORT,
 };
 pub use owner_order_payment::{

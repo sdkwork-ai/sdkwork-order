@@ -919,10 +919,16 @@ async fn create_refund_request(
         Ok(value) => value,
         Err(message) => return validation(ctx, message),
     };
-    let amount = match validate_positive_money_amount(body.amount.as_ref(), "refund amount") {
-        Ok(value) => value,
-        Err(message) => return validation(ctx, message),
-    };
+    // A coupon-granted subscription captured no money; its refund withdraws the
+    // entitlement and must equal the (zero) captured amount. Every other target
+    // keeps the positive-amount rule, and the store still enforces the exact
+    // captured amount for both membership and coupon-granted orders.
+    let require_positive = target_asset != AccountValueAssetCode::Subscription;
+    let amount =
+        match validate_money_amount(body.amount.as_ref(), "refund amount", require_positive) {
+            Ok(value) => value,
+            Err(message) => return validation(ctx, message),
+        };
     let currency_code = match validate_currency_code(body.currency_code.as_deref()) {
         Ok(value) => value,
         Err(message) => return validation(ctx, message),

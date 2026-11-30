@@ -7,14 +7,16 @@ use sdkwork_order_service::{
     AccountValueLedgerCommand, AccountValueLedgerOperation, AccountValueLedgerOutcome,
     AccountValueLedgerPort, AccountValueOrderSubject, AccountValueRequestExecutionStore,
     AccountValueRequestReviewAction, AccountValueRequestStatusCommand, AccountValueRequestView,
-    EntitlementRefundBasis, EntitlementRefundSettlementCommand,
+    CouponRedemptionReversalOutcome, CouponRedemptionReversalPort, CouponRedemptionReversalRequest,
+    CouponSubscriptionRevokeOutcome, CouponSubscriptionRevokePort, CouponSubscriptionRevokeRequest,
+    EntitlementRefundBasis, EntitlementRefundProgressCommand, EntitlementRefundSettlementCommand,
     MembershipPurchaseFulfillmentFuture, MembershipPurchaseRefundCommand,
     MembershipPurchaseRefundOutcome, MembershipPurchaseRefundPort, MembershipPurchaseRefundSubject,
     OriginalOrderRefundBasis, PaymentExecutorOutcome, PaymentPayoutExecutionRequest,
     PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
     PhysicalInventoryMutationOutcome, PhysicalInventoryReservationPort, PhysicalPurchaseFuture,
     ReleasePhysicalOrderInventoryRequest, ReservePhysicalOrderInventoryRequest,
-    ReviewAccountValueRequestCommand, COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
+    ReviewAccountValueRequestCommand,
 };
 
 #[tokio::test]
@@ -49,6 +51,8 @@ async fn approve_token_bank_refund_holds_account_value_then_refunds_and_settles_
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         command,
     )
     .await
@@ -150,6 +154,8 @@ async fn processing_provider_refund_keeps_the_account_hold_unsettled() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-processing-1",
@@ -209,6 +215,8 @@ async fn approve_cash_withdrawal_holds_cash_then_payouts_and_settles_hold() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         command,
     )
     .await
@@ -296,6 +304,8 @@ async fn reject_refund_request_only_persists_rejected_status() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         command,
     )
     .await
@@ -332,6 +342,8 @@ async fn processing_provider_payout_keeps_the_cash_hold_unsettled() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::CashWithdrawal,
             "withdrawal-processing-1",
@@ -372,6 +384,8 @@ async fn failed_provider_payout_releases_the_cash_hold() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::CashWithdrawal,
             "withdrawal-failed-1",
@@ -427,6 +441,8 @@ async fn refund_provider_failure_releases_account_hold_and_marks_failure() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         command,
     )
     .await
@@ -484,6 +500,8 @@ async fn ambiguous_refund_error_retains_the_account_hold_for_reconciliation() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-ambiguous-1",
@@ -534,6 +552,8 @@ async fn retry_after_failed_refund_uses_a_new_hold_identity() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-retry-1",
@@ -550,6 +570,8 @@ async fn retry_after_failed_refund_uses_a_new_hold_identity() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-retry-1",
@@ -603,6 +625,8 @@ async fn membership_refund_compensates_after_provider_success_with_the_linked_id
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-membership-1",
@@ -677,6 +701,8 @@ async fn replaying_a_settled_membership_refund_never_compensates_twice() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-membership-replay",
@@ -692,6 +718,8 @@ async fn replaying_a_settled_membership_refund_never_compensates_twice() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-membership-replay",
@@ -736,6 +764,8 @@ async fn membership_refund_provider_failure_never_compensates() {
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-membership-fail",
@@ -787,6 +817,8 @@ async fn membership_refund_amount_must_equal_the_captured_amount_before_money_mo
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-membership-partial",
@@ -802,29 +834,178 @@ async fn membership_refund_amount_must_equal_the_captured_amount_before_money_mo
     assert!(ledger.commands().is_empty());
 }
 
+fn coupon_refund_request() -> AccountValueRequestView {
+    request_view(
+        "refund-coupon-subscription",
+        Some("order-coupon-subscription"),
+        AccountValueOrderSubject::RefundRequest,
+        AccountValueAssetCode::Subscription,
+        "0",
+        "CNY",
+        "requested",
+    )
+    .with_provider_amount("0", "CNY")
+}
+
+fn seed_coupon_basis(store: &MockAccountValueRequestStore, order_id: &str) {
+    store.entitlement_bases.lock().expect("bases lock").insert(
+        order_id.to_owned(),
+        OriginalOrderRefundBasis::CouponGrantedSubscription(EntitlementRefundBasis {
+            paid_amount: 0,
+            currency_code: "CNY".to_owned(),
+            membership_action: None,
+            seat_quantity: None,
+        }),
+    );
+}
+
 #[tokio::test]
-async fn coupon_granted_subscription_refund_fails_closed_on_the_missing_contract() {
+async fn coupon_granted_subscription_refund_reverses_coupon_then_revokes_subscription() {
     let store = Arc::new(MockAccountValueRequestStore::default());
     let ledger = Arc::new(MockAccountValueLedgerPort::default());
     let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
     let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
     let membership = Arc::new(RecordingMembershipRefundPort::default());
-    store.seed(
-        request_view(
-            "refund-coupon-subscription",
-            Some("order-coupon-subscription"),
+    let coupon = Arc::new(RecordingCouponReversalPort::with_subscription_benefit());
+    let revoke = Arc::new(RecordingCouponRevokePort::default());
+    store.seed(coupon_refund_request());
+    seed_coupon_basis(store.as_ref(), "order-coupon-subscription");
+
+    let outcome = execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        revoke.as_ref(),
+        review_command(
             AccountValueOrderSubject::RefundRequest,
-            AccountValueAssetCode::Subscription,
-            "9900",
-            "CNY",
-            "requested",
-        )
-        .with_provider_amount("9900", "CNY"),
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Approve,
+        ),
+    )
+    .await
+    .expect("coupon-granted subscription refund");
+
+    assert_eq!(outcome.status, "refunded");
+    assert_eq!(
+        outcome.provider_reference_id.as_deref(),
+        Some("refund-coupon-subscription"),
+        "a zero-captured coupon refund settles on the refund request identity"
     );
-    store.entitlement_bases.lock().expect("bases lock").insert(
-        "order-coupon-subscription".to_owned(),
-        OriginalOrderRefundBasis::CouponGrantedSubscription,
+    assert!(membership.commands().is_empty());
+    assert!(
+        refunds.requests().is_empty(),
+        "a zero-captured coupon order moves no provider money"
     );
+    assert!(
+        ledger.commands().is_empty(),
+        "the subscription coupon benefit credited the membership module, not the order ledger"
+    );
+
+    let reversals = coupon.commands();
+    assert_eq!(reversals.len(), 1);
+    assert_eq!(reversals[0].order_id, "order-coupon-subscription");
+    assert_eq!(reversals[0].request_no, "review-request-no");
+    assert_eq!(
+        reversals[0].idempotency_key,
+        "coupon-redemption-reversal:refund-coupon-subscription"
+    );
+    assert_eq!(reversals[0].reason.as_deref(), Some("reviewed"));
+
+    let revokes = revoke.commands();
+    assert_eq!(revokes.len(), 1);
+    assert_eq!(revokes[0].order_id, "order-coupon-subscription");
+    assert_eq!(
+        revokes[0].idempotency_key,
+        "membership-coupon-revoke:refund-coupon-subscription"
+    );
+    assert_eq!(revokes[0].reason, "reviewed");
+
+    let settlements = store.settle_commands();
+    assert_eq!(settlements.len(), 1);
+    assert_eq!(
+        settlements[0].provider_reference_id,
+        "refund-coupon-subscription"
+    );
+    let facts = settlements[0]
+        .coupon_reversal
+        .as_ref()
+        .expect("coupon reversal facts travel into the settlement audit");
+    assert_eq!(facts.user_coupon_id, "coupon-wallet-1");
+    assert_eq!(facts.restored_status, "voided");
+    assert!(!facts.asset_reversed);
+    assert_eq!(facts.subscription_id, "subscription-coupon-1");
+    assert_eq!(facts.revoked_grant_count, 2);
+    assert!(store.progress_commands().is_empty());
+}
+
+#[tokio::test]
+async fn replaying_a_settled_coupon_refund_never_reverses_twice() {
+    let store = Arc::new(MockAccountValueRequestStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+    let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+    let membership = Arc::new(RecordingMembershipRefundPort::default());
+    let coupon = Arc::new(RecordingCouponReversalPort::with_subscription_benefit());
+    let revoke = Arc::new(RecordingCouponRevokePort::default());
+    store.seed(coupon_refund_request());
+    seed_coupon_basis(store.as_ref(), "order-coupon-subscription");
+
+    execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        revoke.as_ref(),
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Approve,
+        ),
+    )
+    .await
+    .expect("first coupon refund");
+    let replay = execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        revoke.as_ref(),
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Retry,
+        ),
+    )
+    .await
+    .expect("settled coupon refund replay");
+
+    assert_eq!(replay.status, "refunded");
+    assert_eq!(coupon.commands().len(), 1);
+    assert_eq!(revoke.commands().len(), 1);
+    assert_eq!(store.settle_commands().len(), 1);
+}
+
+#[tokio::test]
+async fn coupon_refund_promotion_failure_fails_closed_before_the_membership_revoke() {
+    let store = Arc::new(MockAccountValueRequestStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+    let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+    let membership = Arc::new(RecordingMembershipRefundPort::default());
+    let coupon = Arc::new(RecordingCouponReversalPort::with_failure());
+    let revoke = Arc::new(RecordingCouponRevokePort::default());
+    store.seed(coupon_refund_request());
+    seed_coupon_basis(store.as_ref(), "order-coupon-subscription");
 
     let error = execute_account_value_request_review(
         store.as_ref(),
@@ -833,6 +1014,8 @@ async fn coupon_granted_subscription_refund_fails_closed_on_the_missing_contract
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         membership.as_ref(),
+        coupon.as_ref(),
+        revoke.as_ref(),
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-coupon-subscription",
@@ -840,13 +1023,160 @@ async fn coupon_granted_subscription_refund_fails_closed_on_the_missing_contract
         ),
     )
     .await
-    .expect_err("coupon-granted subscription refund must fail closed");
+    .expect_err("promotion reversal failure must fail closed");
 
-    assert_eq!(error.code(), "unsupported-capability");
-    assert_eq!(error.message(), COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE);
-    assert!(refunds.requests().is_empty());
-    assert!(membership.commands().is_empty());
-    assert!(store.status_commands().is_empty());
+    assert_eq!(error.message(), "promotion coupon reversal failed");
+    assert!(revoke.commands().is_empty());
+    assert!(store.settle_commands().is_empty());
+    assert!(store.progress_commands().is_empty());
+    assert_eq!(
+        store
+            .status_commands()
+            .last()
+            .map(|command| command.status.as_str()),
+        Some("provider_refund_processing"),
+        "the request stays resumable"
+    );
+}
+
+#[tokio::test]
+async fn coupon_refund_membership_failure_after_promotion_success_records_progress_and_resumes() {
+    let store = Arc::new(MockAccountValueRequestStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+    let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+    let membership = Arc::new(RecordingMembershipRefundPort::default());
+    let coupon = Arc::new(RecordingCouponReversalPort::with_subscription_benefit());
+    let failing_revoke = Arc::new(RecordingCouponRevokePort::with_failure());
+    store.seed(coupon_refund_request());
+    seed_coupon_basis(store.as_ref(), "order-coupon-subscription");
+
+    let error = execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        failing_revoke.as_ref(),
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Approve,
+        ),
+    )
+    .await
+    .expect_err("membership revoke failure must fail closed");
+
+    assert_eq!(error.message(), "membership coupon revoke failed");
+    assert!(store.settle_commands().is_empty(), "never mark refunded");
+    assert_eq!(
+        store
+            .status_commands()
+            .last()
+            .map(|command| command.status.as_str()),
+        Some("provider_refund_processing")
+    );
+    let progress = store.progress_commands();
+    assert_eq!(progress.len(), 1);
+    assert_eq!(progress[0].stage, "membership_coupon_revoke_failed");
+    let applied = progress[0]
+        .coupon_reversal
+        .as_ref()
+        .expect("partial progress records the applied coupon facts");
+    assert_eq!(applied.user_coupon_id, "coupon-wallet-1");
+    assert_eq!(
+        progress[0].failure_message.as_deref(),
+        Some("membership coupon revoke failed")
+    );
+
+    // The retry sees the same coupon identity and completes the revoke.
+    let retry_revoke = Arc::new(RecordingCouponRevokePort::default());
+    let replay = execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        retry_revoke.as_ref(),
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Retry,
+        ),
+    )
+    .await
+    .expect("coupon refund retry");
+
+    assert_eq!(replay.status, "refunded");
+    let reversals = coupon.commands();
+    assert_eq!(reversals.len(), 2);
+    assert_eq!(
+        reversals[1].idempotency_key, reversals[0].idempotency_key,
+        "the retry replays the promotion reversal identity"
+    );
+    assert_eq!(
+        retry_revoke.commands()[0].idempotency_key,
+        "membership-coupon-revoke:refund-coupon-subscription"
+    );
+    assert_eq!(store.settle_commands().len(), 1);
+}
+
+#[tokio::test]
+async fn coupon_refund_reverses_an_order_side_asset_credit_when_the_benefit_credited_one() {
+    let store = Arc::new(MockAccountValueRequestStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+    let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+    let membership = Arc::new(RecordingMembershipRefundPort::default());
+    let coupon = Arc::new(RecordingCouponReversalPort::with_token_bank_benefit());
+    let revoke = Arc::new(RecordingCouponRevokePort::default());
+    store.seed(coupon_refund_request());
+    seed_coupon_basis(store.as_ref(), "order-coupon-subscription");
+
+    execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        membership.as_ref(),
+        coupon.as_ref(),
+        revoke.as_ref(),
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-coupon-subscription",
+            AccountValueRequestReviewAction::Approve,
+        ),
+    )
+    .await
+    .expect("coupon refund with an asset benefit");
+
+    let commands = ledger.commands();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].operation, AccountValueLedgerOperation::Reversal);
+    assert_eq!(commands[0].asset, AccountValueAssetCode::TokenBank);
+    assert_eq!(commands[0].amount.as_str(), "130000000");
+    assert_eq!(commands[0].currency_code, "TOKEN_BANK");
+    assert_eq!(
+        commands[0].business_type,
+        CommerceLedgerBusinessType::TOKEN_BANK_REVERSAL
+    );
+    assert_eq!(commands[0].resource_id, "order-coupon-subscription");
+    assert_eq!(
+        commands[0].idempotency_key,
+        "coupon-redemption-asset-reversal:refund-coupon-subscription"
+    );
+    assert!(
+        store.settle_commands()[0]
+            .coupon_reversal
+            .as_ref()
+            .expect("facts")
+            .asset_reversed
+    );
 }
 
 #[tokio::test]
@@ -872,6 +1202,8 @@ async fn subscription_target_on_a_non_entitlement_order_is_rejected_before_money
         payouts.as_ref(),
         &NoopPhysicalInventoryPort,
         &NoopMembershipRefundPort,
+        &NoopCouponReversalPort,
+        &NoopCouponRevokePort,
         review_command(
             AccountValueOrderSubject::RefundRequest,
             "refund-subscription-target",
@@ -894,6 +1226,7 @@ struct MockAccountValueRequestStore {
     entitlement_bases: Mutex<HashMap<String, OriginalOrderRefundBasis>>,
     linked_refund_numbers: Mutex<HashMap<String, String>>,
     settle_commands: Mutex<Vec<EntitlementRefundSettlementCommand>>,
+    progress_commands: Mutex<Vec<EntitlementRefundProgressCommand>>,
 }
 
 impl MockAccountValueRequestStore {
@@ -936,6 +1269,13 @@ impl MockAccountValueRequestStore {
 
     fn settle_commands(&self) -> Vec<EntitlementRefundSettlementCommand> {
         self.settle_commands.lock().expect("settle lock").clone()
+    }
+
+    fn progress_commands(&self) -> Vec<EntitlementRefundProgressCommand> {
+        self.progress_commands
+            .lock()
+            .expect("progress lock")
+            .clone()
     }
 }
 
@@ -1056,6 +1396,17 @@ impl AccountValueRequestExecutionStore for MockAccountValueRequestStore {
         let view = request.clone();
         Box::pin(async move { Ok(view) })
     }
+
+    fn record_entitlement_refund_progress<'a>(
+        &'a self,
+        command: EntitlementRefundProgressCommand,
+    ) -> AccountValueFuture<'a, ()> {
+        self.progress_commands
+            .lock()
+            .expect("progress lock")
+            .push(command);
+        Box::pin(async move { Ok(()) })
+    }
 }
 
 #[derive(Default)]
@@ -1106,6 +1457,164 @@ impl MembershipPurchaseRefundPort for RecordingMembershipRefundPort {
                 replayed: false,
                 fulfillment_status: "compensated".to_owned(),
                 compensation_id: "compensation-1".to_owned(),
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct NoopCouponReversalPort;
+
+impl CouponRedemptionReversalPort for NoopCouponReversalPort {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        _request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "coupon redemption reversal is not part of this test",
+            ))
+        })
+    }
+}
+
+#[derive(Default)]
+struct NoopCouponRevokePort;
+
+impl CouponSubscriptionRevokePort for NoopCouponRevokePort {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        _request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "coupon subscription revoke is not part of this test",
+            ))
+        })
+    }
+}
+
+#[derive(Default)]
+struct RecordingCouponReversalPort {
+    commands: Mutex<Vec<CouponRedemptionReversalRequest>>,
+    failure: Option<CommerceServiceError>,
+    granted_asset: Option<AccountValueAssetCode>,
+    granted_amount: Option<&'static str>,
+}
+
+impl RecordingCouponReversalPort {
+    fn with_subscription_benefit() -> Self {
+        Self {
+            commands: Mutex::new(Vec::new()),
+            failure: None,
+            granted_asset: Some(AccountValueAssetCode::Subscription),
+            granted_amount: Some("1000"),
+        }
+    }
+
+    fn with_token_bank_benefit() -> Self {
+        Self {
+            commands: Mutex::new(Vec::new()),
+            failure: None,
+            granted_asset: Some(AccountValueAssetCode::TokenBank),
+            granted_amount: Some("130000000"),
+        }
+    }
+
+    fn with_failure() -> Self {
+        Self {
+            commands: Mutex::new(Vec::new()),
+            failure: Some(CommerceServiceError::conflict(
+                "promotion coupon reversal failed",
+            )),
+            granted_asset: None,
+            granted_amount: None,
+        }
+    }
+
+    fn commands(&self) -> Vec<CouponRedemptionReversalRequest> {
+        self.commands.lock().expect("coupon commands lock").clone()
+    }
+}
+
+impl CouponRedemptionReversalPort for RecordingCouponReversalPort {
+    fn reverse_coupon_redemption<'a>(
+        &'a self,
+        request: CouponRedemptionReversalRequest,
+    ) -> AccountValueFuture<'a, CouponRedemptionReversalOutcome> {
+        self.commands
+            .lock()
+            .expect("coupon commands lock")
+            .push(request.clone());
+        Box::pin(async move {
+            if let Some(error) = self.failure.clone() {
+                return Err(error);
+            }
+            Ok(CouponRedemptionReversalOutcome {
+                order_id: request.order_id,
+                user_coupon_id: "coupon-wallet-1".to_owned(),
+                coupon_code: "COUPON-1".to_owned(),
+                restored_status: "voided".to_owned(),
+                restored_quantity: 1,
+                benefit_kind: Some(
+                    if self.granted_asset == Some(AccountValueAssetCode::Subscription) {
+                        "subscription".to_owned()
+                    } else {
+                        "token_bank_credit".to_owned()
+                    },
+                ),
+                granted_asset: self.granted_asset,
+                granted_amount: self
+                    .granted_amount
+                    .map(|value| CommerceMoney::new(value).expect("granted amount")),
+                granted_currency_code: None,
+                replayed: false,
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct RecordingCouponRevokePort {
+    commands: Mutex<Vec<CouponSubscriptionRevokeRequest>>,
+    failure: Option<CommerceServiceError>,
+}
+
+impl RecordingCouponRevokePort {
+    fn with_failure() -> Self {
+        Self {
+            commands: Mutex::new(Vec::new()),
+            failure: Some(CommerceServiceError::conflict(
+                "membership coupon revoke failed",
+            )),
+        }
+    }
+
+    fn commands(&self) -> Vec<CouponSubscriptionRevokeRequest> {
+        self.commands.lock().expect("revoke commands lock").clone()
+    }
+}
+
+impl CouponSubscriptionRevokePort for RecordingCouponRevokePort {
+    fn revoke_coupon_subscription<'a>(
+        &'a self,
+        request: CouponSubscriptionRevokeRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionRevokeOutcome> {
+        self.commands
+            .lock()
+            .expect("revoke commands lock")
+            .push(request);
+        Box::pin(async move {
+            if let Some(error) = self.failure.clone() {
+                return Err(error);
+            }
+            Ok(CouponSubscriptionRevokeOutcome {
+                accepted: true,
+                replayed: false,
+                fulfillment_status: "revoked".to_owned(),
+                revocation_id: "revocation-1".to_owned(),
+                subscription_id: "subscription-coupon-1".to_owned(),
+                revoked_grant_count: 2,
             })
         })
     }

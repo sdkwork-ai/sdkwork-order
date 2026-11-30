@@ -1,24 +1,32 @@
 use sdkwork_contract_service::{CommerceLedgerBusinessType, CommerceMoney, CommerceServiceError};
 
 use crate::{
+    coupon_redemption_reversal_idempotency_key, coupon_reversal_ledger_idempotency_key,
+    membership_coupon_subscription_revoke_idempotency_key,
     physical_inventory_release_idempotency_key, refund_account_hold_idempotency_key,
     refund_payment_execution_idempotency_key, withdrawal_account_hold_idempotency_key,
     withdrawal_payment_execution_idempotency_key, AccountValueAssetCode, AccountValueLedgerCommand,
     AccountValueLedgerOutcome, AccountValueLedgerPort, AccountValueOrderSubject,
     AccountValueRequestExecutionStore, AccountValueRequestReviewAction,
-    AccountValueRequestStatusCommand, AccountValueRequestView, PaymentExecutorOutcome,
-    PaymentPayoutExecutionRequest, PaymentPayoutExecutorPort, PaymentRefundExecutionRequest,
-    PaymentRefundExecutorPort, PhysicalInventoryReservationPort,
-    ReleasePhysicalOrderInventoryRequest, ReviewAccountValueRequestCommand,
+    AccountValueRequestStatusCommand, AccountValueRequestView, CouponEntitlementRefundReversal,
+    CouponRedemptionReversalOutcome, CouponRedemptionReversalPort, CouponRedemptionReversalRequest,
+    CouponSubscriptionRevokePort, CouponSubscriptionRevokeRequest,
+    EntitlementRefundProgressCommand, PaymentExecutorOutcome, PaymentPayoutExecutionRequest,
+    PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
+    PhysicalInventoryReservationPort, ReleasePhysicalOrderInventoryRequest,
+    ReviewAccountValueRequestCommand,
 };
 
-pub async fn execute_account_value_request_review<S, L, R, P, I, M>(
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_account_value_request_review<S, L, R, P, I, M, C, V>(
     store: &S,
     ledger_port: &L,
     refund_executor: &R,
     payout_executor: &P,
     inventory: &I,
     membership_refund: &M,
+    coupon_reversal: &C,
+    coupon_subscription_revoke: &V,
     command: ReviewAccountValueRequestCommand,
 ) -> Result<AccountValueRequestView, CommerceServiceError>
 where
@@ -28,6 +36,8 @@ where
     P: PaymentPayoutExecutorPort + ?Sized,
     I: PhysicalInventoryReservationPort + ?Sized,
     M: crate::MembershipPurchaseRefundPort + ?Sized,
+    C: CouponRedemptionReversalPort + ?Sized,
+    V: CouponSubscriptionRevokePort + ?Sized,
 {
     let Some(request) = store
         .load_account_value_request_for_execution(&command)
@@ -58,6 +68,8 @@ where
                 refund_executor,
                 membership_refund,
                 inventory,
+                coupon_reversal,
+                coupon_subscription_revoke,
                 command,
                 request,
             )
@@ -72,12 +84,14 @@ where
     }
 }
 
-async fn execute_refund_request<S, L, R, M, I>(
+async fn execute_refund_request<S, L, R, M, I, C, V>(
     store: &S,
     ledger_port: &L,
     refund_executor: &R,
     membership_refund: &M,
     inventory: &I,
+    coupon_reversal: &C,
+    coupon_subscription_revoke: &V,
     command: ReviewAccountValueRequestCommand,
     request: AccountValueRequestView,
 ) -> Result<AccountValueRequestView, CommerceServiceError>
@@ -87,6 +101,8 @@ where
     R: PaymentRefundExecutorPort + ?Sized,
     M: crate::MembershipPurchaseRefundPort + ?Sized,
     I: PhysicalInventoryReservationPort + ?Sized,
+    C: CouponRedemptionReversalPort + ?Sized,
+    V: CouponSubscriptionRevokePort + ?Sized,
 {
     if request.status == "refunded" {
         return Ok(request);
@@ -102,10 +118,19 @@ where
         )
         .await?
     {
-        crate::OriginalOrderRefundBasis::CouponGrantedSubscription => {
-            Err(CommerceServiceError::unsupported_capability(
-                crate::COUPON_SUBSCRIPTION_REFUND_REQUIRES_REVOKE,
-            ))
+        crate::OriginalOrderRefundBasis::CouponGrantedSubscription(basis) => {
+            execute_coupon_granted_subscription_refund(
+                store,
+                ledger_port,
+                refund_executor,
+                coupon_reversal,
+                coupon_subscription_revoke,
+                command,
+                request,
+                &original_order_id,
+                basis,
+            )
+            .await
         }
         crate::OriginalOrderRefundBasis::PaidMembership(basis) => {
             execute_entitlement_refund(
@@ -413,6 +438,7 @@ where
                     review_comment: command.review_comment.clone(),
                     request_no: command.request_no.clone(),
                     idempotency_key: command.idempotency_key.clone(),
+                    coupon_reversal: None,
                 })
                 .await
         }
@@ -439,6 +465,366 @@ where
         ProviderRefundOutcomeClass::Unknown => Err(CommerceServiceError::conflict(
             "payment refund executor returned an unsupported status",
         )),
+    }
+}
+
+/// Settles a refund of a coupon-granted membership subscription.
+///
+/// A coupon redemption order captures no money: the coupon grants the
+/// subscription itself. Refunding it therefore withdraws the entitlement rather
+/// than moving provider money, and the three owning-module steps run in order:
+///
+/// 1. reverse the promotion coupon-code redemption (restores/voids the wallet
+///    coupon and its counters);
+/// 2. reverse an order-side asset credit when the coupon benefit credited one
+///    (a subscription benefit credits only the membership module, so this is a
+///    no-op for the normal coupon-granted subscription);
+/// 3. revoke the membership coupon subscription and exactly its grants.
+///
+/// Every step is idempotent on the same refund identity, so a crash or a
+/// retried approval resumes instead of applying twice. A failure after an
+/// earlier step committed leaves the request in `provider_refund_processing`,
+/// records the applied facts in the order audit payload, and returns the error
+/// so the existing retry path resumes.
+#[allow(clippy::too_many_arguments)]
+async fn execute_coupon_granted_subscription_refund<S, L, R, C, V>(
+    store: &S,
+    ledger_port: &L,
+    refund_executor: &R,
+    coupon_reversal: &C,
+    coupon_subscription_revoke: &V,
+    command: ReviewAccountValueRequestCommand,
+    request: AccountValueRequestView,
+    original_order_id: &str,
+    basis: crate::EntitlementRefundBasis,
+) -> Result<AccountValueRequestView, CommerceServiceError>
+where
+    S: AccountValueRequestExecutionStore + ?Sized,
+    L: AccountValueLedgerPort + ?Sized,
+    R: PaymentRefundExecutorPort + ?Sized,
+    C: CouponRedemptionReversalPort + ?Sized,
+    V: CouponSubscriptionRevokePort + ?Sized,
+{
+    if request.target_asset != AccountValueAssetCode::Subscription {
+        return Err(CommerceServiceError::validation(
+            "coupon-granted subscription refunds must target the subscription asset",
+        ));
+    }
+    let captured_amount = CommerceMoney::new(&basis.paid_amount.to_string())
+        .map_err(CommerceServiceError::storage)?;
+    if request.provider_execution_amount() != captured_amount {
+        return Err(CommerceServiceError::conflict(
+            "coupon-granted subscription refund must equal the captured order amount",
+        ));
+    }
+    if !request
+        .provider_execution_currency_code()
+        .eq_ignore_ascii_case(&basis.currency_code)
+    {
+        return Err(CommerceServiceError::conflict(
+            "coupon-granted subscription refund currency must match the captured order currency",
+        ));
+    }
+
+    mark_request_status(store, &command, "provider_refund_processing", None, None).await?;
+
+    // A coupon-granted order captured no money; only an order that did capture
+    // money needs a provider refund before the entitlement is withdrawn.
+    let refund_id = if basis.paid_amount > 0 {
+        let provider_outcome = match refund_executor
+            .execute_provider_refund(PaymentRefundExecutionRequest {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                owner_user_id: request.owner_user_id.clone(),
+                refund_request_id: request.request_id.clone(),
+                original_order_id: original_order_id.to_owned(),
+                amount: request.provider_execution_amount(),
+                currency_code: request.provider_execution_currency_code().to_owned(),
+                request_no: command.request_no.clone(),
+                idempotency_key: refund_payment_execution_idempotency_key(&request.request_id),
+            })
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) if provider_execution_error_is_deterministic(&error) => {
+                mark_request_status(store, &command, "provider_refund_failed", None, None).await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        match provider_refund_outcome_class(&provider_outcome.status) {
+            ProviderRefundOutcomeClass::Succeeded => provider_outcome
+                .provider_reference_id
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CommerceServiceError::storage(
+                        "provider refund succeeded without a refund reference",
+                    )
+                })?,
+            ProviderRefundOutcomeClass::Processing => {
+                return mark_request_status(
+                    store,
+                    &command,
+                    "provider_refund_processing",
+                    provider_outcome.provider_reference_id.as_deref(),
+                    None,
+                )
+                .await;
+            }
+            ProviderRefundOutcomeClass::Failed => {
+                return mark_request_status(
+                    store,
+                    &command,
+                    "provider_refund_failed",
+                    provider_outcome.provider_reference_id.as_deref(),
+                    None,
+                )
+                .await;
+            }
+            ProviderRefundOutcomeClass::Unknown => {
+                return Err(CommerceServiceError::conflict(
+                    "payment refund executor returned an unsupported status",
+                ));
+            }
+        }
+    } else {
+        // No money moved: the refund request is the stable refund identity the
+        // coupon/subscription reversals and the terminal settlement use.
+        request.request_id.clone()
+    };
+
+    let reversal = coupon_reversal
+        .reverse_coupon_redemption(CouponRedemptionReversalRequest {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            owner_user_id: request.owner_user_id.clone(),
+            order_id: original_order_id.to_owned(),
+            user_coupon_id: None,
+            request_no: command.request_no.clone(),
+            idempotency_key: coupon_redemption_reversal_idempotency_key(&refund_id),
+            reason: Some(coupon_refund_reason(&command)),
+        })
+        .await?;
+
+    let mut facts = CouponEntitlementRefundReversal {
+        user_coupon_id: reversal.user_coupon_id.clone(),
+        coupon_code: reversal.coupon_code.clone(),
+        restored_status: reversal.restored_status.clone(),
+        restored_quantity: reversal.restored_quantity,
+        reversal_replayed: reversal.replayed,
+        asset_reversed: false,
+        subscription_id: String::new(),
+        revoked_grant_count: 0,
+        revoke_replayed: false,
+    };
+
+    // The coupon fulfilment credited the order's account ledger only for asset
+    // coupons. A subscription benefit credits the membership module, so the
+    // reversal outcome reports no order-side credit and nothing is debited here.
+    if let Some((asset, amount, currency_code)) = coupon_asset_credit(&reversal)? {
+        if let Err(error) = reverse_coupon_asset_credit(
+            ledger_port,
+            &command,
+            &request,
+            original_order_id,
+            &refund_id,
+            asset,
+            &amount,
+            &currency_code,
+        )
+        .await
+        {
+            record_coupon_refund_progress(
+                store,
+                &command,
+                &request,
+                original_order_id,
+                "coupon_asset_reversal_failed",
+                Some(&facts),
+                &error,
+            )
+            .await;
+            return Err(error);
+        }
+        facts.asset_reversed = true;
+    }
+
+    let revoke = match coupon_subscription_revoke
+        .revoke_coupon_subscription(CouponSubscriptionRevokeRequest {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            owner_user_id: request.owner_user_id.clone(),
+            order_id: original_order_id.to_owned(),
+            request_no: command.request_no.clone(),
+            idempotency_key: membership_coupon_subscription_revoke_idempotency_key(&refund_id),
+            reason: coupon_refund_reason(&command),
+        })
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            record_coupon_refund_progress(
+                store,
+                &command,
+                &request,
+                original_order_id,
+                "membership_coupon_revoke_failed",
+                Some(&facts),
+                &error,
+            )
+            .await;
+            return Err(error);
+        }
+    };
+    if !revoke.accepted {
+        let error = CommerceServiceError::invalid_state(
+            "membership coupon subscription revoke was not accepted",
+        );
+        record_coupon_refund_progress(
+            store,
+            &command,
+            &request,
+            original_order_id,
+            "membership_coupon_revoke_rejected",
+            Some(&facts),
+            &error,
+        )
+        .await;
+        return Err(error);
+    }
+    facts.subscription_id = revoke.subscription_id;
+    facts.revoked_grant_count = revoke.revoked_grant_count;
+    facts.revoke_replayed = revoke.replayed;
+
+    // The coupon reversal, the subscription revoke and the terminal
+    // refund-request/owner-order/audit transition are each idempotent; the
+    // settlement writes the last group in one transaction.
+    store
+        .settle_entitlement_refund(crate::EntitlementRefundSettlementCommand {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            request_id: request.request_id.clone(),
+            original_order_id: original_order_id.to_owned(),
+            owner_user_id: request.owner_user_id.clone(),
+            provider_reference_id: refund_id,
+            reason_code: command.reason_code.clone(),
+            review_comment: command.review_comment.clone(),
+            request_no: command.request_no.clone(),
+            idempotency_key: command.idempotency_key.clone(),
+            coupon_reversal: Some(facts),
+        })
+        .await
+}
+
+/// Mirrors the owning-module revoke identity onto the order audit reason.
+fn coupon_refund_reason(command: &ReviewAccountValueRequestCommand) -> String {
+    command
+        .review_comment
+        .as_deref()
+        .or(command.reason_code.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| "coupon-granted subscription order refunded".to_owned())
+}
+
+/// Order-side asset the coupon fulfilment credited, when it credited one.
+///
+/// `None` means the benefit was delivered only to the membership module (the
+/// normal coupon-granted subscription) and the order ledger must not change.
+fn coupon_asset_credit(
+    reversal: &CouponRedemptionReversalOutcome,
+) -> Result<Option<(AccountValueAssetCode, CommerceMoney, String)>, CommerceServiceError> {
+    let Some(asset) = reversal.granted_asset else {
+        return Ok(None);
+    };
+    if asset == AccountValueAssetCode::Subscription {
+        return Ok(None);
+    }
+    let Some(amount) = reversal.granted_amount.as_ref() else {
+        return Ok(None);
+    };
+    if amount.as_str().trim() == "0" {
+        return Ok(None);
+    }
+    let currency_code = reversal
+        .granted_currency_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| asset.default_unit_code().to_owned());
+    if currency_code.is_empty() {
+        return Err(CommerceServiceError::invalid_state(
+            "coupon asset reversal requires the credited asset unit",
+        ));
+    }
+    Ok(Some((asset, amount.clone(), currency_code)))
+}
+
+async fn reverse_coupon_asset_credit<L>(
+    ledger_port: &L,
+    command: &ReviewAccountValueRequestCommand,
+    request: &AccountValueRequestView,
+    original_order_id: &str,
+    refund_id: &str,
+    asset: AccountValueAssetCode,
+    amount: &CommerceMoney,
+    currency_code: &str,
+) -> Result<AccountValueLedgerOutcome, CommerceServiceError>
+where
+    L: AccountValueLedgerPort + ?Sized,
+{
+    ledger_port
+        .apply_account_value_ledger_command(AccountValueLedgerCommand::reversal(
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            &request.owner_user_id,
+            asset,
+            amount.clone(),
+            currency_code,
+            command.subject.compensation_business_type(asset),
+            original_order_id,
+            &format!("{}:coupon-reversal", command.request_no),
+            &coupon_reversal_ledger_idempotency_key(refund_id),
+        )?)
+        .await
+}
+
+/// Best-effort partial-progress audit; the refund stays fail-closed regardless.
+async fn record_coupon_refund_progress<S>(
+    store: &S,
+    command: &ReviewAccountValueRequestCommand,
+    request: &AccountValueRequestView,
+    original_order_id: &str,
+    stage: &str,
+    facts: Option<&CouponEntitlementRefundReversal>,
+    failure: &CommerceServiceError,
+) where
+    S: AccountValueRequestExecutionStore + ?Sized,
+{
+    let progress = EntitlementRefundProgressCommand {
+        tenant_id: command.tenant_id.clone(),
+        organization_id: command.organization_id.clone(),
+        request_id: request.request_id.clone(),
+        original_order_id: original_order_id.to_owned(),
+        owner_user_id: request.owner_user_id.clone(),
+        stage: stage.to_owned(),
+        coupon_reversal: facts.cloned(),
+        failure_message: Some(failure.message().to_owned()),
+        request_no: command.request_no.clone(),
+        idempotency_key: command.idempotency_key.clone(),
+    };
+    if let Err(error) = store.record_entitlement_refund_progress(progress).await {
+        tracing::warn!(
+            target = "order.refund",
+            order_id = original_order_id,
+            request_id = %request.request_id,
+            stage,
+            error = ?error,
+            "failed to record coupon entitlement refund partial progress"
+        );
     }
 }
 

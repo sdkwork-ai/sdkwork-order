@@ -377,12 +377,15 @@ async fn membership_refund_paths_accept_paid_orders_and_reject_unprovable_entitl
         .expect_err("membership refund without a captured amount must fail closed");
     assert_eq!(error.code(), "invalid-state");
 
-    // A coupon-granted subscription has no money to refund and no reversal
-    // contract to call, so the target is rejected with the missing contract.
+    // A coupon-granted subscription captured no money: its refund must equal the
+    // captured (zero) amount exactly, target the subscription asset, and is now
+    // accepted into the review pipeline (the reversal contract is wired into the
+    // execution path).
     let coupon_order_id = "order-entitlement-coupon-subscription";
     for statement in [
         "DELETE FROM commerce_order_refund_request WHERE original_order_id = $1",
         "DELETE FROM commerce_order_item WHERE order_id = $1",
+        "DELETE FROM commerce_order_amount_breakdown WHERE order_id = $1",
     ] {
         sqlx::query(statement)
             .bind(coupon_order_id)
@@ -419,7 +422,21 @@ async fn membership_refund_paths_accept_paid_orders_and_reject_unprovable_entitl
     .execute(&pool)
     .await
     .expect("seed coupon subscription item");
-    let command = CreateOrderRefundRequestCommand::new(
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_amount_breakdown
+            (id, tenant_id, organization_id, order_id, allocation_type, original_amount,
+             discount_amount, payable_amount, currency_code, created_at)
+        VALUES
+            ($1, 'tenant-1', '0', $2, 'order_total', 0, 0, 0, 'CNY', NOW())
+        "#,
+    )
+    .bind(format!("breakdown-{coupon_order_id}"))
+    .bind(coupon_order_id)
+    .execute(&pool)
+    .await
+    .expect("seed coupon captured amount");
+    let mut command = CreateOrderRefundRequestCommand::new(
         "tenant-1",
         Some("0"),
         "user-1",
@@ -431,12 +448,50 @@ async fn membership_refund_paths_accept_paid_orders_and_reject_unprovable_entitl
         "refund-idem-coupon-subscription",
     )
     .expect("command");
+    command.refund_request_id = "refund-request-coupon-partial".to_owned();
+    command.idempotency_key = "refund-idem-coupon-partial".to_owned();
     let error = recharge_store
         .create_order_refund_request(command)
         .await
-        .expect_err("coupon-granted subscription refund must fail closed");
-    assert_eq!(error.code(), "unsupported-capability");
-    assert!(error.message().contains("coupon"));
+        .expect_err("coupon-granted subscription refund must equal the captured amount");
+    assert_eq!(error.code(), "conflict");
+
+    let wrong_asset = CreateOrderRefundRequestCommand::new(
+        "tenant-1",
+        Some("0"),
+        "user-1",
+        "refund-request-coupon-wrong-asset",
+        coupon_order_id,
+        AccountValueAssetCode::TokenBank,
+        sdkwork_contract_service::CommerceMoney::new("0").expect("money"),
+        "CNY",
+        "refund-idem-coupon-wrong-asset",
+    )
+    .expect("command");
+    let error = recharge_store
+        .create_order_refund_request(wrong_asset)
+        .await
+        .expect_err("coupon-granted subscription refunds must target the subscription asset");
+    assert_eq!(error.code(), "validation");
+
+    let mut exact = CreateOrderRefundRequestCommand::new(
+        "tenant-1",
+        Some("0"),
+        "user-1",
+        "refund-request-coupon-exact",
+        coupon_order_id,
+        AccountValueAssetCode::Subscription,
+        sdkwork_contract_service::CommerceMoney::new("0").expect("money"),
+        "CNY",
+        "refund-idem-coupon-exact",
+    )
+    .expect("command");
+    exact.request_no = "refund-request-coupon-exact".to_owned();
+    let created = recharge_store
+        .create_order_refund_request(exact)
+        .await
+        .expect("a coupon-granted subscription refund is accepted");
+    assert_eq!(created.status, "requested");
 
     // A non-entitlement order cannot claim the subscription target.
     insert_order(
