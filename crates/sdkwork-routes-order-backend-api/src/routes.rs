@@ -55,6 +55,7 @@ pub fn build_order_backend_business_router(host: Arc<OrderServiceHost>) -> Route
             reconciliation_port,
             physical_goods_port,
             virtual_goods_port,
+            host.promotion_discount_port(),
             None,
         ))
 }

@@ -17,10 +17,10 @@ use axum::Router;
 use sdkwork_order_service::{
     default_payment_notify_handler_registry, AccountPointsCreditFuture, AccountPointsCreditPort,
     NoopAccountValueLedgerPort, NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort,
-    NoopMembershipPurchaseFulfillmentPort, OwnerOrderPaymentReconciliationPort,
-    PaymentNotifyHandlerRegistry, PointsRechargeCreditOutcome, PointsRechargeCreditRequest,
-    UnavailableOwnerOrderPaymentReconciliationPort, UnavailablePhysicalGoodsFulfillmentPort,
-    UnavailableVirtualGoodsFulfillmentPort,
+    NoopMembershipPurchaseFulfillmentPort, NoopPromotionDiscountPort,
+    OwnerOrderPaymentReconciliationPort, PaymentNotifyHandlerRegistry, PointsRechargeCreditOutcome,
+    PointsRechargeCreditRequest, UnavailableOwnerOrderPaymentReconciliationPort,
+    UnavailablePhysicalGoodsFulfillmentPort, UnavailableVirtualGoodsFulfillmentPort,
 };
 use sdkwork_routes_order_backend_api::payment_confirmation_router_with_postgres_pool_and_ports;
 
@@ -76,6 +76,7 @@ async fn confirmation_mount_accepts_the_shared_handler_registry() {
         reconciliation,
         Arc::new(UnavailablePhysicalGoodsFulfillmentPort),
         Arc::new(UnavailableVirtualGoodsFulfillmentPort),
+        Arc::new(NoopPromotionDiscountPort),
         Some(registry),
     );
     let _: Router = router;
@@ -97,6 +98,7 @@ async fn confirmation_mount_takes_the_virtual_goods_port() {
             Arc::new(UnavailableOwnerOrderPaymentReconciliationPort),
             Arc::new(UnavailablePhysicalGoodsFulfillmentPort),
             virtual_goods,
+            Arc::new(NoopPromotionDiscountPort),
             None,
         )
     };
@@ -120,6 +122,17 @@ fn confirmation_settlement_always_uses_the_registry_entry_point() {
     assert!(
         source.contains("payment_notify_handler_registry"),
         "payment_confirmation_router must carry the injected notify handler registry"
+    );
+    // Confirmation and the PSP webhook are one payment-success flow: a coupon
+    // reservation must settle on the operator path too, so the mount must carry
+    // the deployment's promotion port rather than a local no-op.
+    assert!(
+        !source.contains("let promotion_discount_port = NoopPromotionDiscountPort"),
+        "the confirmation path must not settle discounts with a local no-op"
+    );
+    assert!(
+        source.contains("promotion_discount_port: promotion_discount_port.as_ref()"),
+        "the confirmation path must pass the injected promotion discount port"
     );
     // The confirmation path must never read a tenant/organization from the
     // request body: scope comes from the access-token context only.

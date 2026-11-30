@@ -16,7 +16,7 @@ use sdkwork_order_service::{
     AccountValueLedgerPort, AppTemplatePurchaseFulfillmentPort, CouponRedemptionPort,
     MembershipPurchaseFulfillmentPort, NoopCouponRedemptionPort, NoopPromotionDiscountPort,
     OwnerOrderPaymentReconciliationPort, OwnerOrderSettlementPorts, PaymentNotifyHandlerRegistry,
-    PhysicalGoodsFulfillmentPort, ReconcileOwnerOrderPaymentRequest,
+    PhysicalGoodsFulfillmentPort, PromotionDiscountPort, ReconcileOwnerOrderPaymentRequest,
     UnavailableOwnerOrderPaymentReconciliationPort, UnavailablePhysicalGoodsFulfillmentPort,
     UnavailableVirtualGoodsFulfillmentPort, VirtualGoodsFulfillmentPort,
 };
@@ -56,6 +56,12 @@ struct PaymentConfirmationState {
     reconciliation_port: Arc<dyn OwnerOrderPaymentReconciliationPort>,
     physical_goods_port: Arc<dyn PhysicalGoodsFulfillmentPort>,
     virtual_goods_port: Arc<dyn VirtualGoodsFulfillmentPort>,
+    /// Promotion discount settlement for orders that applied a coupon.
+    ///
+    /// Confirmation and the provider webhook are the same payment-success flow;
+    /// a no-op here would leave the coupon reservation pinned forever while the
+    /// order reports paid.
+    promotion_discount_port: Arc<dyn PromotionDiscountPort>,
     /// Fulfillment handler registry used by the manual confirmation path.
     ///
     /// It MUST be the same registry the webhook pipeline uses: an operator
@@ -142,6 +148,7 @@ pub fn payment_confirmation_router_with_postgres_pool_and_integrations(
         reconciliation_port,
         physical_goods_port,
         Arc::new(UnavailableVirtualGoodsFulfillmentPort),
+        Arc::new(NoopPromotionDiscountPort),
         None,
     )
 }
@@ -161,6 +168,7 @@ pub fn payment_confirmation_router_with_postgres_pool_and_ports(
     reconciliation_port: Arc<dyn OwnerOrderPaymentReconciliationPort>,
     physical_goods_port: Arc<dyn PhysicalGoodsFulfillmentPort>,
     virtual_goods_port: Arc<dyn VirtualGoodsFulfillmentPort>,
+    promotion_discount_port: Arc<dyn PromotionDiscountPort>,
     payment_notify_handler_registry: Option<Arc<dyn PaymentNotifyHandlerRegistry>>,
 ) -> Router {
     build_payment_confirmation_router(PaymentConfirmationState {
@@ -177,6 +185,7 @@ pub fn payment_confirmation_router_with_postgres_pool_and_ports(
         reconciliation_port,
         physical_goods_port,
         virtual_goods_port,
+        promotion_discount_port,
         payment_notify_handler_registry: payment_notify_handler_registry
             .unwrap_or_else(default_payment_notify_handler_registry),
     })
@@ -234,7 +243,7 @@ async fn confirm_order_payment(
             ref recharge,
             ref orders,
         } => {
-            let promotion_discount_port = NoopPromotionDiscountPort;
+            let promotion_discount_port = state.promotion_discount_port.clone();
             confirm_order_payment_inner(
                 ctx,
                 &subject,
@@ -255,7 +264,7 @@ async fn confirm_order_payment(
                     app_template_port: app_template_port.as_ref(),
                     physical_goods_port: physical_goods_port.as_ref(),
                     virtual_goods_port: virtual_goods_port.as_ref(),
-                    promotion_discount_port: &promotion_discount_port,
+                    promotion_discount_port: promotion_discount_port.as_ref(),
                 },
                 payment_notify_handler_registry.as_ref(),
             )
