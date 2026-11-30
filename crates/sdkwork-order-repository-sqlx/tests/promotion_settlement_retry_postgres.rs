@@ -128,6 +128,66 @@ async fn promotion_retry_claim_is_exclusive_and_completion_requires_the_lease() 
     .expect("read retry attempts");
     assert_eq!(attempts, 2);
 
+    store
+        .fail_promotion_discount_retry(
+            &tenant,
+            Some("0"),
+            &order_b,
+            "2026-11-30T12:20:00.000Z",
+            "permanent promotion rejection",
+        )
+        .await
+        .expect("fail with current lease");
+    let (status, attempts, last_error): (String, i32, String) = sqlx::query_as(
+        "SELECT status, attempts, last_error FROM commerce_order_promotion_settlement_retry WHERE tenant_id = $1 AND order_id = $2",
+    )
+    .bind(&tenant)
+    .bind(&order_b)
+    .fetch_one(&pool)
+    .await
+    .expect("read terminal failure");
+    assert_eq!(status, "failed");
+    assert_eq!(attempts, 3);
+    assert_eq!(last_error, "permanent promotion rejection");
+
+    sqlx::query(
+        "UPDATE commerce_order_promotion_settlement_retry SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE tenant_id = $1 AND order_id = $2",
+    )
+    .bind(&tenant)
+    .bind(&order_b)
+    .execute(&pool)
+    .await
+    .expect("expire failed task");
+    let failed = store
+        .claim_due_promotion_discount_retries(now, "2026-11-30T12:40:00.000Z", 100)
+        .await
+        .expect("failed task claim");
+    assert!(failed.is_empty());
+
+    store
+        .enqueue_promotion_discount_retry(
+            &sdkwork_order_service::OrderPaymentSettlementAttempt {
+                tenant_id: tenant.clone(),
+                organization_id: Some("0".to_owned()),
+                owner_user_id: "owner".to_owned(),
+                order_id: order_b.clone(),
+                payment_attempt_id: None,
+                out_trade_no: None,
+            },
+            "new settlement failure",
+        )
+        .await
+        .expect("reenqueue terminal task");
+    let reset: String = sqlx::query_scalar(
+        "SELECT status FROM commerce_order_promotion_settlement_retry WHERE tenant_id = $1 AND order_id = $2",
+    )
+    .bind(&tenant)
+    .bind(&order_b)
+    .fetch_one(&pool)
+    .await
+    .expect("read reset status");
+    assert_eq!(reset, "retrying");
+
     sqlx::query("DELETE FROM commerce_order_promotion_settlement_retry WHERE tenant_id = $1")
         .bind(&tenant)
         .execute(&pool)

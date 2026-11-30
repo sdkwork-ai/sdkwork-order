@@ -827,6 +827,7 @@ CREATE TABLE IF NOT EXISTS commerce_order_promotion_settlement_retry (
     out_trade_no TEXT,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL DEFAULT 'retrying' CHECK (status IN ('retrying', 'failed')),
     last_error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -1318,6 +1318,50 @@ impl PostgresCommerceRechargeStore {
         Ok(())
     }
 
+    pub async fn list_stale_account_value_credit_intents(
+        &self,
+        older_than: &str,
+        limit: i64,
+    ) -> Result<Vec<(String, Option<String>, String, String)>, CommerceServiceError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT tenant_id, NULLIF(organization_id, '0') AS organization_id,
+                   owner_user_id, id AS order_id
+            FROM commerce_order
+            WHERE LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
+              AND subject IN ('points_recharge', 'token_bank_recharge',
+                              'token_bank_plan_purchase', 'token_bank_plan_renewal',
+                              'account_recharge_package')
+              AND updated_at < CAST($1 AS TIMESTAMPTZ)
+            ORDER BY updated_at, id
+            LIMIT $2
+            "#,
+        )
+        .bind(older_than)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to claim stale account value credit intents", error))?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("tenant_id").map_err(|_| {
+                        CommerceServiceError::storage("credit intent tenant id is missing")
+                    })?,
+                    row.try_get("organization_id").map_err(|_| {
+                        CommerceServiceError::storage("credit intent organization id is missing")
+                    })?,
+                    row.try_get("owner_user_id").map_err(|_| {
+                        CommerceServiceError::storage("credit intent owner id is missing")
+                    })?,
+                    row.try_get("order_id").map_err(|_| {
+                        CommerceServiceError::storage("credit intent order id is missing")
+                    })?,
+                ))
+            })
+            .collect()
+    }
+
     pub async fn claim_account_value_credit_compensation(
         &self,
         command: &FulfillAccountValueOrderCommand,
@@ -3300,16 +3344,16 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
             let organization_id = normalize_organization_scope(attempt.organization_id.as_deref());
             let row = sqlx::query(
                 r#"
-                SELECT o.subject, COALESCE(o.fulfillment_status, '') AS fulfillment_status,
-                       CAST(pa.amount AS TEXT) AS paid_amount
+                SELECT o.subject, COALESCE(o.fulfillment_status, '') AS fulfillment_status
                 FROM commerce_order o
-                JOIN commerce_payment_attempt pa
-                  ON pa.tenant_id = o.tenant_id
-                 AND pa.organization_id = o.organization_id
-                 AND pa.order_id = o.id
-                 AND pa.id = $5
                 WHERE o.tenant_id = $1 AND o.organization_id = $2
                   AND o.owner_user_id = $3 AND o.id = $4
+                  AND EXISTS (
+                      SELECT 1 FROM commerce_payment_attempt pa
+                      WHERE pa.tenant_id = o.tenant_id
+                        AND pa.organization_id = o.organization_id
+                        AND pa.order_id = o.id AND pa.id = $5
+                  )
                 "#,
             )
             .bind(&attempt.tenant_id)
@@ -3333,14 +3377,6 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
             if !matches!(fulfillment_status.as_str(), "fulfilled" | "completed") {
                 return Err(CommerceServiceError::conflict(
                     "refunded order has no committed asset grant to reverse",
-                ));
-            }
-            let paid_amount = parse_refund_minor_amount(
-                &row.try_get::<String, _>("paid_amount").unwrap_or_default(),
-            )?;
-            if paid_amount <= 0 {
-                return Err(CommerceServiceError::storage(
-                    "refunded payment amount is invalid",
                 ));
             }
             let refund_amount = parse_refund_minor_amount(&ctx.amount)?;
@@ -3399,7 +3435,6 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
                     attempt,
                     &organization_id,
                     grant,
-                    paid_amount,
                     refund_amount,
                 )
                 .await?;
@@ -3445,13 +3480,88 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
 }
 
 impl PostgresRefundAssetReversalStore {
+    pub async fn retry_pending_refund_asset_reversals(
+        &self,
+        limit: i64,
+    ) -> Result<usize, CommerceServiceError> {
+        use sdkwork_order_service::{
+            PaymentNotifyAttemptContext, RefundAssetReversalPort, RefundNotifyContext,
+        };
+        let rows = sqlx::query(
+            r#"
+            SELECT r.id AS refund_id, r.refund_no, r.order_id, r.tenant_id,
+                   r.organization_id, r.status, CAST(r.amount AS TEXT) AS amount,
+                   pa.id AS payment_attempt_id, pa.out_trade_no, o.owner_user_id
+            FROM commerce_order_asset_refund_reversal reversal
+            JOIN commerce_refund r
+              ON r.id = reversal.refund_id AND r.tenant_id = reversal.tenant_id
+             AND r.organization_id = reversal.organization_id
+            JOIN commerce_payment_attempt pa
+              ON pa.id = r.payment_attempt_id AND pa.tenant_id = r.tenant_id
+             AND pa.organization_id = r.organization_id
+            JOIN commerce_order o
+              ON o.id = r.order_id AND o.tenant_id = r.tenant_id
+             AND o.organization_id = r.organization_id
+            WHERE reversal.status = 'pending' AND r.status = 'succeeded'
+            ORDER BY reversal.created_at, reversal.refund_id
+            LIMIT $1
+            FOR UPDATE OF reversal SKIP LOCKED
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to claim pending refund asset reversals", error))?;
+        let mut completed = 0;
+        for row in rows {
+            let refund = RefundNotifyContext {
+                refund_id: row.try_get("refund_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal refund id is missing")
+                })?,
+                refund_no: row.try_get("refund_no").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal refund number is missing")
+                })?,
+                order_id: row.try_get("order_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal order id is missing")
+                })?,
+                tenant_id: row.try_get("tenant_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal tenant id is missing")
+                })?,
+                organization_id: Some(row.try_get("organization_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal organization id is missing")
+                })?),
+                status: "succeeded".to_owned(),
+                amount: row.try_get("amount").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal amount is missing")
+                })?,
+                business_type: sdkwork_order_service::REFUND_NOTIFY_BUSINESS_REFUND.to_owned(),
+            };
+            let attempt = PaymentNotifyAttemptContext {
+                payment_attempt_id: row.try_get("payment_attempt_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal payment attempt id is missing")
+                })?,
+                out_trade_no: row.try_get("out_trade_no").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal trade number is missing")
+                })?,
+                tenant_id: refund.tenant_id.clone(),
+                organization_id: refund.organization_id.clone(),
+                owner_user_id: row.try_get("owner_user_id").map_err(|_| {
+                    CommerceServiceError::storage("refund reversal owner id is missing")
+                })?,
+                order_id: refund.order_id.clone(),
+            };
+            self.reverse_paid_order_assets(&refund, &attempt).await?;
+            completed += 1;
+        }
+        Ok(completed)
+    }
+
     async fn reserve_refund_reversal(
         &self,
         ctx: &sdkwork_order_service::RefundNotifyContext,
         attempt: &sdkwork_order_service::PaymentNotifyAttemptContext,
         organization_id: &str,
         grant: i128,
-        paid_amount: i128,
         refund_amount: i128,
     ) -> Result<(i128, bool), CommerceServiceError> {
         let mut tx = self
@@ -3459,21 +3569,29 @@ impl PostgresRefundAssetReversalStore {
             .begin()
             .await
             .map_err(|error| store_error("failed to begin refund reversal", error))?;
-        let locked_attempt = sqlx::query(
-            "SELECT id FROM commerce_payment_attempt WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        let locked_order = sqlx::query(
+            "SELECT id FROM commerce_order WHERE tenant_id = $1 AND organization_id = $2 AND id = $3 FOR UPDATE",
         )
         .bind(&attempt.tenant_id)
-        .bind(&attempt.payment_attempt_id)
+        .bind(organization_id)
+        .bind(&attempt.order_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|error| {
-            store_error("failed to lock payment attempt for refund reversal", error)
-        })?;
-        if locked_attempt.is_none() {
-            return Err(CommerceServiceError::not_found(
-                "payment attempt was not found",
-            ));
+        .map_err(|error| store_error("failed to lock order for refund reversal", error))?;
+        if locked_order.is_none() {
+            return Err(CommerceServiceError::not_found("refunded order was not found"));
         }
+        let paid_amount = parse_refund_minor_amount(
+            &sqlx::query_scalar::<_, String>(
+                "SELECT COALESCE(SUM(amount), 0)::TEXT FROM commerce_payment_attempt WHERE tenant_id = $1 AND organization_id = $2 AND order_id = $3 AND status = 'succeeded'",
+            )
+            .bind(&attempt.tenant_id)
+            .bind(organization_id)
+            .bind(&attempt.order_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| store_error("failed to total successful order payments", error))?,
+        )?;
         let inserted = sqlx::query(
             r#"
             INSERT INTO commerce_order_asset_refund_reversal

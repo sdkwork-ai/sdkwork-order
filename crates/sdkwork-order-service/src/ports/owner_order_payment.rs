@@ -4,6 +4,7 @@ pub use sdkwork_payment_service::{
     OWNER_ORDER_PAYMENT_CONFIRMATION_PORT,
 };
 
+pub use sdkwork_contract_service::CommerceServiceErrorKind;
 use sdkwork_contract_service::CommerceServiceError;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,6 +73,21 @@ pub struct OwnerOrderPaymentStateOutcome {
 /// Payment confirms the provider intent/attempt, while Order remains the only
 /// owner allowed to advance `commerce_order` lifecycle state.
 pub trait OwnerOrderPaymentStatePort: Send + Sync {
+    fn fail_promotion_discount_retry<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: Option<&'a str>,
+        _order_id: &'a str,
+        _claim_lease_until: &'a str,
+        _error: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "terminal promotion settlement failure is not configured",
+            ))
+        })
+    }
+
     fn mark_owner_order_payment_succeeded<'a>(
         &'a self,
         attempt: &'a OrderPaymentSettlementAttempt,

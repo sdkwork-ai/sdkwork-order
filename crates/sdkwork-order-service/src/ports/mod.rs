@@ -65,7 +65,7 @@ pub use membership_fulfillment::{
     MEMBERSHIP_PURCHASE_FULFILLMENT_PORT,
 };
 pub use owner_order_payment::{
-    ConfirmOwnerOrderPaymentOutcome, OrderPaymentSettlementAttempt,
+    CommerceServiceErrorKind, ConfirmOwnerOrderPaymentOutcome, OrderPaymentSettlementAttempt,
     OwnerOrderPaymentConfirmationFuture, OwnerOrderPaymentConfirmationPort,
     OwnerOrderPaymentReconciliationPort, OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort,
     PromotionDiscountRetryTask, ReconcileOwnerOrderPaymentOutcome, ReconcileOwnerOrderPaymentRequest,

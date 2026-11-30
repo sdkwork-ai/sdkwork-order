@@ -301,6 +301,7 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
                 ON CONFLICT (tenant_id, organization_id, order_id) DO UPDATE SET
                     attempts = commerce_order_promotion_settlement_retry.attempts + 1,
                     next_attempt_at = NOW(),
+                    status = 'retrying',
                     last_error = LEFT(EXCLUDED.last_error, 1000),
                     updated_at = NOW()
                 "#,
@@ -336,7 +337,7 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
                 WITH due AS (
                     SELECT tenant_id, organization_id, order_id
                     FROM commerce_order_promotion_settlement_retry
-                    WHERE next_attempt_at <= CAST($1 AS TIMESTAMPTZ)
+                    WHERE status = 'retrying' AND next_attempt_at <= CAST($1 AS TIMESTAMPTZ)
                     ORDER BY next_attempt_at, tenant_id, organization_id, order_id
                     LIMIT $2
                     FOR UPDATE SKIP LOCKED
@@ -431,6 +432,38 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
                 .await
                 .map_err(|error| map_sqlx_store_error("failed to complete promotion settlement retry", error))?;
             }
+            Ok(())
+        })
+    }
+
+    fn fail_promotion_discount_retry<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+        claim_lease_until: &'a str,
+        error: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                r#"
+                UPDATE commerce_order_promotion_settlement_retry
+                SET status = 'failed', attempts = attempts + 1,
+                    last_error = LEFT($5, 1000), updated_at = NOW()
+                WHERE tenant_id = $1 AND organization_id = $2 AND order_id = $3
+                  AND status = 'retrying' AND next_attempt_at = CAST($4 AS TIMESTAMPTZ)
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id.unwrap_or("0"))
+            .bind(order_id)
+            .bind(claim_lease_until)
+            .bind(error)
+            .execute(self.pool())
+            .await
+            .map_err(|error| {
+                map_sqlx_store_error("failed to record terminal promotion settlement failure", error)
+            })?;
             Ok(())
         })
     }

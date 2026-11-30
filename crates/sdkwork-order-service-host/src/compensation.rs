@@ -160,6 +160,12 @@ async fn run_compensation_pass(
     // settled/released and their request terminalized from the webhook/
     // compensation outcome, with the same idempotency keys as the
     // synchronous execution path.
+    let asset_reversal = std::sync::Arc::new(
+        sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
+            pool.clone(),
+            account_value_ledger_port.clone(),
+        ),
+    );
     let refund_registry = sdkwork_order_service::refund_notify_handler_registry_with_asset_reversal(
         std::sync::Arc::new(
             sdkwork_order_repository_sqlx::PostgresRefundRequestSettlementStore::new(pool.clone()),
@@ -169,12 +175,7 @@ async fn run_compensation_pass(
         Some(std::sync::Arc::new(PostgresCommerceRechargeStore::new(
             pool.clone(),
         ))),
-        std::sync::Arc::new(
-            sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
-                pool.clone(),
-                account_value_ledger_port.clone(),
-            ),
-        ),
+        asset_reversal.clone(),
     );
     let summary = run_payment_compensation_pass_with_registries(
         pool,
@@ -186,6 +187,19 @@ async fn run_compensation_pass(
     )
     .await
     .map_err(|error| format!("payment compensation pass failed: {error:?}"))?;
+    match asset_reversal.retry_pending_refund_asset_reversals(100).await {
+        Ok(completed) => tracing::info!(
+            target = "order.payment_compensation",
+            completed,
+            "pending refund asset reversals processed"
+        ),
+        Err(error) => tracing::error!(
+            target = "order.payment_compensation",
+            ?error,
+            "pending refund asset reversal retry failed"
+        ),
+    }
+    recover_account_value_credit_intents(&recharge, account_value_ledger_port.as_ref()).await?;
     run_promotion_discount_retries(&orders, promotion_discount_port.as_ref()).await?;
     tracing::info!(
         target = "order.payment_compensation",
@@ -201,6 +215,44 @@ async fn run_compensation_pass(
         errors = summary.errors,
         "payment compensation pass finished"
     );
+    Ok(())
+}
+
+async fn recover_account_value_credit_intents(
+    recharge: &PostgresCommerceRechargeStore,
+    ledger: &dyn sdkwork_order_service::AccountValueLedgerPort,
+) -> Result<(), String> {
+    let now = sdkwork_utils_rust::datetime::now();
+    let stale_before =
+        sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() - 60);
+    let intents = recharge
+        .list_stale_account_value_credit_intents(&stale_before, 100)
+        .await
+        .map_err(|error| format!("failed to list stale account value credits: {error:?}"))?;
+    for (tenant_id, organization_id, owner_user_id, order_id) in intents {
+        let command = sdkwork_order_service::FulfillAccountValueOrderCommand {
+            tenant_id: tenant_id.clone(),
+            organization_id: organization_id.clone(),
+            owner_user_id: owner_user_id.clone(),
+            order_id: order_id.clone(),
+            request_no: format!("recovery:{order_id}"),
+            idempotency_key: format!("recovery:{order_id}"),
+        };
+        if let Err(error) = sdkwork_order_service::fulfill_account_value_order(
+            recharge,
+            ledger,
+            command,
+        )
+        .await
+        {
+            tracing::error!(
+                target = "order.payment_compensation",
+                %order_id,
+                ?error,
+                "account value credit intent recovery failed"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -227,31 +279,48 @@ async fn run_promotion_discount_retries(
                 order_id: task.attempt.order_id.clone(),
             })
             .await;
-        let (next_attempt_at, error) = match result {
-            Ok(_) => (None, None),
+        let (next_attempt_at, error, terminal) = match result {
+            Ok(_) => (None, None, false),
             Err(error) => {
+                let terminal = promotion_settlement_error_is_permanent(error.kind());
                 let delay = 60_i64
                     .saturating_mul(1_i64 << task.attempts.clamp(0, 6))
                     .min(3600);
                 (
-                    Some(sdkwork_utils_rust::datetime::format_unix_timestamp(
-                        now.timestamp() + delay,
-                    )),
+                    (!terminal).then(|| {
+                        sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() + delay)
+                    }),
                     Some(error.message().to_owned()),
+                    terminal,
                 )
             }
         };
-        orders
-            .complete_promotion_discount_retry(
-                &task.attempt.tenant_id,
-                task.attempt.organization_id.as_deref(),
-                &task.attempt.order_id,
-                &task.next_attempt_at,
-                next_attempt_at.as_deref(),
-                error.as_deref(),
-            )
-            .await
-            .map_err(|error| format!("failed to complete promotion settlement retry: {error:?}"))?;
+        if terminal {
+            orders
+                .fail_promotion_discount_retry(
+                    &task.attempt.tenant_id,
+                    task.attempt.organization_id.as_deref(),
+                    &task.attempt.order_id,
+                    &task.next_attempt_at,
+                    error.as_deref().unwrap_or("promotion settlement failed"),
+                )
+                .await
+                .map_err(|error| {
+                    format!("failed to record terminal promotion settlement failure: {error:?}")
+                })?;
+        } else {
+            orders
+                .complete_promotion_discount_retry(
+                    &task.attempt.tenant_id,
+                    task.attempt.organization_id.as_deref(),
+                    &task.attempt.order_id,
+                    &task.next_attempt_at,
+                    next_attempt_at.as_deref(),
+                    error.as_deref(),
+                )
+                .await
+                .map_err(|error| format!("failed to complete promotion settlement retry: {error:?}"))?;
+        }
     }
     Ok(())
 }
@@ -262,6 +331,20 @@ async fn run_promotion_discount_retries(
 /// confirmation never ran — leaving it off by default left those orders
 /// diverging silently. `SDKWORK_ORDER_PAYMENT_COMPENSATION_WORKER_ENABLED=0`
 /// opts a deployment out explicitly.
+fn promotion_settlement_error_is_permanent(
+    kind: &sdkwork_order_service::CommerceServiceErrorKind,
+) -> bool {
+    use sdkwork_order_service::CommerceServiceErrorKind;
+    matches!(
+        kind,
+        CommerceServiceErrorKind::Unauthenticated
+            | CommerceServiceErrorKind::Unauthorized
+            | CommerceServiceErrorKind::NotFound
+            | CommerceServiceErrorKind::Validation
+            | CommerceServiceErrorKind::UnsupportedCapability
+    )
+}
+
 fn worker_enabled_from_env() -> bool {
     match std::env::var("SDKWORK_ORDER_PAYMENT_COMPENSATION_WORKER_ENABLED") {
         Ok(value) => matches!(
@@ -269,6 +352,36 @@ fn worker_enabled_from_env() -> bool {
             "1" | "true" | "yes" | "on"
         ),
         Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod promotion_settlement_retry_tests {
+    use super::promotion_settlement_error_is_permanent;
+    use sdkwork_order_service::CommerceServiceErrorKind;
+
+    #[test]
+    fn classifies_permanent_settlement_errors_by_kind() {
+        for kind in [
+            CommerceServiceErrorKind::Unauthenticated,
+            CommerceServiceErrorKind::Unauthorized,
+            CommerceServiceErrorKind::NotFound,
+            CommerceServiceErrorKind::Validation,
+            CommerceServiceErrorKind::UnsupportedCapability,
+        ] {
+            assert!(promotion_settlement_error_is_permanent(&kind), "{kind:?}");
+        }
+        for kind in [
+            CommerceServiceErrorKind::Transport,
+            CommerceServiceErrorKind::ProviderUnavailable,
+            CommerceServiceErrorKind::Storage,
+            CommerceServiceErrorKind::Unknown,
+            CommerceServiceErrorKind::Conflict,
+            CommerceServiceErrorKind::Locked,
+            CommerceServiceErrorKind::InvalidState,
+        ] {
+            assert!(!promotion_settlement_error_is_permanent(&kind), "{kind:?}");
+        }
     }
 }
 
