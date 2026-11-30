@@ -1486,7 +1486,10 @@ impl PostgresCommerceRechargeStore {
             UPDATE commerce_order
             SET fulfillment_status = 'processing',
                 fulfillment_credit_attempt = GREATEST(fulfillment_credit_attempt, $7) + 1,
-                fulfillment_credit_request_no = id || ':credit:' || (GREATEST(fulfillment_credit_attempt, $7) + 1)::TEXT,
+                fulfillment_credit_request_no = COALESCE(
+                    NULLIF(fulfillment_credit_request_no, ''),
+                    id || ':credit:' || fulfillment_credit_attempt::TEXT
+                ) || ':recovery:' || $6,
                 fulfillment_credit_idempotency_key =
                     (CASE subject
                         WHEN 'token_bank_recharge' THEN 'token-bank-recharge:fulfill:'

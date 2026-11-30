@@ -424,6 +424,15 @@ impl PostgresCommerceOrderStore {
                    o.subject,
                    o.membership_action,
                    o.currency_code AS order_currency_code,
+                   order_total.payable_amount,
+                   order_total.breakdown_currency_code,
+                   (
+                       SELECT COUNT(*)
+                       FROM commerce_order_amount_breakdown total_breakdown
+                       WHERE total_breakdown.tenant_id = o.tenant_id
+                         AND total_breakdown.order_id = o.id
+                         AND total_breakdown.allocation_type = 'order_total'
+                   ) AS order_total_count,
                    (
                        SELECT oi.sku_snapshot_json
                        FROM commerce_order_item oi
@@ -435,8 +444,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_order o
             LEFT JOIN LATERAL (
                 SELECT b.payable_amount::TEXT AS payable_amount,
-                       b.currency_code AS breakdown_currency_code,
-                       COUNT(*) OVER () AS order_total_count
+                       b.currency_code AS breakdown_currency_code
                 FROM commerce_order_amount_breakdown b
                 WHERE b.tenant_id = o.tenant_id
                   AND b.order_id = o.id
@@ -471,14 +479,13 @@ impl PostgresCommerceOrderStore {
             .try_get::<Option<String>, _>("membership_action")
             .ok()
             .flatten();
-        let order_total_count = row
-            .try_get::<Option<i64>, _>("order_total_count")
-            .map_err(|error| {
-                CommerceServiceError::invalid_state(format!(
-                    "membership order total breakdown count is invalid: {error}"
-                ))
-            })?
-            .flatten();
+        let order_total_count =
+            row.try_get::<Option<i64>, _>("order_total_count")
+                .map_err(|error| {
+                    CommerceServiceError::invalid_state(format!(
+                        "membership order total breakdown count is invalid: {error}"
+                    ))
+                })?;
         let payable_amount = row
             .try_get::<Option<String>, _>("payable_amount")
             .ok()

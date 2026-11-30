@@ -106,21 +106,9 @@ async fn applying_discount_reprices_the_order_total_breakdown() {
 
     let settlement = store
         .load_order_payment_settlement_context(TENANT, Some(ORGANIZATION), &order_id)
-        .await;
-    let settlement = match settlement {
-        Ok(settlement) => settlement,
-        Err(error) => {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM commerce_order_amount_breakdown WHERE order_id = $1 AND allocation_type = 'order_total'",
-            )
-            .bind(&order_id)
-            .fetch_one(&pool)
-            .await
-            .expect("count order total breakdown");
-            panic!("{error:?}; order_total_count={count}");
-        }
-    };
-    let settlement = settlement.expect("membership settlement context");
+        .await
+        .expect("load discounted membership settlement")
+        .expect("membership settlement context");
     let membership = settlement
         .membership_purchase
         .expect("membership settlement snapshot");

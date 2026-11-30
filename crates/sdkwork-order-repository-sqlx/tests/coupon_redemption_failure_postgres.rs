@@ -629,7 +629,7 @@ async fn postgres_stale_coupon_recovery_compensates_once_then_redelivers_with_ne
     );
     assert_eq!(
         account_value_transaction_no(&commands[2]),
-        format!("token_bank_grant:{order_id}:request-1:credit:2")
+        format!("token_bank_grant:{order_id}:request-1:recovery:recovery-1")
     );
     assert_eq!(commands[2].fencing_key.as_deref(), Some("recovery-1"));
     assert_eq!(
