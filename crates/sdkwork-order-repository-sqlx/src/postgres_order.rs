@@ -57,7 +57,7 @@ SELECT
     ) AS total_amount,
     COALESCE(
         (
-            SELECT b.discount_amount
+            SELECT CAST(b.discount_amount AS TEXT)
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
               AND b.order_id = o.id
@@ -193,7 +193,7 @@ SELECT
     ) AS total_amount,
     COALESCE(
         (
-            SELECT b.discount_amount
+            SELECT CAST(b.discount_amount AS TEXT)
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
               AND b.order_id = o.id
