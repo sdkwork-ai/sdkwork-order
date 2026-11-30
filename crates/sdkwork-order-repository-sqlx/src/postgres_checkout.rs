@@ -78,7 +78,9 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(normalize_organization_scope(command.organization_id.as_deref()))
+        .bind(normalize_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
         .fetch_optional(&mut *tx)
@@ -127,9 +129,9 @@ impl PostgresCommerceOrderStore {
                 "order amount breakdown was not updated",
             ));
         }
-        tx.commit().await.map_err(|error| {
-            store_error("failed to commit order discount transaction", error)
-        })?;
+        tx.commit()
+            .await
+            .map_err(|error| store_error("failed to commit order discount transaction", error))?;
         Ok(OrderDiscountView {
             order_id: command.order_id,
             original_amount_minor: original_amount.to_string(),

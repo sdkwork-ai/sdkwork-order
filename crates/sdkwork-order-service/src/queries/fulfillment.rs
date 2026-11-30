@@ -158,15 +158,9 @@ mod tests {
 
     #[test]
     fn management_query_defaults_to_the_first_page() {
-        let query = FulfillmentManagementListQuery::new(
-            "t-1",
-            None,
-            Some(" order-1 "),
-            None,
-            None,
-            None,
-        )
-        .expect("valid query");
+        let query =
+            FulfillmentManagementListQuery::new("t-1", None, Some(" order-1 "), None, None, None)
+                .expect("valid query");
         assert_eq!(query.page, 1);
         assert!(query.page_size > 0);
         assert_eq!(query.offset(), 0);

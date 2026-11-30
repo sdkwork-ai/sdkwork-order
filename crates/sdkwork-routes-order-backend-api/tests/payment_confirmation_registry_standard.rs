@@ -55,8 +55,7 @@ impl AccountPointsCreditPort for NoopAccountPointsCreditPort {
 }
 
 fn lazy_pool() -> sqlx::PgPool {
-    sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
-        .expect("lazy pool")
+    sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").expect("lazy pool")
 }
 
 /// The registry seam exists on the confirmation mount, so a deployment can pass

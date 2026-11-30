@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use sdkwork_contract_service::{CommerceMoney, CommercePaymentStatus, CommerceServiceError};
 use sdkwork_order_service::{
-    AccountValueAssetCode, AccountValueCreditCompensationClaim, AccountValueFulfillmentContext,
-    AccountValueFulfillmentStore,
+    AccountValueAssetCode, AccountValueCreditCompensationClaim, AccountValueCreditIntent,
+    AccountValueCreditRecovery, AccountValueFulfillmentContext, AccountValueFulfillmentStore,
     AccountValueOrderSubject, AccountValueRechargePricing, CheckoutStatusQuery,
     CheckoutStatusSnapshot, CouponRedemptionBenefit, CouponSubscriptionPeriod,
     CreatePointsRechargeOrderCommand, CreatePointsRechargeOrderOutcome,
@@ -427,6 +427,10 @@ SELECT
     ) AS target_asset,
     COALESCE(o.status, '') AS order_status,
     COALESCE(o.fulfillment_status, '') AS fulfillment_status,
+    CAST(COALESCE(o.fulfillment_credit_attempt, 0) AS TEXT) AS fulfillment_credit_attempt,
+    o.fulfillment_credit_request_no,
+    o.fulfillment_credit_idempotency_key,
+    o.fulfillment_recovery_fencing_key,
     COALESCE(pi.status, '') AS payment_status,
     COALESCE(pa.status, '') AS payment_attempt_status,
     CAST(COALESCE(
@@ -489,9 +493,32 @@ ORDER BY COALESCE(CAST(pa.created_at AS TEXT), CAST(pi.created_at AS TEXT), CAST
 LIMIT 1
 "#;
 
-/// Failure evidence for a coupon-redemption fulfilment attempt. `failed` stays
-/// outside the `fulfilled|completed` reservation exclusions, so the same order
-/// can be reserved and retried again under the same idempotency key.
+const MARK_ACCOUNT_VALUE_CREDIT_STARTED: &str = r#"
+UPDATE commerce_order
+SET fulfillment_status = 'credit_started',
+    fulfillment_credit_attempt = $6,
+    fulfillment_credit_request_no = $7,
+    fulfillment_credit_idempotency_key = $8,
+    fulfillment_recovery_fencing_key = $9,
+    updated_at = CAST($1 AS TIMESTAMPTZ)
+WHERE tenant_id = CAST($2 AS TEXT)
+  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+  AND owner_user_id = CAST($4 AS TEXT)
+  AND id = CAST($5 AS TEXT)
+  AND LOWER(COALESCE(fulfillment_status, '')) = 'processing'
+  AND (
+      fulfillment_credit_attempt = $6 - 1
+      OR (
+          fulfillment_credit_attempt = $6
+          AND fulfillment_credit_request_no = $7
+          AND fulfillment_credit_idempotency_key = $8
+          AND fulfillment_recovery_fencing_key = $9
+      )
+  )
+"#;
+
+/// Failure evidence for a coupon-redemption fulfilment attempt. Only stages
+/// without an active account-ledger intent may become retryable `failed` rows.
 const MARK_COUPON_REDEMPTION_FULFILLMENT_FAILED: &str = r#"
 UPDATE commerce_order
 SET fulfillment_status = 'failed',
@@ -503,7 +530,9 @@ WHERE tenant_id = CAST($3 AS TEXT)
   AND owner_user_id = CAST($5 AS TEXT)
   AND id = CAST($6 AS TEXT)
   AND subject = 'coupon_recharge'
-  AND LOWER(COALESCE(fulfillment_status, '')) NOT IN ('fulfilled', 'completed')
+  AND LOWER(COALESCE(fulfillment_status, '')) IN (
+      'unfulfilled', 'failed', 'processing_membership_granted'
+  )
 "#;
 
 const LOAD_REUSABLE_RECHARGE_CHECKOUT: &str = r#"
@@ -1209,12 +1238,15 @@ impl PostgresCommerceRechargeStore {
         Ok(())
     }
 
-    /// Persists the failure evidence for a coupon-redemption fulfilment
-    /// attempt that already released its `processing` reservation.
+    /// Persists failure evidence after a coupon attempt releases its reservation.
     ///
-    /// Returns whether an order row was updated. Orders that already reached
-    /// `fulfilled`/`completed` are never rewritten, and a `failed` order stays
-    /// reservable for a later retry.
+    /// Active `credit_started`/`compensating` intents and live `processing`
+    /// reservations are never downgraded, because their remote effect is not
+    /// yet proven absent. A `processing_membership_granted` row remains retryable
+    /// through the membership module's deterministic idempotency key.
+    ///
+    /// Returns whether an order row was updated. Terminal orders are untouched,
+    /// and `failed`/`unfulfilled` rows remain reservable for a later retry.
     pub async fn mark_coupon_redemption_fulfillment_failed(
         &self,
         tenant_id: &str,
@@ -1280,35 +1312,36 @@ impl PostgresCommerceRechargeStore {
     pub async fn mark_account_value_credit_started(
         &self,
         command: &FulfillAccountValueOrderCommand,
-        _context: &AccountValueFulfillmentContext,
+        context: &AccountValueFulfillmentContext,
     ) -> Result<(), CommerceServiceError> {
+        let intent = context.credit_intent.as_ref().ok_or_else(|| {
+            CommerceServiceError::conflict("account value credit intent is missing")
+        })?;
         let organization_id = normalize_organization_scope(command.organization_id.as_deref());
-        let updated = sqlx::query(
-            r#"
-            UPDATE commerce_order
-            SET fulfillment_status = 'credit_started', updated_at = CAST($1 AS TIMESTAMPTZ)
-            WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-              AND owner_user_id = CAST($4 AS TEXT)
-              AND id = CAST($5 AS TEXT)
-              AND LOWER(COALESCE(fulfillment_status, '')) = 'processing'
-            "#,
-        )
-        .bind(current_query_timestamp())
-        .bind(&command.tenant_id)
-        .bind(&organization_id)
-        .bind(&command.owner_user_id)
-        .bind(&command.order_id)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| store_error("failed to persist account value credit intent", error))?;
+        let updated = sqlx::query(MARK_ACCOUNT_VALUE_CREDIT_STARTED)
+            .bind(current_query_timestamp())
+            .bind(&command.tenant_id)
+            .bind(&organization_id)
+            .bind(&command.owner_user_id)
+            .bind(&command.order_id)
+            .bind(intent.attempt)
+            .bind(&intent.request_no)
+            .bind(&intent.idempotency_key)
+            .bind(&intent.fencing_key)
+            .execute(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to persist account value credit intent", error))?;
         if updated.rows_affected() == 0 {
             let current = self
                 .load_account_value_fulfillment_context(command)
                 .await?
-                .ok_or_else(|| CommerceServiceError::not_found("account value order was not found"))?;
-            if current.fulfillment_status != "credit_started"
-                && current.fulfillment_status != "processing_membership_granted"
+                .ok_or_else(|| {
+                    CommerceServiceError::not_found("account value order was not found")
+                })?;
+            if !(matches!(
+                current.fulfillment_status.as_str(),
+                "credit_started" | "processing" | "processing_membership_granted"
+            )) || current.credit_intent.as_ref() != Some(intent)
             {
                 return Err(CommerceServiceError::conflict(
                     "account value credit intent could not be persisted",
@@ -1329,9 +1362,9 @@ impl PostgresCommerceRechargeStore {
                    owner_user_id, id AS order_id
             FROM commerce_order
             WHERE LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
-              AND subject IN ('points_recharge', 'token_bank_recharge',
+              AND subject IN ('token_bank_recharge',
                               'token_bank_plan_purchase', 'token_bank_plan_renewal',
-                              'account_recharge_package')
+                              'account_recharge_package', 'coupon_recharge')
               AND updated_at < CAST($1 AS TIMESTAMPTZ)
             ORDER BY updated_at, id
             LIMIT $2
@@ -1368,27 +1401,63 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: &FulfillAccountValueOrderCommand,
         _context: &AccountValueFulfillmentContext,
+        recovery: Option<&AccountValueCreditRecovery>,
     ) -> Result<AccountValueCreditCompensationClaim, CommerceServiceError> {
         let organization_id = normalize_organization_scope(command.organization_id.as_deref());
-        let updated = sqlx::query(
-            r#"
-            UPDATE commerce_order
-            SET fulfillment_status = 'compensating', updated_at = CAST($1 AS TIMESTAMPTZ)
-            WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-              AND owner_user_id = CAST($4 AS TEXT)
-              AND id = CAST($5 AS TEXT)
-              AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
-            "#,
-        )
-        .bind(current_query_timestamp())
-        .bind(&command.tenant_id)
-        .bind(&organization_id)
-        .bind(&command.owner_user_id)
-        .bind(&command.order_id)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| store_error("failed to claim account value compensation", error))?;
+        let updated = if let Some(recovery) = recovery {
+            sqlx::query(
+                r#"
+                UPDATE commerce_order
+                SET fulfillment_status = 'compensating',
+                    fulfillment_recovery_fencing_key = $7,
+                    updated_at = CAST($1 AS TIMESTAMPTZ)
+                WHERE tenant_id = CAST($2 AS TEXT)
+                  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+                  AND owner_user_id = CAST($4 AS TEXT)
+                  AND id = CAST($5 AS TEXT)
+                  AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
+                  AND updated_at < CAST($6 AS TIMESTAMPTZ)
+                "#,
+            )
+            .bind(current_query_timestamp())
+            .bind(&command.tenant_id)
+            .bind(&organization_id)
+            .bind(&command.owner_user_id)
+            .bind(&command.order_id)
+            .bind(&recovery.stale_before)
+            .bind(&recovery.fencing_key)
+            .execute(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to claim stale account value compensation", error))?
+        } else {
+            sqlx::query(
+                r#"
+                UPDATE commerce_order
+                SET fulfillment_status = 'compensating', updated_at = CAST($1 AS TIMESTAMPTZ)
+                WHERE tenant_id = CAST($2 AS TEXT)
+                  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+                  AND owner_user_id = CAST($4 AS TEXT)
+                  AND id = CAST($5 AS TEXT)
+                  AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
+                  AND fulfillment_recovery_fencing_key = $6
+                "#,
+            )
+            .bind(current_query_timestamp())
+            .bind(&command.tenant_id)
+            .bind(&organization_id)
+            .bind(&command.owner_user_id)
+            .bind(&command.order_id)
+            .bind(
+                _context
+                    .credit_intent
+                    .as_ref()
+                    .map(|intent| intent.fencing_key.as_str())
+                    .unwrap_or_default(),
+            )
+            .execute(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to claim account value compensation", error))?
+        };
         if updated.rows_affected() == 1 {
             return Ok(AccountValueCreditCompensationClaim::Claimed);
         }
@@ -1406,18 +1475,37 @@ impl PostgresCommerceRechargeStore {
     pub async fn mark_account_value_credit_compensated(
         &self,
         command: &FulfillAccountValueOrderCommand,
-        _context: &AccountValueFulfillmentContext,
-    ) -> Result<(), CommerceServiceError> {
+        context: &AccountValueFulfillmentContext,
+    ) -> Result<AccountValueFulfillmentContext, CommerceServiceError> {
+        let intent = context.credit_intent.as_ref().ok_or_else(|| {
+            CommerceServiceError::conflict("account value credit intent is missing")
+        })?;
         let organization_id = normalize_organization_scope(command.organization_id.as_deref());
-        let updated = sqlx::query(
+        let row = sqlx::query(
             r#"
             UPDATE commerce_order
-            SET fulfillment_status = 'failed', updated_at = CAST($1 AS TIMESTAMPTZ)
+            SET fulfillment_status = 'processing',
+                fulfillment_credit_attempt = GREATEST(fulfillment_credit_attempt, $7) + 1,
+                fulfillment_credit_request_no = id || ':credit:' || (GREATEST(fulfillment_credit_attempt, $7) + 1)::TEXT,
+                fulfillment_credit_idempotency_key =
+                    (CASE subject
+                        WHEN 'token_bank_recharge' THEN 'token-bank-recharge:fulfill:'
+                        WHEN 'token_bank_plan_purchase' THEN 'token-bank-plan:purchase:'
+                        WHEN 'token_bank_plan_renewal' THEN 'token-bank-plan:renewal:'
+                        WHEN 'account_recharge_package' THEN 'account-package:fulfill:'
+                        WHEN 'coupon_recharge' THEN 'coupon-recharge:fulfill:'
+                    END) || id || ':credit:' || (GREATEST(fulfillment_credit_attempt, $7) + 1)::TEXT,
+                fulfillment_recovery_fencing_key = $6,
+                updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
               AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND LOWER(COALESCE(fulfillment_status, '')) = 'compensating'
+              AND fulfillment_recovery_fencing_key = $6
+            RETURNING fulfillment_credit_attempt,
+                      fulfillment_credit_request_no,
+                      fulfillment_credit_idempotency_key
             "#,
         )
         .bind(current_query_timestamp())
@@ -1425,15 +1513,25 @@ impl PostgresCommerceRechargeStore {
         .bind(&organization_id)
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
-        .execute(&self.pool)
+        .bind(&intent.fencing_key)
+        .bind(intent.attempt)
+        .fetch_optional(&self.pool)
         .await
         .map_err(|error| store_error("failed to persist account value compensation", error))?;
-        if updated.rows_affected() != 1 {
+        let Some(row) = row else {
             return Err(CommerceServiceError::conflict(
                 "account value compensation completion could not be recorded",
             ));
-        }
-        Ok(())
+        };
+        let mut recovered_context = context.clone();
+        recovered_context.fulfillment_status = "processing".to_owned();
+        recovered_context.credit_intent = Some(AccountValueCreditIntent {
+            attempt: required_non_negative_integer_cell(&row, "fulfillment_credit_attempt")?,
+            request_no: string_cell(&row, "fulfillment_credit_request_no"),
+            idempotency_key: string_cell(&row, "fulfillment_credit_idempotency_key"),
+            fencing_key: intent.fencing_key.clone(),
+        });
+        Ok(recovered_context)
     }
 
     pub async fn mark_coupon_subscription_remote_fulfilled(
@@ -1608,6 +1706,9 @@ impl PostgresCommerceRechargeStore {
         if context.already_fulfilled() {
             return Ok(FulfillAccountValueOrderOutcome::replayed(context));
         }
+        let intent = context.credit_intent.as_ref().ok_or_else(|| {
+            CommerceServiceError::conflict("account value credit intent is missing")
+        })?;
 
         let now = current_query_timestamp();
         let organization_id = normalize_organization_scope(command.organization_id.as_deref());
@@ -1642,6 +1743,10 @@ impl PostgresCommerceRechargeStore {
               AND LOWER(COALESCE(fulfillment_status, '')) IN (
                   'processing', 'credit_started', 'processing_membership_granted'
               )
+              AND fulfillment_credit_attempt = $6
+              AND fulfillment_credit_request_no = $7
+              AND fulfillment_credit_idempotency_key = $8
+              AND fulfillment_recovery_fencing_key = $9
             "#,
         )
         .bind(&now)
@@ -1649,6 +1754,10 @@ impl PostgresCommerceRechargeStore {
         .bind(&organization_id)
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
+        .bind(intent.attempt)
+        .bind(&intent.request_no)
+        .bind(&intent.idempotency_key)
+        .bind(&intent.fencing_key)
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to mark account value order fulfilled", error))?;
@@ -3043,7 +3152,24 @@ fn map_account_value_fulfillment_context(
         asset_unit_code: string_cell(row, "asset_unit_code"),
         coupon_code: optional_string_cell(row, "coupon_code"),
         coupon_benefit: parse_coupon_benefit_snapshot(&string_cell(row, "coupon_snapshot_json"))?,
+        credit_intent: map_account_value_credit_intent(row)?,
     })
+}
+
+fn map_account_value_credit_intent(
+    row: &sqlx::postgres::PgRow,
+) -> Result<Option<AccountValueCreditIntent>, CommerceServiceError> {
+    let Some(idempotency_key) = optional_string_cell(row, "fulfillment_credit_idempotency_key")
+    else {
+        return Ok(None);
+    };
+    Ok(Some(AccountValueCreditIntent {
+        attempt: required_non_negative_integer_cell(row, "fulfillment_credit_attempt")?,
+        request_no: optional_string_cell(row, "fulfillment_credit_request_no").unwrap_or_default(),
+        idempotency_key,
+        fencing_key: optional_string_cell(row, "fulfillment_recovery_fencing_key")
+            .unwrap_or_default(),
+    }))
 }
 
 fn parse_coupon_benefit_snapshot(
@@ -3233,13 +3359,12 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
-    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<
-        'a,
-        AccountValueCreditCompensationClaim,
-    > {
+        recovery: Option<&'a AccountValueCreditRecovery>,
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim>
+    {
         Box::pin(async move {
             PostgresCommerceRechargeStore::claim_account_value_credit_compensation(
-                self, command, context,
+                self, command, context, recovery,
             )
             .await
         })
@@ -3249,7 +3374,8 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
-    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, ()> {
+    ) -> sdkwork_order_service::AccountValueFulfillmentFuture<'a, AccountValueFulfillmentContext>
+    {
         Box::pin(async move {
             PostgresCommerceRechargeStore::mark_account_value_credit_compensated(
                 self, command, context,
@@ -3315,11 +3441,12 @@ impl AccountValueFulfillmentStore for PostgresCommerceRechargeStore {
 }
 
 /// PostgreSQL adapter for refund reversal of paid points, cash, Token Bank and
-/// coupon asset grants. Membership subscriptions fail loudly: the membership
-/// domain currently exposes no revoke/compensation command.
+/// membership entitlement grants.
 pub struct PostgresRefundAssetReversalStore {
     pool: PgPool,
     ledger: std::sync::Arc<dyn sdkwork_order_service::AccountValueLedgerPort>,
+    membership_refund:
+        Option<std::sync::Arc<dyn sdkwork_order_service::MembershipPurchaseRefundPort>>,
 }
 
 impl PostgresRefundAssetReversalStore {
@@ -3327,7 +3454,23 @@ impl PostgresRefundAssetReversalStore {
         pool: PgPool,
         ledger: std::sync::Arc<dyn sdkwork_order_service::AccountValueLedgerPort>,
     ) -> Self {
-        Self { pool, ledger }
+        Self {
+            pool,
+            ledger,
+            membership_refund: None,
+        }
+    }
+
+    pub fn with_membership_refund(
+        pool: PgPool,
+        ledger: std::sync::Arc<dyn sdkwork_order_service::AccountValueLedgerPort>,
+        membership_refund: std::sync::Arc<dyn sdkwork_order_service::MembershipPurchaseRefundPort>,
+    ) -> Self {
+        Self {
+            pool,
+            ledger,
+            membership_refund: Some(membership_refund),
+        }
     }
 }
 
@@ -3372,9 +3515,88 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
                 .try_get::<String, _>("fulfillment_status")
                 .unwrap_or_default();
             if matches!(subject.as_str(), "membership" | "subscription") {
-                return Err(CommerceServiceError::unsupported_capability(
-                    "membership refund reversal requires a membership-domain revoke/compensation command",
-                ));
+                let membership_refund = self.membership_refund.as_ref().ok_or_else(|| {
+                    CommerceServiceError::unsupported_capability(
+                        "membership refund compensation port is not configured",
+                    )
+                })?;
+                let orders = crate::PostgresCommerceOrderStore::new(self.pool.clone());
+                let context = orders
+                    .load_order_payment_settlement_context(
+                        &attempt.tenant_id,
+                        attempt.organization_id.as_deref(),
+                        &attempt.order_id,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        CommerceServiceError::not_found("refunded membership order was not found")
+                    })?;
+                let snapshot = context.membership_purchase.ok_or_else(|| {
+                    CommerceServiceError::invalid_state(
+                        "membership refund requires the paid order settlement snapshot",
+                    )
+                })?;
+                let refund_amount = parse_refund_minor_amount(&ctx.amount)?;
+                if refund_amount <= 0 {
+                    return Err(CommerceServiceError::validation(
+                        "refund amount must be positive",
+                    ));
+                }
+                if refund_amount != i128::from(snapshot.paid_amount) {
+                    return Err(CommerceServiceError::conflict(
+                        "membership refund must equal the discounted paid order amount",
+                    ));
+                }
+                let (_, already_applied) = self
+                    .reserve_refund_reversal(
+                        ctx,
+                        attempt,
+                        &organization_id,
+                        i128::from(snapshot.paid_amount),
+                        refund_amount,
+                    )
+                    .await?;
+                if already_applied {
+                    return Ok(());
+                }
+                let outcome = membership_refund
+                    .compensate_paid_purchase(
+                        sdkwork_order_service::MembershipPurchaseRefundCommand {
+                            subject: sdkwork_order_service::MembershipPurchaseRefundSubject {
+                                tenant_id: attempt.tenant_id.clone(),
+                                organization_id: attempt.organization_id.clone(),
+                                owner_user_id: attempt.owner_user_id.clone(),
+                            },
+                            refund_id: ctx.refund_id.clone(),
+                            refund_no: ctx.refund_no.clone(),
+                            order_id: attempt.order_id.clone(),
+                            amount: snapshot.paid_amount,
+                            currency_code: snapshot.currency_code,
+                            request_no: ctx.refund_no.clone(),
+                            idempotency_key: format!("membership-refund:{}", ctx.refund_id),
+                        },
+                    )
+                    .await?;
+                if !outcome.accepted {
+                    return Err(CommerceServiceError::invalid_state(
+                        "membership refund compensation was not accepted",
+                    ));
+                }
+                let applied = sqlx::query(
+                    "UPDATE commerce_order_asset_refund_reversal SET status = 'applied', applied_at = NOW() WHERE refund_id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'pending'",
+                )
+                .bind(&ctx.refund_id)
+                .bind(&attempt.tenant_id)
+                .bind(&organization_id)
+                .execute(&self.pool)
+                .await
+                .map_err(|error| store_error("failed to mark membership refund reversal applied", error))?;
+                if applied.rows_affected() != 1 {
+                    return Err(CommerceServiceError::conflict(
+                        "membership refund reversal state changed during settlement",
+                    ));
+                }
+                return Ok(());
             }
             if !matches!(fulfillment_status.as_str(), "fulfilled" | "completed") {
                 return Err(CommerceServiceError::conflict(
@@ -3957,6 +4179,28 @@ mod tests {
     }
 
     #[test]
+    fn postgres_account_value_credit_started_accepts_only_next_or_identical_intent() {
+        let statement = MARK_ACCOUNT_VALUE_CREDIT_STARTED
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        assert!(statement.contains("fulfillment_credit_attempt = $6 - 1"));
+        assert!(statement.contains("fulfillment_credit_attempt = $6"));
+        for field in [
+            "fulfillment_credit_request_no = $7",
+            "fulfillment_credit_idempotency_key = $8",
+            "fulfillment_recovery_fencing_key = $9",
+        ] {
+            assert!(
+                statement.contains(field),
+                "same-intent retry must match {field}"
+            );
+        }
+        assert!(statement.contains("LOWER(COALESCE(fulfillment_status, '')) = 'processing'"));
+    }
+
+    #[test]
     fn postgres_coupon_fulfillment_failure_marker_sets_evidence_and_stays_retryable() {
         let statement = MARK_COUPON_REDEMPTION_FULFILLMENT_FAILED
             .split_whitespace()
@@ -3979,12 +4223,15 @@ mod tests {
                 "failure marker must stay scoped by {scope}"
             );
         }
-        assert!(statement
-            .contains("LOWER(COALESCE(fulfillment_status, '')) NOT IN ('fulfilled', 'completed')"));
         assert!(
-            !statement.contains("'processing'"),
-            "a failed order must stay reservable so the same idempotency key can retry"
+            statement.contains("IN ( 'unfulfilled', 'failed', 'processing_membership_granted' )")
         );
+        for protected_state in ["'processing'", "'credit_started'", "'compensating'"] {
+            assert!(
+                !statement.contains(protected_state),
+                "failure marker must not downgrade {protected_state}"
+            );
+        }
     }
 
     #[test]
@@ -4011,5 +4258,16 @@ mod tests {
             assert!(statement.contains(state), "commit must allow {state}");
         }
         assert!(!statement.contains("'compensating'"));
+        for field in [
+            "fulfillment_credit_attempt = $6",
+            "fulfillment_credit_request_no = $7",
+            "fulfillment_credit_idempotency_key = $8",
+            "fulfillment_recovery_fencing_key = $9",
+        ] {
+            assert!(
+                statement.contains(field),
+                "commit must match the persisted credit intent field {field}"
+            );
+        }
     }
 }

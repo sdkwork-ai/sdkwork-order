@@ -63,6 +63,10 @@ pub struct PaymentNotifyIngestOutcome {
 pub struct PaymentNotifyOrderContext {
     pub subject: String,
     pub membership_purchase: Option<MembershipPurchaseSettlementSnapshot>,
+    /// Membership 订单的权威实付金额（最小货币单位）；其他 subject 可为空。
+    pub paid_amount: Option<i64>,
+    /// Membership 订单的权威实付币种；其他 subject 可为空。
+    pub currency_code: Option<String>,
 }
 
 pub type PaymentNotifyVerifyFuture<'a> =

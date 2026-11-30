@@ -259,8 +259,14 @@ impl PostgresCommerceAppTemplateOrderStore {
         );
         let method_key = normalize_method_key(&command.method);
 
-        if let Some(stored) =
-            load_order_in_tx(&mut tx, &command, Some(&command.idempotency_key), None, cashier_base_url.as_deref()).await?
+        if let Some(stored) = load_order_in_tx(
+            &mut tx,
+            &command,
+            Some(&command.idempotency_key),
+            None,
+            cashier_base_url.as_deref(),
+        )
+        .await?
         {
             ensure_app_template_request_fingerprint_matches(
                 stored.request_fingerprint.as_deref().unwrap_or_default(),
@@ -274,8 +280,13 @@ impl PostgresCommerceAppTemplateOrderStore {
 
         // The buyer already owns the listing: answer with the settled order
         // instead of selling the same template twice.
-        if let Some(stored) =
-            load_settled_order_in_tx(&mut tx, &command, &template.uuid, cashier_base_url.as_deref()).await?
+        if let Some(stored) = load_settled_order_in_tx(
+            &mut tx,
+            &command,
+            &template.uuid,
+            cashier_base_url.as_deref(),
+        )
+        .await?
         {
             tx.commit()
                 .await
@@ -284,8 +295,14 @@ impl PostgresCommerceAppTemplateOrderStore {
         }
 
         expire_stale_app_template_orders(&mut tx, &command, &purchase_intent_key).await?;
-        if let Some(stored) =
-            load_order_in_tx(&mut tx, &command, None, Some(&purchase_intent_key), cashier_base_url.as_deref()).await?
+        if let Some(stored) = load_order_in_tx(
+            &mut tx,
+            &command,
+            None,
+            Some(&purchase_intent_key),
+            cashier_base_url.as_deref(),
+        )
+        .await?
         {
             tx.commit().await.map_err(|error| {
                 store_error("failed to commit reusable app template order", error)
@@ -303,8 +320,14 @@ impl PostgresCommerceAppTemplateOrderStore {
         )
         .await?;
         if !inserted {
-            if let Some(stored) =
-                load_order_in_tx(&mut tx, &command, Some(&command.idempotency_key), None, cashier_base_url.as_deref()).await?
+            if let Some(stored) = load_order_in_tx(
+                &mut tx,
+                &command,
+                Some(&command.idempotency_key),
+                None,
+                cashier_base_url.as_deref(),
+            )
+            .await?
             {
                 ensure_app_template_request_fingerprint_matches(
                     stored.request_fingerprint.as_deref().unwrap_or_default(),
@@ -315,8 +338,14 @@ impl PostgresCommerceAppTemplateOrderStore {
                     .map_err(|error| store_error("failed to commit concurrent replay", error))?;
                 return Ok(stored.value);
             }
-            if let Some(stored) =
-                load_order_in_tx(&mut tx, &command, None, Some(&purchase_intent_key), cashier_base_url.as_deref()).await?
+            if let Some(stored) = load_order_in_tx(
+                &mut tx,
+                &command,
+                None,
+                Some(&purchase_intent_key),
+                cashier_base_url.as_deref(),
+            )
+            .await?
             {
                 tx.commit().await.map_err(|error| {
                     store_error("failed to commit concurrent app template reuse", error)
@@ -752,11 +781,7 @@ fn build_outcome(
         payment_method,
         status,
         reused,
-        &app_template_cashier_url(
-            &command.order_id,
-            &command.out_trade_no,
-            cashier_base_url,
-        ),
+        &app_template_cashier_url(&command.order_id, &command.out_trade_no, cashier_base_url),
     )
 }
 
@@ -945,8 +970,7 @@ mod tests {
     #[test]
     fn the_scaffold_catalog_is_the_primary_listing_source() {
         assert!(LOAD_SCAFFOLD_TEMPLATE.contains("FROM deploy_application_scaffold t"));
-        assert!(LOAD_SCAFFOLD_TEMPLATE
-            .contains("deploy_application_scaffold_version v"));
+        assert!(LOAD_SCAFFOLD_TEMPLATE.contains("deploy_application_scaffold_version v"));
         assert!(LOAD_SCAFFOLD_TEMPLATE.contains("v.status = 'PUBLISHED'"));
         assert!(LOAD_SCAFFOLD_TEMPLATE.contains("t.deleted_at IS NULL"));
     }

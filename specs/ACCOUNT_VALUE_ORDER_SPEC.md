@@ -252,6 +252,15 @@ Canonical idempotency scopes:
 
 Request hashes must include tenant, organization, owner, subject, target asset, amount, currency, original order reference when present, coupon code when present, package or plan code when present, and client request number.
 
+### Account fulfillment fence and stale recovery
+
+- Every durable Account credit intent carries `attempt`, `request_no`, `idempotency_key`, and `fencing_key`. Credit sends the paired `fencingKey` and `fenceResourceId=orderId` to Account.
+- Account `transactionNo` is `business_type:resource_id:request_no`. Replaying one request is stable; a new credit attempt must use a new request number so journal and ledger unique business numbers cannot collide.
+- Fenced debit/reversal compensation calls Account's fulfillment-fence compensation operation with the old intent's `fencingKey` and `compensatesIdempotencyKey=old intent idempotency_key`; it never sends compensation through an adjustment endpoint.
+- Ordinary post-credit local-commit compensation keeps `<old intent request/idempotency>:compensate` and has no `supersededByFencingKey`.
+- Explicit stale recovery adds `:recover:<recovery fencing_key>` to both compensation request and idempotency identity and sets `supersededByFencingKey`. This distinct identity prevents Account's global idempotency hash conflict when the same old fence is later compensated with a different supersede owner.
+- HTTP and in-process store adapters share the exact JSON body builders; the store hashes that same canonical body. Accepted fence compensation may have no compensation ledger entry when the original credit has not arrived.
+
 ## 9. API And SDK Rules
 
 - App users create account value orders through order app-api resources such as `recharges.*`, `orders.refundRequests.*`, and `withdrawals.requests.*`.

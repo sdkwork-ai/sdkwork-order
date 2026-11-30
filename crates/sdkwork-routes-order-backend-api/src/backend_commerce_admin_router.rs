@@ -14,21 +14,21 @@ use sdkwork_order_service::{
     execute_account_value_request_review, physical_inventory_release_idempotency_key,
     AccountValueAssetCode, AccountValueCatalogListQuery, AccountValueLedgerPort,
     AccountValueOrderSubject, AccountValuePackageItem, AccountValuePackageListPage,
-    AccountValueRequestListPage, AccountValueRequestListQuery, AccountValueRequestReviewAction,
-    AccountValueRequestDetailQuery, AccountValueRequestView, AfterSalesManagementDetailQuery, AfterSalesManagementListQuery,
-    AfterSalesRequestView, CarrierListQuery, CarrierPage, CarrierView, CreateCarrierCommand,
-    CreateOrderRefundRequestCommand,
-    CreateShipmentCommand, CreateShipmentPackageCommand, CreateShipmentTrackingEventCommand,
-    FulfillmentListPage, FulfillmentManagementListQuery, FulfillmentView,
-    MarkShipmentShippedCommand, NoopAccountValueLedgerPort, NoopPaymentPayoutExecutorPort,
-    NoopPaymentRefundExecutorPort, OrderOwnerDetailQuery,
-    PaymentPayoutExecutorPort, PaymentRefundExecutorPort, PhysicalInventoryReservationPort,
-    ReleasePhysicalOrderInventoryRequest, RetireAccountValuePackageCommand,
-    RetireTokenBankPlanCommand, ReviewAccountValueRequestCommand, ReviewAfterSalesRequestCommand,
-    ShipmentManagementDetailQuery, ShipmentManagementListQuery, ShipmentPackageManagementListQuery,
-    ShipmentPackageView, ShipmentTrackingEventManagementListQuery, ShipmentTrackingEventPage,
-    ShipmentTrackingEventView, ShipmentView, TokenBankPlanItem, TokenBankPlanListPage,
-    TokenBankPlanPeriod, UnavailablePhysicalInventoryReservationPort, UpdateCarrierCommand,
+    AccountValueRequestDetailQuery, AccountValueRequestListPage, AccountValueRequestListQuery,
+    AccountValueRequestReviewAction, AccountValueRequestView, AfterSalesManagementDetailQuery,
+    AfterSalesManagementListQuery, AfterSalesRequestView, CarrierListQuery, CarrierPage,
+    CarrierView, CreateCarrierCommand, CreateOrderRefundRequestCommand, CreateShipmentCommand,
+    CreateShipmentPackageCommand, CreateShipmentTrackingEventCommand, FulfillmentListPage,
+    FulfillmentManagementListQuery, FulfillmentView, MarkShipmentShippedCommand,
+    NoopAccountValueLedgerPort, NoopPaymentPayoutExecutorPort, NoopPaymentRefundExecutorPort,
+    OrderOwnerDetailQuery, PaymentPayoutExecutorPort, PaymentRefundExecutorPort,
+    PhysicalInventoryReservationPort, ReleasePhysicalOrderInventoryRequest,
+    RetireAccountValuePackageCommand, RetireTokenBankPlanCommand, ReviewAccountValueRequestCommand,
+    ReviewAfterSalesRequestCommand, ShipmentManagementDetailQuery, ShipmentManagementListQuery,
+    ShipmentPackageManagementListQuery, ShipmentPackageView,
+    ShipmentTrackingEventManagementListQuery, ShipmentTrackingEventPage, ShipmentTrackingEventView,
+    ShipmentView, TokenBankPlanItem, TokenBankPlanListPage, TokenBankPlanPeriod,
+    UnavailablePhysicalInventoryReservationPort, UpdateCarrierCommand,
     UpdateShipmentPackageCommand, UpsertAccountValuePackageCommand, UpsertTokenBankPlanCommand,
 };
 use sdkwork_web_core::WebRequestContext;
@@ -120,7 +120,8 @@ struct FulfillmentResponse {
 
 #[derive(Debug, Deserialize)]
 struct PackageListParams {
-    page: Option<i64>,    page_size: Option<i64>,
+    page: Option<i64>,
+    page_size: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -535,7 +536,9 @@ impl BackendCommerceAdminStore {
     ) -> Result<ShipmentTrackingEventView, CommerceServiceError> {
         match self {
             Self::Postgres { orders, .. } => {
-                orders.create_management_shipment_tracking_event(command).await
+                orders
+                    .create_management_shipment_tracking_event(command)
+                    .await
             }
         }
     }
@@ -818,7 +821,8 @@ fn build_backend_commerce_admin_router(
         )
         .route(
             "/backend/v3/api/shipments/{shipmentId}/tracking_events",
-            get(list_management_shipment_tracking_events).post(create_management_shipment_tracking_event),
+            get(list_management_shipment_tracking_events)
+                .post(create_management_shipment_tracking_event),
         )
         .route(
             "/backend/v3/api/carriers",
@@ -1733,7 +1737,12 @@ fn after_sales_refund_requested(request: &AfterSalesRequestView, review_action: 
             request.status.trim().to_ascii_lowercase().as_str(),
             "approved" | "completed"
         );
-    if !approved || !request.after_sales_type.to_ascii_lowercase().contains("refund") {
+    if !approved
+        || !request
+            .after_sales_type
+            .to_ascii_lowercase()
+            .contains("refund")
+    {
         return false;
     }
     let amount = request
@@ -2288,11 +2297,11 @@ async fn mark_management_shipment_shipped(
     };
     // The write contract requires an idempotency key even though the underlying
     // advance is naturally idempotent; a retry must not be treated as a new command.
-    if let Err(response) = resolve_required_backend_write_command_headers(
-        ctx,
-        &headers,
-        |idempotency_key| format!("shipment-shipped-{idempotency_key}"),
-    ) {
+    if let Err(response) =
+        resolve_required_backend_write_command_headers(ctx, &headers, |idempotency_key| {
+            format!("shipment-shipped-{idempotency_key}")
+        })
+    {
         return *response;
     }
     let command = match MarkShipmentShippedCommand::new(

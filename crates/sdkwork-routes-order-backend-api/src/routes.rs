@@ -43,20 +43,18 @@ pub fn build_order_backend_business_router(host: Arc<OrderServiceHost>) -> Route
             payment_payout_executor_port.clone(),
             host.physical_inventory_reservation_port(),
         ))
-        .merge(
-            payment_confirmation_router_with_postgres_pool_and_ports(
-                pool.clone(),
-                credit_port,
-                account_value_ledger_port,
-                coupon_redemption_port,
-                membership_port,
-                app_template_port,
-                reconciliation_port,
-                physical_goods_port,
-                virtual_goods_port,
-                None,
-            ),
-        )
+        .merge(payment_confirmation_router_with_postgres_pool_and_ports(
+            pool.clone(),
+            credit_port,
+            account_value_ledger_port,
+            coupon_redemption_port,
+            membership_port,
+            app_template_port,
+            reconciliation_port,
+            physical_goods_port,
+            virtual_goods_port,
+            None,
+        ))
 }
 
 pub async fn build_order_backend_router_with_framework(host: Arc<OrderServiceHost>) -> Router {

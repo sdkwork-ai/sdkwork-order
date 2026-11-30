@@ -1,7 +1,7 @@
 use sdkwork_account_repository_sqlx::{hold_request_hash, PostgresCommerceAccountStore};
 use sdkwork_account_service::{
-    AppendLedgerEntryCommand, CreateAccountHoldCommand, HoldMutationOutcome,
-    ReleaseAccountHoldCommand, SettleAccountHoldCommand,
+    AppendLedgerEntryCommand, CompensateLedgerFenceCommand, CreateAccountHoldCommand,
+    HoldMutationOutcome, ReleaseAccountHoldCommand, SettleAccountHoldCommand,
 };
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceMoney, CommerceRequestHash,
@@ -9,13 +9,17 @@ use sdkwork_contract_service::{
 };
 use sdkwork_database_sqlx::DatabasePool;
 use sdkwork_order_service::{
-    AccountPointsCreditFuture, AccountPointsCreditPort, AccountValueAssetCode, AccountValueFuture,
-    AccountValueLedgerCommand, AccountValueLedgerOperation, AccountValueLedgerOutcome,
-    AccountValueLedgerPort, PointsRechargeCreditOutcome, PointsRechargeCreditRequest,
-    POINTS_RECHARGE_LEDGER_BUSINESS_TYPE,
+    account_value_transaction_no, AccountPointsCreditFuture, AccountPointsCreditPort,
+    AccountValueAssetCode, AccountValueFuture, AccountValueLedgerCommand,
+    AccountValueLedgerOperation, AccountValueLedgerOutcome, AccountValueLedgerPort,
+    PointsRechargeCreditOutcome, PointsRechargeCreditRequest, POINTS_RECHARGE_LEDGER_BUSINESS_TYPE,
 };
 use sdkwork_utils_rust::sha256_hash;
 use sqlx::PgPool;
+
+use crate::wire::{
+    account_value_adjustment_body, is_fenced_credit_compensation, ledger_fence_compensation_body,
+};
 
 enum StoreKind {
     Postgres(PostgresCommerceAccountStore),
@@ -76,9 +80,25 @@ impl AccountValueLedgerPort for StoreAccountPointsCreditAdapter {
     ) -> AccountValueFuture<'a, AccountValueLedgerOutcome> {
         Box::pin(async move {
             match command.operation {
-                AccountValueLedgerOperation::Credit
-                | AccountValueLedgerOperation::Debit
-                | AccountValueLedgerOperation::Reversal => {
+                AccountValueLedgerOperation::Credit => {
+                    if command.compensation_of_idempotency_key.is_some() {
+                        return Err(CommerceServiceError::validation(
+                            "credit commands cannot carry credit compensation metadata",
+                        ));
+                    }
+                    self.append_account_value_adjustment(command).await
+                }
+                AccountValueLedgerOperation::Debit | AccountValueLedgerOperation::Reversal
+                    if is_fenced_credit_compensation(&command) =>
+                {
+                    self.compensate_account_value_fence(command).await
+                }
+                AccountValueLedgerOperation::Debit | AccountValueLedgerOperation::Reversal => {
+                    if command.fencing_key.is_some() {
+                        return Err(CommerceServiceError::validation(
+                            "fenced debit/reversal requires credit compensation metadata",
+                        ));
+                    }
                     self.append_account_value_adjustment(command).await
                 }
                 AccountValueLedgerOperation::Hold => self.create_account_value_hold(command).await,
@@ -134,9 +154,9 @@ impl StoreAccountPointsCreditAdapter {
         &self,
         command: AccountValueLedgerCommand,
     ) -> Result<AccountValueLedgerOutcome, CommerceServiceError> {
+        let request_hash = account_value_request_hash(&command)?;
         let transaction_no = account_value_transaction_no(&command);
-        let request_hash = account_value_request_hash(&command, &transaction_no)?;
-        let ledger_command = AppendLedgerEntryCommand::new(
+        let mut ledger_command = AppendLedgerEntryCommand::new(
             &command.tenant_id,
             command.organization_id.as_deref(),
             "",
@@ -150,6 +170,11 @@ impl StoreAccountPointsCreditAdapter {
             &command.request_no,
             &command.idempotency_key,
         )?;
+        if command.operation == AccountValueLedgerOperation::Credit {
+            if let Some(fencing_key) = &command.fencing_key {
+                ledger_command = ledger_command.with_fence(fencing_key, &command.resource_id)?;
+            }
+        }
         let outcome = match &self.store {
             StoreKind::Postgres(store) => {
                 store
@@ -161,6 +186,53 @@ impl StoreAccountPointsCreditAdapter {
             accepted: true,
             replayed: outcome.replayed,
             ledger_entry_id: Some(outcome.ledger_entry.id),
+            account_effect_reference_id: None,
+        })
+    }
+
+    async fn compensate_account_value_fence(
+        &self,
+        command: AccountValueLedgerCommand,
+    ) -> Result<AccountValueLedgerOutcome, CommerceServiceError> {
+        asset_type_for_account_value(command.asset)?;
+        let body = ledger_fence_compensation_body(&command)?;
+        let request_hash = wire_request_hash(&body)?;
+        let organization_id = command.organization_id.as_deref().ok_or_else(|| {
+            CommerceServiceError::validation(
+                "organization_id is required for in-process ledger fence compensation",
+            )
+        })?;
+        let compensation_command = CompensateLedgerFenceCommand::new(
+            &command.tenant_id,
+            organization_id,
+            &command.owner_user_id,
+            &command.resource_id,
+            command.fencing_key.as_deref().ok_or_else(|| {
+                CommerceServiceError::validation("fencing_key is required for compensation")
+            })?,
+            command
+                .compensation_of_idempotency_key
+                .as_deref()
+                .ok_or_else(|| {
+                    CommerceServiceError::validation(
+                        "compensates_idempotency_key is required for compensation",
+                    )
+                })?,
+            command.superseded_by_fencing_key.as_deref(),
+            &command.request_no,
+            &command.idempotency_key,
+        )?;
+        let outcome = match &self.store {
+            StoreKind::Postgres(store) => {
+                store
+                    .compensate_ledger_fence(compensation_command, request_hash)
+                    .await?
+            }
+        };
+        Ok(AccountValueLedgerOutcome {
+            accepted: outcome.accepted,
+            replayed: outcome.replayed,
+            ledger_entry_id: outcome.compensation_ledger_entry_id,
             account_effect_reference_id: None,
         })
     }
@@ -264,10 +336,6 @@ fn ledger_request_hash(
     CommerceRequestHash::new(&sha256_hash(canonical.as_bytes()))
 }
 
-fn account_value_transaction_no(command: &AccountValueLedgerCommand) -> String {
-    format!("{}:{}", command.business_type, command.resource_id)
-}
-
 /// Maps an order-side asset code onto the account store's asset type.
 ///
 /// Subscription grants belong to the membership module, so a subscription
@@ -289,22 +357,14 @@ fn asset_type_for_account_value(
 
 fn account_value_request_hash(
     command: &AccountValueLedgerCommand,
-    transaction_no: &str,
 ) -> Result<CommerceRequestHash, CommerceServiceError> {
-    let body = serde_json::json!({
-        "tenantId": command.tenant_id,
-        "organizationId": command.organization_id,
-        "ownerUserId": command.owner_user_id,
-        "assetType": command.asset.as_str(),
-        "currencyCode": command.currency_code,
-        "direction": command.direction.as_str(),
-        "amount": command.amount.as_str(),
-        "businessType": command.business_type,
-        "transactionNo": transaction_no,
-        "requestNo": command.request_no,
-        "idempotencyKey": command.idempotency_key,
-    });
-    let canonical = serde_json::to_string(&body).map_err(|error| {
+    wire_request_hash(&account_value_adjustment_body(command)?)
+}
+
+fn wire_request_hash(
+    body: &serde_json::Value,
+) -> Result<CommerceRequestHash, CommerceServiceError> {
+    let canonical = serde_json::to_string(body).map_err(|error| {
         CommerceServiceError::validation(format!("request body is invalid: {error}"))
     })?;
     CommerceRequestHash::new(&sha256_hash(canonical.as_bytes()))
@@ -353,8 +413,103 @@ fn stable_numeric_source_id(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::asset_type_for_account_value;
-    use sdkwork_order_service::AccountValueAssetCode;
+    use super::{asset_type_for_account_value, wire_request_hash};
+    use crate::wire::{account_value_adjustment_body, ledger_fence_compensation_body};
+    use sdkwork_contract_service::{CommerceLedgerBusinessType, CommerceMoney};
+    use sdkwork_order_service::{AccountValueAssetCode, AccountValueLedgerCommand};
+    use serde_json::json;
+
+    fn fenced_compensation() -> AccountValueLedgerCommand {
+        AccountValueLedgerCommand::debit(
+            "tenant-1",
+            Some("org-1"),
+            "user-1",
+            AccountValueAssetCode::TokenBank,
+            CommerceMoney::new("10").expect("money"),
+            "TOKEN_BANK",
+            CommerceLedgerBusinessType::TOKEN_BANK_REVERSAL,
+            "order-1",
+            "request-compensate-1",
+            "idem-compensate-1",
+        )
+        .expect("command")
+        .with_fence("fence-old")
+        .expect("fence")
+        .with_compensation("idem-credit-old", Some("fence-new"))
+        .expect("compensation")
+    }
+
+    #[test]
+    fn compensation_hash_is_over_the_exact_http_body_and_every_field() {
+        let command = fenced_compensation();
+        let body = ledger_fence_compensation_body(&command).expect("body");
+        let expected = json!({
+            "tenantId": "tenant-1",
+            "organizationId": "org-1",
+            "ownerUserId": "user-1",
+            "resourceId": "order-1",
+            "fencingKey": "fence-old",
+            "compensatesIdempotencyKey": "idem-credit-old",
+            "requestNo": "request-compensate-1",
+            "idempotencyKey": "idem-compensate-1",
+            "supersededByFencingKey": "fence-new"
+        });
+        assert_eq!(body, expected);
+        let baseline = wire_request_hash(&body).expect("hash");
+        assert_eq!(
+            baseline.as_str(),
+            sdkwork_utils_rust::sha256_hash(body.to_string().as_bytes())
+        );
+        for field in [
+            "tenantId",
+            "organizationId",
+            "ownerUserId",
+            "resourceId",
+            "fencingKey",
+            "compensatesIdempotencyKey",
+            "requestNo",
+            "idempotencyKey",
+            "supersededByFencingKey",
+        ] {
+            let mut changed = body.clone();
+            changed[field] = json!("changed");
+            assert_ne!(
+                baseline.as_str(),
+                wire_request_hash(&changed).expect("changed hash").as_str(),
+                "{field} must participate in Account's request hash"
+            );
+        }
+    }
+
+    #[test]
+    fn credit_hash_matches_http_body_with_paired_fence_fields() {
+        let command = AccountValueLedgerCommand::credit(
+            "tenant-1",
+            Some("org-1"),
+            "user-1",
+            AccountValueAssetCode::TokenBank,
+            CommerceMoney::new("10").expect("money"),
+            "TOKEN_BANK",
+            CommerceLedgerBusinessType::TOKEN_BANK_GRANT,
+            "order-1",
+            "request-credit-1",
+            "idem-credit-1",
+        )
+        .expect("command")
+        .with_fence("fence-1")
+        .expect("fence");
+        let body = account_value_adjustment_body(&command).expect("body");
+        assert_eq!(body["fencingKey"], "fence-1");
+        assert_eq!(body["fenceResourceId"], "order-1");
+        assert_eq!(
+            body["transactionNo"],
+            "token_bank_grant:order-1:request-credit-1"
+        );
+        assert_eq!(
+            wire_request_hash(&body).expect("hash").as_str(),
+            sdkwork_utils_rust::sha256_hash(body.to_string().as_bytes())
+        );
+    }
 
     #[test]
     fn a_subscription_asset_is_rejected_instead_of_panicking() {

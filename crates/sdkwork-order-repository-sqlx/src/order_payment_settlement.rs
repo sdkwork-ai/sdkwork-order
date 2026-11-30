@@ -1,7 +1,8 @@
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_service::{
     OrderPaymentSettlementAttempt, OwnerOrderPaymentConfirmationFuture,
-    OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort,
+    OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort, OwnerOrderRefundStateOutcome,
+    ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED, ORDER_REFUND_STATUS_REFUNDED,
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
@@ -279,6 +280,33 @@ impl sdkwork_order_service::RefundNotifyStatePort for PostgresCommerceOrderStore
             .await
         })
     }
+
+    fn mark_owner_order_refund_reconciliation_required<'a>(
+        &'a self,
+        attempt: &'a sdkwork_order_service::OrderPaymentSettlementAttempt,
+        refund_id: &'a str,
+        reason_code: &'a str,
+    ) -> sdkwork_order_service::OwnerOrderRefundStateFuture<'a> {
+        let pool = self.pool().clone();
+        let tenant_id = attempt.tenant_id.clone();
+        let organization_id = attempt.organization_id.clone();
+        let owner_user_id = attempt.owner_user_id.clone();
+        let order_id = attempt.order_id.clone();
+        let refund_id = refund_id.to_owned();
+        let reason_code = reason_code.to_owned();
+        Box::pin(async move {
+            mark_owner_order_refund_reconciliation_required_postgres(
+                &pool,
+                &tenant_id,
+                organization_id.as_deref(),
+                &owner_user_id,
+                &order_id,
+                &refund_id,
+                &reason_code,
+            )
+            .await
+        })
+    }
 }
 
 impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
@@ -487,7 +515,7 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
 /// state machine is terminal-safe: `refunded` is final and is never
 /// overwritten by a late `refund_failed`/`refunding` notification; replays of
 /// the same target state are idempotent.
-async fn mark_owner_order_refund_status_postgres(
+pub(crate) async fn mark_owner_order_refund_status_postgres(
     pool: &PgPool,
     tenant_id: &str,
     organization_id: Option<&str>,
@@ -530,12 +558,22 @@ async fn mark_owner_order_refund_status_postgres(
         .ok()
         .flatten()
         .unwrap_or_else(|| "none".to_owned());
-    let terminal_preserved = current_status == "refunded" && refund_status != "refunded";
+    let terminal_preserved = (current_status == ORDER_REFUND_STATUS_REFUNDED
+        && refund_status != ORDER_REFUND_STATUS_REFUNDED)
+        || (current_status == ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED
+            && !matches!(
+                refund_status,
+                ORDER_REFUND_STATUS_REFUNDED | ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED
+            ));
     if terminal_preserved || current_status == refund_status {
-        return Ok(sdkwork_order_service::OwnerOrderRefundStateOutcome {
+        return Ok(OwnerOrderRefundStateOutcome {
             refund_status: current_status,
             terminal_preserved,
         });
+    }
+    if refund_status == ORDER_REFUND_STATUS_REFUNDED {
+        ensure_order_entitlement_refund_supported(&mut tx, tenant_id, organization_id, order_id)
+            .await?;
     }
 
     sqlx::query(
@@ -564,10 +602,179 @@ async fn mark_owner_order_refund_status_postgres(
             error,
         )
     })?;
-    Ok(sdkwork_order_service::OwnerOrderRefundStateOutcome {
+    Ok(OwnerOrderRefundStateOutcome {
         refund_status: refund_status.to_owned(),
         terminal_preserved: false,
     })
+}
+
+const REFUND_RECONCILIATION_EVENT_TYPE: &str = "refund_reconciliation_required";
+
+pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
+    pool: &PgPool,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    owner_user_id: &str,
+    order_id: &str,
+    refund_id: &str,
+    reason_code: &str,
+) -> Result<OwnerOrderRefundStateOutcome, CommerceServiceError> {
+    let mut tx = pool.begin().await.map_err(|error| {
+        map_sqlx_store_error(
+            "failed to begin owner order refund-reconciliation transaction",
+            error,
+        )
+    })?;
+    let row = sqlx::query(
+        r#"
+        SELECT refund_status
+        FROM commerce_order
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+          AND owner_user_id = CAST($3 AS TEXT)
+          AND id = CAST($4 AS TEXT)
+        LIMIT 1
+        FOR UPDATE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_user_id)
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| {
+        map_sqlx_store_error(
+            "failed to load owner order refund-reconciliation state",
+            error,
+        )
+    })?;
+    let Some(row) = row else {
+        return Err(CommerceServiceError::not_found(
+            "owner order was not found for refund reconciliation",
+        ));
+    };
+    let current_status = row
+        .try_get::<Option<String>, _>("refund_status")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "none".to_owned());
+    if current_status == ORDER_REFUND_STATUS_REFUNDED {
+        return Ok(OwnerOrderRefundStateOutcome {
+            refund_status: current_status,
+            terminal_preserved: true,
+        });
+    }
+    let now = paid_at_now();
+    let update = sqlx::query(
+        r#"
+        UPDATE commerce_order
+        SET refund_status = $1,
+            updated_at = CAST($2 AS TIMESTAMPTZ)
+        WHERE tenant_id = CAST($3 AS TEXT)
+          AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
+          AND owner_user_id = CAST($5 AS TEXT)
+          AND id = CAST($6 AS TEXT)
+        "#,
+    )
+    .bind(ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED)
+    .bind(&now)
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(owner_user_id)
+    .bind(order_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| {
+        map_sqlx_store_error(
+            "failed to mark owner order refund reconciliation required",
+            error,
+        )
+    })?;
+    if update.rows_affected() != 1 {
+        return Err(CommerceServiceError::storage(
+            "owner order refund-reconciliation update did not affect exactly one row",
+        ));
+    }
+
+    let request_no = format!("refund-reconciliation:{refund_id}");
+    let idempotency_key = format!("order-refund-reconciliation:{order_id}:{refund_id}");
+    insert_order_event_postgres(
+        &mut tx,
+        &OrderLifecycleAuditInput {
+            tenant_id: tenant_id.to_owned(),
+            organization_id: organization_id.map(str::to_owned),
+            order_id: order_id.to_owned(),
+            event_type: REFUND_RECONCILIATION_EVENT_TYPE,
+            from_status: current_status,
+            to_status: ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED,
+            actor_type: "system",
+            actor_id: Some("refund-webhook".to_owned()),
+            reason_code: Some(reason_code.to_owned()),
+            reason_message: Some(
+                "provider refund succeeded but order entitlement reversal is unavailable"
+                    .to_owned(),
+            ),
+            request_no: request_no.clone(),
+            idempotency_key,
+            now,
+        },
+    )
+    .await?;
+    tx.commit().await.map_err(|error| {
+        map_sqlx_store_error(
+            "failed to commit owner order refund-reconciliation transaction",
+            error,
+        )
+    })?;
+    Ok(OwnerOrderRefundStateOutcome {
+        refund_status: ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED.to_owned(),
+        terminal_preserved: false,
+    })
+}
+
+pub(crate) async fn ensure_order_entitlement_refund_supported(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+) -> Result<(), CommerceServiceError> {
+    let requires_entitlement_reversal = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT COALESCE(BOOL_OR(
+            o.subject IN ('membership', 'subscription')
+            OR LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'targetAsset', '')) = 'subscription'
+            OR LOWER(NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'assetCode', '')) = 'subscription'
+            OR LOWER(NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'targetAsset', '')) = 'subscription'
+            OR LOWER(NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'assetCode', '')) = 'subscription'
+        ), FALSE)
+        FROM commerce_order o
+        LEFT JOIN commerce_order_item oi
+          ON oi.tenant_id = o.tenant_id AND oi.organization_id = o.organization_id
+         AND oi.order_id = o.id
+        LEFT JOIN commerce_payment_attempt pa
+          ON pa.tenant_id = o.tenant_id AND pa.organization_id = o.organization_id
+         AND pa.order_id = o.id
+        WHERE o.tenant_id = CAST($1 AS TEXT)
+          AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+          AND o.id = CAST($3 AS TEXT)
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(order_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        map_sqlx_store_error("failed to validate refund entitlement reversal", error)
+    })?
+    .ok_or_else(|| CommerceServiceError::not_found("original order was not found for refund"))?;
+    if requires_entitlement_reversal {
+        return Err(CommerceServiceError::unsupported_capability(
+            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
+        ));
+    }
+    Ok(())
 }
 
 fn paid_at_now() -> String {

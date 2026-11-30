@@ -79,10 +79,7 @@ pub(crate) fn order_scene_predicate(
 pub(crate) fn json_tag_literals(tags: &OrderTagSet) -> Vec<String> {
     tags.as_slice()
         .iter()
-        .map(|tag| {
-            serde_json::to_string(tag.as_str())
-                .unwrap_or_else(|_| String::from("\"\""))
-        })
+        .map(|tag| serde_json::to_string(tag.as_str()).unwrap_or_else(|_| String::from("\"\"")))
         .collect()
 }
 

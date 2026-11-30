@@ -183,7 +183,11 @@ fn map_carrier_row(row: &sqlx::postgres::PgRow) -> CarrierView {
     }
 }
 
-fn carrier_storage_id(tenant_id: &str, organization_id: Option<&str>, carrier_code: &str) -> String {
+fn carrier_storage_id(
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    carrier_code: &str,
+) -> String {
     let organization_id = organization_id.unwrap_or("0");
     [tenant_id, organization_id, carrier_code]
         .iter()

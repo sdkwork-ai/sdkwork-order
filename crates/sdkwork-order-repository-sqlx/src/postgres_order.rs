@@ -15,7 +15,6 @@ use crate::money_amount::{
     commerce_money, commerce_money_stored, multiply_money_amount, normalize_money_amount,
 };
 use crate::order_limits::MAX_ORDER_LINE_ITEMS;
-use crate::order_settlement_context::membership_purchase_snapshot;
 use crate::read_model::{
     empty_rows_when_read_model_is_missing, none_when_read_model_is_missing,
     read_model_table_is_missing,
@@ -176,6 +175,7 @@ SELECT
     o.order_no AS order_sn,
     o.status,
     o.payment_status,
+    o.refund_status,
     o.subject,
     TO_CHAR(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
     TO_CHAR(o.paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pay_time,
@@ -363,7 +363,9 @@ WHERE (
 ORDER BY COALESCE(m.sort_order, 0) ASC, m.id ASC
 "#;
 
-use crate::order_settlement_context::OrderPaymentSettlementContext;
+use crate::order_settlement_context::{
+    membership_purchase_snapshot, settlement_currency_code, OrderPaymentSettlementContext,
+};
 
 #[derive(Debug, Clone)]
 pub struct PostgresCommerceOrderStore {
@@ -412,12 +414,16 @@ impl PostgresCommerceOrderStore {
         organization_id: Option<&str>,
         order_id: &str,
     ) -> Result<Option<OrderPaymentSettlementContext>, CommerceServiceError> {
+        // The schema has no unique order_total constraint. Select a stable row
+        // for observation, but membership_purchase_snapshot rejects counts other
+        // than one so duplicate breakdowns can never choose an arbitrary amount.
         let row = sqlx::query(
             r#"
             SELECT o.owner_user_id,
                    o.order_no,
                    o.subject,
                    o.membership_action,
+                   o.currency_code AS order_currency_code,
                    (
                        SELECT oi.sku_snapshot_json
                        FROM commerce_order_item oi
@@ -427,6 +433,17 @@ impl PostgresCommerceOrderStore {
                        LIMIT 1
                    ) AS sku_snapshot_json
             FROM commerce_order o
+            LEFT JOIN LATERAL (
+                SELECT b.payable_amount::TEXT AS payable_amount,
+                       b.currency_code AS breakdown_currency_code,
+                       COUNT(*) OVER () AS order_total_count
+                FROM commerce_order_amount_breakdown b
+                WHERE b.tenant_id = o.tenant_id
+                  AND b.order_id = o.id
+                  AND b.allocation_type = 'order_total'
+                ORDER BY b.created_at DESC, b.id DESC
+                LIMIT 1
+            ) order_total ON TRUE
             WHERE o.tenant_id = CAST($1 AS TEXT)
               AND o.id = CAST($2 AS TEXT)
               AND ((o.organization_id = CAST($3 AS TEXT)) OR (o.organization_id = '0' AND $3 IS NULL))
@@ -454,16 +471,47 @@ impl PostgresCommerceOrderStore {
             .try_get::<Option<String>, _>("membership_action")
             .ok()
             .flatten();
+        let order_total_count = row
+            .try_get::<Option<i64>, _>("order_total_count")
+            .map_err(|error| {
+                CommerceServiceError::invalid_state(format!(
+                    "membership order total breakdown count is invalid: {error}"
+                ))
+            })?
+            .flatten();
+        let payable_amount = row
+            .try_get::<Option<String>, _>("payable_amount")
+            .ok()
+            .flatten();
+        let currency_code = settlement_currency_code(
+            row.try_get::<Option<String>, _>("breakdown_currency_code")
+                .ok()
+                .flatten()
+                .as_deref(),
+            row.try_get::<Option<String>, _>("order_currency_code")
+                .ok()
+                .flatten()
+                .as_deref(),
+        );
         let membership_purchase = membership_purchase_snapshot(
             &subject,
             &string_cell(&row, "order_no"),
             membership_action.as_deref(),
             snapshot.as_deref(),
+            order_total_count,
+            payable_amount.as_deref(),
+            currency_code.as_deref(),
         )?;
+        let paid_amount = membership_purchase.as_ref().map(|value| value.paid_amount);
+        let paid_currency_code = membership_purchase
+            .as_ref()
+            .map(|value| value.currency_code.clone());
         Ok(Some(OrderPaymentSettlementContext {
             membership_purchase,
             owner_user_id: string_cell(&row, "owner_user_id"),
             subject,
+            paid_amount,
+            currency_code: paid_currency_code,
         }))
     }
 
@@ -589,6 +637,7 @@ impl PostgresCommerceOrderStore {
         Ok(Some(OrderOwnerDetail {
             summary,
             payment_status: optional_string_cell(&row, "payment_status"),
+            refund_status: optional_string_cell(&row, "refund_status"),
             items,
             out_trade_no: optional_string_cell(&row, "out_trade_no"),
             transaction_id: optional_string_cell(&row, "transaction_id"),

@@ -20,12 +20,10 @@ async fn applying_discount_reprices_the_order_total_breakdown() {
     // `commerce_order` shape would leave it without the e2e columns. Rebuild the
     // two tables this test owns on the disposable test database.
     let bootstrap = sqlx::PgPool::connect(&url).await.expect("connect test db");
-    sqlx::query(
-        "DROP TABLE IF EXISTS commerce_order_amount_breakdown, commerce_order CASCADE",
-    )
-    .execute(&bootstrap)
-    .await
-    .expect("reset order tables");
+    sqlx::query("DROP TABLE IF EXISTS commerce_order_amount_breakdown, commerce_order CASCADE")
+        .execute(&bootstrap)
+        .await
+        .expect("reset order tables");
     drop(bootstrap);
 
     let Some(pool) = order_points_recharge_e2e_postgres_pool_from_env().await else {
@@ -65,6 +63,21 @@ async fn applying_discount_reprices_the_order_total_breakdown() {
     .execute(&pool)
     .await
     .expect("seed breakdown");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_item
+            (id, tenant_id, organization_id, order_id, sku_snapshot_json, quantity, created_at)
+        VALUES ($1, $2, $3, $4, $5, 1, NOW())
+        "#,
+    )
+    .bind(format!("discount-item-{}", Uuid::new_v4()))
+    .bind(TENANT)
+    .bind(ORGANIZATION)
+    .bind(&order_id)
+    .bind(r#"{"packageId":"21","action":"purchase","quantity":1}"#)
+    .execute(&pool)
+    .await
+    .expect("seed membership order item");
 
     let store = PostgresCommerceOrderStore::new(pool.clone());
     let first = store
@@ -91,6 +104,59 @@ async fn applying_discount_reprices_the_order_total_breakdown() {
     );
     assert_eq!(second.payable_amount_minor, "6500");
 
+    let settlement = store
+        .load_order_payment_settlement_context(TENANT, Some(ORGANIZATION), &order_id)
+        .await;
+    let settlement = match settlement {
+        Ok(settlement) => settlement,
+        Err(error) => {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM commerce_order_amount_breakdown WHERE order_id = $1 AND allocation_type = 'order_total'",
+            )
+            .bind(&order_id)
+            .fetch_one(&pool)
+            .await
+            .expect("count order total breakdown");
+            panic!("{error:?}; order_total_count={count}");
+        }
+    };
+    let settlement = settlement.expect("membership settlement context");
+    let membership = settlement
+        .membership_purchase
+        .expect("membership settlement snapshot");
+    assert_eq!(settlement.paid_amount, Some(6500));
+    assert_eq!(settlement.currency_code.as_deref(), Some("CNY"));
+    assert_eq!(membership.paid_amount, 6500);
+    assert_eq!(membership.currency_code, "CNY");
+
+    sqlx::query(
+        "UPDATE commerce_order_amount_breakdown SET currency_code = 'USD' WHERE order_id = $1",
+    )
+    .bind(&order_id)
+    .execute(&pool)
+    .await
+    .expect("set breakdown currency");
+    let breakdown_currency = store
+        .load_order_payment_settlement_context(TENANT, Some(ORGANIZATION), &order_id)
+        .await
+        .expect("load breakdown currency")
+        .expect("membership settlement context");
+    assert_eq!(breakdown_currency.currency_code.as_deref(), Some("USD"));
+
+    sqlx::query(
+        "UPDATE commerce_order_amount_breakdown SET currency_code = NULL WHERE order_id = $1",
+    )
+    .bind(&order_id)
+    .execute(&pool)
+    .await
+    .expect("clear breakdown currency");
+    let fallback_currency = store
+        .load_order_payment_settlement_context(TENANT, Some(ORGANIZATION), &order_id)
+        .await
+        .expect("load fallback currency")
+        .expect("membership settlement context");
+    assert_eq!(fallback_currency.currency_code.as_deref(), Some("CNY"));
+
     let over = store
         .apply_order_discount(
             ApplyOrderDiscountCommand::new(TENANT, Some(ORGANIZATION), OWNER, &order_id, 10000)
@@ -113,4 +179,25 @@ async fn applying_discount_reprices_the_order_total_breakdown() {
         .await
         .expect_err("a paid order must not be repriced");
     assert!(paid.message().contains("not open for a discount"));
+
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_amount_breakdown
+            (id, tenant_id, organization_id, order_id, allocation_type,
+             original_amount, discount_amount, payable_amount, currency_code, created_at)
+        VALUES ($1, $2, $3, $4, 'order_total', '10000', '0', '6500', 'CNY', NOW())
+        "#,
+    )
+    .bind(format!("duplicate-breakdown-{}", Uuid::new_v4()))
+    .bind(TENANT)
+    .bind(ORGANIZATION)
+    .bind(&order_id)
+    .execute(&pool)
+    .await
+    .expect("seed duplicate order total");
+    let duplicate = store
+        .load_order_payment_settlement_context(TENANT, Some(ORGANIZATION), &order_id)
+        .await
+        .expect_err("duplicate order_total must fail closed");
+    assert!(duplicate.message().contains("exactly one order_total"));
 }

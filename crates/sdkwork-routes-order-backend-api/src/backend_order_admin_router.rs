@@ -15,8 +15,7 @@ use sdkwork_order_service::{
     OrderManagementDetailQuery, OrderManagementEventListQuery, OrderManagementEventPage,
     OrderManagementEventView, OrderManagementFacetView, OrderManagementListPage,
     OrderManagementListQuery, OrderOwnerDetail, OrderOwnerSummary, OrderTag, OrderTagSet,
-    PhysicalInventoryReservationPort, ReplaceOrderClassificationCommand,
-    ORDER_TAG_MAX_COUNT,
+    PhysicalInventoryReservationPort, ReplaceOrderClassificationCommand, ORDER_TAG_MAX_COUNT,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
 use sdkwork_web_core::WebRequestContext;
@@ -162,6 +161,8 @@ struct OrderSummaryResponse {
 struct OrderDetailResponse {
     #[serde(flatten)]
     summary: OrderSummaryResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refund_status: Option<String>,
     items: Vec<OrderItemResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     out_trade_no: Option<String>,
@@ -890,7 +891,12 @@ fn parse_classification_tags(raw: &[String]) -> Result<Vec<OrderTag>, CommerceSe
     // before canonicalizing so the API accepts what the UI shows.
     let flattened: Vec<String> = raw
         .iter()
-        .flat_map(|value| value.split([',', '|']).map(str::to_owned).collect::<Vec<_>>())
+        .flat_map(|value| {
+            value
+                .split([',', '|'])
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
         .collect();
     let set = OrderTagSet::parse_many(flattened, "tags", ORDER_TAG_MAX_COUNT)?;
     Ok(set.as_slice().to_vec())
@@ -1050,6 +1056,7 @@ fn map_order_summary(value: OrderOwnerSummary) -> OrderSummaryResponse {
 fn map_order_detail(value: OrderOwnerDetail) -> OrderDetailResponse {
     OrderDetailResponse {
         summary: map_order_summary(value.summary),
+        refund_status: value.refund_status,
         items: value
             .items
             .into_iter()

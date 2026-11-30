@@ -190,6 +190,7 @@ pub struct OrderOwnerItem {
 pub struct OrderOwnerDetail {
     pub summary: OrderOwnerSummary,
     pub payment_status: Option<String>,
+    pub refund_status: Option<String>,
     pub items: Vec<OrderOwnerItem>,
     pub out_trade_no: Option<String>,
     pub transaction_id: Option<String>,

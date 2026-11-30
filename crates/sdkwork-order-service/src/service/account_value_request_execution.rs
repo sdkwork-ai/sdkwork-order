@@ -89,18 +89,18 @@ where
     let original_order_id = request.original_order_id.as_deref().ok_or_else(|| {
         CommerceServiceError::validation("refund request requires original_order_id")
     })?;
-    let original_subject = store
-        .load_original_order_subject(
+    if request.target_asset == AccountValueAssetCode::Subscription {
+        return Err(CommerceServiceError::unsupported_capability(
+            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
+        ));
+    }
+    store
+        .ensure_original_order_refund_supported(
             &command.tenant_id,
             command.organization_id.as_deref(),
             original_order_id,
         )
         .await?;
-    if matches!(original_subject.as_str(), "membership" | "subscription") {
-        return Err(CommerceServiceError::unsupported_capability(
-            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
-        ));
-    }
     let hold_id = ensure_account_hold(
         store,
         ledger_port,

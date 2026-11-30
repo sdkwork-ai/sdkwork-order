@@ -3,24 +3,25 @@ use std::sync::{Arc, Mutex};
 
 use sdkwork_contract_service::{CommerceLedgerBusinessType, CommerceMoney, CommerceServiceError};
 use sdkwork_order_service::{
-    default_fulfill_account_value_order_command, fulfill_account_value_order,
+    account_value_transaction_no, default_fulfill_account_value_order_command,
+    fulfill_account_value_order, recover_account_value_credit_intent,
     redeem_coupon_and_fulfill_account_value_order, redeem_coupon_and_fulfill_order,
     settle_owner_order_after_payment_success, AccountPointsCreditFuture, AccountPointsCreditPort,
-    AccountValueAssetCode, AccountValueFulfillmentContext, AccountValueFulfillmentFuture,
-    AccountValueFulfillmentStore, AccountValueFuture, AccountValueLedgerCommand,
-    AccountValueLedgerOutcome, AccountValueLedgerPort, AccountValueOrderSubject,
-    ConfirmOwnerOrderPaymentOutcome, CouponFulfillmentError, CouponRedemptionBenefit,
-    CouponRedemptionOutcome, CouponRedemptionPort, CouponRedemptionRequest,
-    CouponSubscriptionFulfillmentOutcome, CouponSubscriptionFulfillmentRequest,
-    FulfillAccountValueOrderCommand, FulfillAccountValueOrderOutcome,
-    FulfillPaidPhysicalOrderRequest, FulfillPointsRechargeOrderCommand,
-    FulfillPointsRechargeOrderOutcome, MarkPointsRechargePaymentSucceededCommand,
-    MembershipPurchaseFulfillmentFuture, MembershipPurchaseFulfillmentOutcome,
-    MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
-    MembershipPurchaseSettlementSnapshot, MembershipQuotaRechargeFulfillmentOutcome,
-    MembershipQuotaRechargeFulfillmentRequest, NoopAppTemplatePurchaseFulfillmentPort,
-    NoopCouponRedemptionPort, NoopPromotionDiscountPort, OrderPaymentSettlementAttempt,
-    OwnerOrderPaymentConfirmationFuture,
+    AccountValueAssetCode, AccountValueCreditCompensationClaim, AccountValueCreditIntent,
+    AccountValueFulfillmentContext, AccountValueFulfillmentFuture, AccountValueFulfillmentStore,
+    AccountValueFuture, AccountValueLedgerCommand, AccountValueLedgerOutcome,
+    AccountValueLedgerPort, AccountValueOrderSubject, ConfirmOwnerOrderPaymentOutcome,
+    CouponFulfillmentError, CouponRedemptionBenefit, CouponRedemptionOutcome, CouponRedemptionPort,
+    CouponRedemptionRequest, CouponSubscriptionFulfillmentOutcome,
+    CouponSubscriptionFulfillmentRequest, FulfillAccountValueOrderCommand,
+    FulfillAccountValueOrderOutcome, FulfillPaidPhysicalOrderRequest,
+    FulfillPointsRechargeOrderCommand, FulfillPointsRechargeOrderOutcome,
+    MarkPointsRechargePaymentSucceededCommand, MembershipPurchaseFulfillmentFuture,
+    MembershipPurchaseFulfillmentOutcome, MembershipPurchaseFulfillmentPort,
+    MembershipPurchaseFulfillmentRequest, MembershipPurchaseSettlementSnapshot,
+    MembershipQuotaRechargeFulfillmentOutcome, MembershipQuotaRechargeFulfillmentRequest,
+    NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort, NoopPromotionDiscountPort,
+    OrderPaymentSettlementAttempt, OwnerOrderPaymentConfirmationFuture,
     OwnerOrderPaymentConfirmationPort, OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort,
     OwnerOrderSettlementPorts, PhysicalGoodsFulfillmentOutcome, PhysicalGoodsFulfillmentPort,
     PhysicalGoodsFuture, PointsRechargeCreditOutcome, PointsRechargeCreditRequest,
@@ -47,6 +48,7 @@ async fn fulfill_token_bank_recharge_credits_account_value_ledger_then_commits_o
         asset_unit_code: "TOKEN_BANK".to_owned(),
         coupon_code: None,
         coupon_benefit: None,
+        credit_intent: None,
     });
 
     let command = default_fulfill_account_value_order_command(
@@ -80,6 +82,21 @@ async fn fulfill_token_bank_recharge_credits_account_value_ledger_then_commits_o
         CommerceLedgerBusinessType::TOKEN_BANK_PURCHASE_CREDIT
     );
     assert_eq!(calls[0].resource_id, "order-token-1");
+    assert!(calls[0]
+        .fencing_key
+        .as_deref()
+        .is_some_and(|value| !value.is_empty()));
+    assert!(calls[0].compensation_of_idempotency_key.is_none());
+    assert_eq!(
+        account_value_transaction_no(&calls[0]),
+        "token_bank_purchase_credit:order-token-1:req-token-fulfill-1"
+    );
+    let mut second_attempt = calls[0].clone();
+    second_attempt.request_no = "req-token-fulfill-2".to_owned();
+    assert_ne!(
+        account_value_transaction_no(&calls[0]),
+        account_value_transaction_no(&second_attempt)
+    );
     assert_eq!(
         calls[0].idempotency_key,
         "token-bank-recharge:fulfill:order-token-1"
@@ -104,6 +121,7 @@ async fn fulfill_account_value_order_replays_without_duplicate_ledger_credit() {
         asset_unit_code: "TOKEN_BANK".to_owned(),
         coupon_code: None,
         coupon_benefit: None,
+        credit_intent: None,
     });
 
     let command = default_fulfill_account_value_order_command(
@@ -150,6 +168,7 @@ async fn settlement_payment_success_dispatches_token_bank_recharge_to_account_va
         asset_unit_code: "TOKEN_BANK".to_owned(),
         coupon_code: None,
         coupon_benefit: None,
+        credit_intent: None,
     });
 
     let attempt = OrderPaymentSettlementAttempt {
@@ -379,6 +398,8 @@ async fn membership_settlement_forwards_the_paid_order_snapshot_exactly_once() {
         package_id: 202,
         grant_quantity: None,
         quantity: 3,
+        paid_amount: 6500,
+        currency_code: "CNY".to_owned(),
     };
 
     let outcome = settle_owner_order_after_payment_success(
@@ -412,6 +433,8 @@ async fn membership_settlement_forwards_the_paid_order_snapshot_exactly_once() {
     assert_eq!(requests[0].order_no, "MB-UPGRADE-1");
     assert_eq!(requests[0].package_id, 202);
     assert_eq!(requests[0].quantity, 3);
+    assert_eq!(requests[0].paid_amount, 6500);
+    assert_eq!(requests[0].currency_code, "CNY");
     assert_eq!(requests[0].paid_at, "2026-07-08T00:00:00Z");
     assert_eq!(
         requests[0].idempotency_key,
@@ -445,6 +468,8 @@ async fn membership_seat_expansion_settles_with_the_added_seat_quantity() {
         package_id: 303,
         grant_quantity: None,
         quantity: 5,
+        paid_amount: 12000,
+        currency_code: "USD".to_owned(),
     };
 
     let outcome = settle_owner_order_after_payment_success(
@@ -478,10 +503,72 @@ async fn membership_seat_expansion_settles_with_the_added_seat_quantity() {
     assert_eq!(requests[0].action, "add_seats");
     assert_eq!(requests[0].quantity, 5);
     assert_eq!(requests[0].package_id, 303);
+    assert_eq!(requests[0].paid_amount, 12000);
+    assert_eq!(requests[0].currency_code, "USD");
     assert_eq!(
         requests[0].idempotency_key,
         "membership-purchase:fulfill:order-seat-expansion"
     );
+}
+
+#[tokio::test]
+async fn membership_recharge_settlement_forwards_authoritative_paid_amount() {
+    let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
+    let order_state_store = Arc::new(MockOwnerOrderPaymentStateStore::default());
+    let account_value_store = Arc::new(MockAccountValueFulfillmentStore::default());
+    let points_store = Arc::new(UnsupportedPointsRechargeStore);
+    let points_port = Arc::new(UnsupportedAccountPointsCreditPort);
+    let account_value_ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let membership_port = Arc::new(CapturingMembershipPurchaseFulfillmentPort::default());
+    let coupon_port = Arc::new(NoopCouponRedemptionPort);
+    let attempt = OrderPaymentSettlementAttempt {
+        tenant_id: "tenant-1".to_owned(),
+        organization_id: Some("0".to_owned()),
+        owner_user_id: "user-1".to_owned(),
+        order_id: "order-membership-recharge".to_owned(),
+        payment_attempt_id: None,
+        out_trade_no: None,
+    };
+    let snapshot = MembershipPurchaseSettlementSnapshot {
+        action: "recharge".to_owned(),
+        order_no: "MB-RECHARGE-1".to_owned(),
+        package_id: 0,
+        grant_quantity: Some(1000),
+        quantity: 1,
+        paid_amount: 2990,
+        currency_code: "CNY".to_owned(),
+    };
+
+    let outcome = settle_owner_order_after_payment_success(
+        OwnerOrderSettlementPorts {
+            payment_store: payment_store.as_ref(),
+            order_state_store: order_state_store.as_ref(),
+            recharge_store: points_store.as_ref(),
+            account_value_store: account_value_store.as_ref(),
+            credit_port: points_port.as_ref(),
+            account_value_ledger_port: account_value_ledger.as_ref(),
+            coupon_redemption_port: coupon_port.as_ref(),
+            membership_port: membership_port.as_ref(),
+            app_template_port: &NoopAppTemplatePurchaseFulfillmentPort,
+            physical_goods_port: &UnavailablePhysicalGoodsFulfillmentPort,
+            virtual_goods_port: &UnavailableVirtualGoodsFulfillmentPort,
+            promotion_discount_port: &NoopPromotionDiscountPort,
+        },
+        &attempt,
+        Some("membership"),
+        Some(&snapshot),
+        "request-membership-recharge",
+    )
+    .await
+    .expect("membership recharge settlement");
+
+    assert!(outcome.fulfillment_accepted);
+    let requests = membership_port.recharge_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].quantity, 1000);
+    assert_eq!(requests[0].paid_amount, 2990);
+    assert_eq!(requests[0].currency_code, "CNY");
+    assert!(membership_port.requests().is_empty());
 }
 
 #[tokio::test]
@@ -548,6 +635,13 @@ fn coupon_command() -> FulfillAccountValueOrderCommand {
     .expect("coupon fulfillment command")
 }
 
+fn stale_recovery() -> sdkwork_order_service::AccountValueCreditRecovery {
+    sdkwork_order_service::AccountValueCreditRecovery {
+        stale_before: "2026-11-30T00:00:00Z".to_owned(),
+        fencing_key: "recovery-1".to_owned(),
+    }
+}
+
 #[tokio::test]
 async fn coupon_redemption_replay_returns_the_same_order_without_a_second_redemption() {
     let store = MockAccountValueFulfillmentStore::default();
@@ -556,13 +650,15 @@ async fn coupon_redemption_replay_returns_the_same_order_without_a_second_redemp
     let ledger = MockAccountValueLedgerPort::default();
     let membership = UnsupportedMembershipPurchaseFulfillmentPort;
 
-    let first = redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
-        .await
-        .expect("initial coupon redemption");
+    let first =
+        redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
+            .await
+            .expect("initial coupon redemption");
     assert!(!first.replayed);
-    let replay = redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
-        .await
-        .expect("coupon redemption replay");
+    let replay =
+        redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
+            .await
+            .expect("coupon redemption replay");
 
     assert!(replay.replayed);
     assert_eq!(first.order_id, replay.order_id);
@@ -572,7 +668,7 @@ async fn coupon_redemption_replay_returns_the_same_order_without_a_second_redemp
 }
 
 #[tokio::test]
-async fn coupon_redemption_failure_is_typed_as_benefit_delivery_and_replay_redelivers() {
+async fn coupon_redemption_failure_preserves_credit_intent_until_stale_recovery() {
     let store = MockAccountValueFulfillmentStore::default();
     store.seed_context(coupon_context("50"));
     let coupon = MockCouponRedemptionPort::new("50");
@@ -580,9 +676,10 @@ async fn coupon_redemption_failure_is_typed_as_benefit_delivery_and_replay_redel
     ledger.fail_next("SDKWORK_ACCESS_TOKEN is required for account value ledger commands");
     let membership = UnsupportedMembershipPurchaseFulfillmentPort;
 
-    let error = redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
-        .await
-        .expect_err("benefit delivery must fail");
+    let error =
+        redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
+            .await
+            .expect_err("benefit delivery must fail");
     assert!(error.coupon_consumed());
     assert!(matches!(error, CouponFulfillmentError::BenefitDelivery(_)));
     assert_eq!(1, coupon.consumed_redemptions());
@@ -597,17 +694,62 @@ async fn coupon_redemption_failure_is_typed_as_benefit_delivery_and_replay_redel
         )
         .await
         .expect("failure evidence");
-    assert!(marked);
-    assert!(store.failure_evidence("order-coupon-1").is_some());
-
-    let replay = redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
-        .await
-        .expect("retry must redeliver the benefit");
-    assert!(replay.replayed);
-    assert_eq!(1, coupon.consumed_redemptions());
-    assert_eq!(1, ledger.commands().len());
-    assert_eq!(2, ledger.attempts());
+    assert!(!marked);
     assert!(store.failure_evidence("order-coupon-1").is_none());
+    assert_eq!(store.fulfillment_status("order-coupon-1"), "credit_started");
+    assert!(ledger.commands().is_empty());
+
+    let replay =
+        redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command())
+            .await
+            .expect_err("ordinary retry must not compensate an active credit");
+    assert_eq!(replay.service_error().code(), "conflict");
+    assert_eq!(1, ledger.attempts());
+
+    store.updated_at.lock().expect("updated at lock").insert(
+        "order-coupon-1".to_owned(),
+        "1971-01-01T00:00:00Z".to_owned(),
+    );
+    let recovered =
+        recover_account_value_credit_intent(&store, &ledger, coupon_command(), stale_recovery())
+            .await
+            .expect("stale recovery redelivers the benefit");
+    assert_eq!(recovered.fulfillment_status, "fulfilled");
+    assert_eq!(1, coupon.consumed_redemptions());
+    let commands = ledger.commands();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(
+        commands[0].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Debit
+    );
+    assert!(commands[0]
+        .fencing_key
+        .as_deref()
+        .is_some_and(|value| !value.is_empty() && value != "recovery-1"));
+    assert_eq!(
+        commands[0].compensation_of_idempotency_key.as_deref(),
+        Some("coupon-recharge:fulfill:order-coupon-1")
+    );
+    assert_eq!(
+        commands[0].superseded_by_fencing_key.as_deref(),
+        Some("recovery-1")
+    );
+    assert_eq!(
+        commands[0].request_no,
+        "request-coupon-1:compensate:recover:recovery-1"
+    );
+    assert_eq!(
+        commands[0].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:compensate:recover:recovery-1"
+    );
+    assert_eq!(
+        commands[1].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Credit
+    );
+    assert_eq!(
+        commands[1].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:credit:2"
+    );
 }
 
 #[tokio::test]
@@ -622,11 +764,295 @@ async fn concurrent_coupon_redemption_replay_cannot_double_consume() {
         redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command()),
         redeem_coupon_and_fulfill_order(&store, &coupon, &ledger, &membership, coupon_command()),
     );
-    let first = first.expect("first concurrent attempt");
-    let second = second.expect("second concurrent attempt");
-    assert_eq!(first.order_id, second.order_id);
+    let outcomes = [first, second];
+    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+    for outcome in outcomes {
+        if let Err(error) = outcome {
+            assert_eq!(error.service_error().code(), "conflict");
+        }
+    }
+    assert_eq!(
+        store
+            .contexts
+            .lock()
+            .expect("contexts lock")
+            .get("order-coupon-1")
+            .expect("coupon context")
+            .order_id,
+        "order-coupon-1"
+    );
     assert_eq!(1, coupon.consumed_redemptions());
     assert_eq!(1, ledger.commands().len());
+}
+
+#[tokio::test]
+async fn stale_credit_recovery_compensates_once_then_redelivers_idempotently() {
+    let store = MockAccountValueFulfillmentStore::default();
+    let mut context = coupon_context("50");
+    context.fulfillment_status = "credit_started".to_owned();
+    context.credit_intent = Some(AccountValueCreditIntent {
+        attempt: 1,
+        request_no: "request-coupon-1".to_owned(),
+        idempotency_key: "coupon-recharge:fulfill:order-coupon-1".to_owned(),
+        fencing_key: "worker-1".to_owned(),
+    });
+    store.seed_context(context);
+    let ledger = MockAccountValueLedgerPort::default();
+    ledger
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::credit(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                AccountValueAssetCode::TokenBank,
+                CommerceMoney::new("50").expect("credit"),
+                "TOKEN_BANK",
+                CommerceLedgerBusinessType::TOKEN_BANK_GRANT,
+                "order-coupon-1",
+                "request-coupon-1",
+                "coupon-recharge:fulfill:order-coupon-1",
+            )
+            .expect("original credit"),
+        )
+        .await
+        .expect("original credit applied");
+
+    let recovered =
+        recover_account_value_credit_intent(&store, &ledger, coupon_command(), stale_recovery())
+            .await
+            .expect("stale credit recovery");
+    assert!(!recovered.replayed);
+    assert_eq!(recovered.fulfillment_status, "fulfilled");
+
+    let commands = ledger.commands();
+    assert_eq!(commands.len(), 3);
+    assert_eq!(
+        commands[0].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Credit
+    );
+    assert_eq!(
+        commands[1].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Debit
+    );
+    assert_eq!(
+        commands[2].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Credit
+    );
+    assert_eq!(commands[1].fencing_key.as_deref(), Some("worker-1"));
+    assert_eq!(
+        commands[1].compensation_of_idempotency_key.as_deref(),
+        Some("coupon-recharge:fulfill:order-coupon-1")
+    );
+    assert_eq!(
+        commands[1].superseded_by_fencing_key.as_deref(),
+        Some("recovery-1")
+    );
+    assert_eq!(
+        commands[1].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:compensate:recover:recovery-1"
+    );
+    assert_eq!(commands[2].fencing_key.as_deref(), Some("recovery-1"));
+    assert_eq!(
+        commands[2].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:credit:2"
+    );
+
+    let replay =
+        recover_account_value_credit_intent(&store, &ledger, coupon_command(), stale_recovery())
+            .await
+            .expect("completed recovery replay");
+    assert!(replay.replayed);
+    assert_eq!(ledger.commands().len(), 3);
+}
+
+#[tokio::test]
+async fn ordinary_post_credit_commit_failure_compensates_without_superseding_fence() {
+    let store = MockAccountValueFulfillmentStore::default();
+    let ledger = MockAccountValueLedgerPort::default();
+    let mut context = coupon_context("50");
+    context.credit_intent = Some(AccountValueCreditIntent {
+        attempt: 1,
+        request_no: "request-coupon-1".to_owned(),
+        idempotency_key: "coupon-recharge:fulfill:order-coupon-1".to_owned(),
+        fencing_key: "worker-1".to_owned(),
+    });
+    store.seed_context(context);
+    store.fail_next_commit();
+
+    let error = fulfill_account_value_order(&store, &ledger, coupon_command())
+        .await
+        .expect_err("local commit failure");
+    assert_eq!(error.code(), "storage");
+    let commands = ledger.commands();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[1].fencing_key.as_deref(), Some("worker-1"));
+    assert_eq!(
+        commands[1].compensation_of_idempotency_key.as_deref(),
+        Some("coupon-recharge:fulfill:order-coupon-1")
+    );
+    assert_eq!(commands[1].superseded_by_fencing_key, None);
+    assert_eq!(commands[1].request_no, "request-coupon-1:compensate");
+    assert_eq!(
+        commands[1].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:compensate"
+    );
+}
+
+#[tokio::test]
+async fn fresh_credit_intent_is_not_recoverable() {
+    let store = MockAccountValueFulfillmentStore::default();
+    let ledger = MockAccountValueLedgerPort::default();
+    let mut context = coupon_context("50");
+    context.fulfillment_status = "credit_started".to_owned();
+    context.credit_intent = Some(AccountValueCreditIntent {
+        attempt: 1,
+        request_no: "request-coupon-1".to_owned(),
+        idempotency_key: "coupon-recharge:fulfill:order-coupon-1".to_owned(),
+        fencing_key: "worker-1".to_owned(),
+    });
+    store.seed_context(context);
+    store.updated_at.lock().expect("updated at lock").insert(
+        "order-coupon-1".to_owned(),
+        "9999-12-31T23:59:59Z".to_owned(),
+    );
+
+    let error =
+        recover_account_value_credit_intent(&store, &ledger, coupon_command(), stale_recovery())
+            .await
+            .expect_err("fresh credit must retain its original owner");
+    assert_eq!(error.code(), "conflict");
+    assert_eq!(ledger.commands().len(), 0);
+    assert_eq!(store.fulfillment_status("order-coupon-1"), "credit_started");
+}
+
+#[tokio::test]
+async fn concurrent_stale_recovery_has_one_fenced_owner() {
+    let store = Arc::new(MockAccountValueFulfillmentStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let mut context = coupon_context("50");
+    context.fulfillment_status = "credit_started".to_owned();
+    context.credit_intent = Some(AccountValueCreditIntent {
+        attempt: 1,
+        request_no: "request-coupon-1".to_owned(),
+        idempotency_key: "coupon-recharge:fulfill:order-coupon-1".to_owned(),
+        fencing_key: "worker-1".to_owned(),
+    });
+    store.seed_context(context);
+    store.updated_at.lock().expect("updated at lock").insert(
+        "order-coupon-1".to_owned(),
+        "1971-01-01T00:00:00Z".to_owned(),
+    );
+    ledger
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::credit(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                AccountValueAssetCode::TokenBank,
+                CommerceMoney::new("50").expect("grant"),
+                "TOKEN_BANK",
+                CommerceLedgerBusinessType::TOKEN_BANK_GRANT,
+                "order-coupon-1",
+                "request-coupon-1",
+                "coupon-recharge:fulfill:order-coupon-1",
+            )
+            .expect("credit command"),
+        )
+        .await
+        .expect("original credit");
+
+    let first_store = store.clone();
+    let first_ledger = ledger.clone();
+    let second_store = store.clone();
+    let second_ledger = ledger.clone();
+    let (first, second) = tokio::join!(
+        recover_account_value_credit_intent(
+            first_store.as_ref(),
+            first_ledger.as_ref(),
+            coupon_command(),
+            sdkwork_order_service::AccountValueCreditRecovery {
+                stale_before: "2026-11-30T00:00:00Z".to_owned(),
+                fencing_key: "recovery-a".to_owned(),
+            },
+        ),
+        recover_account_value_credit_intent(
+            second_store.as_ref(),
+            second_ledger.as_ref(),
+            coupon_command(),
+            sdkwork_order_service::AccountValueCreditRecovery {
+                stale_before: "2026-11-30T00:00:00Z".to_owned(),
+                fencing_key: "recovery-b".to_owned(),
+            },
+        ),
+    );
+
+    assert_ne!(first.is_ok(), second.is_ok());
+    assert_eq!(ledger.commands().len(), 3);
+    assert_eq!(store.fulfillment_status("order-coupon-1"), "fulfilled");
+    let commands = ledger.commands();
+    assert_eq!(
+        commands[1].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Debit
+    );
+    assert_eq!(
+        commands[2].operation,
+        sdkwork_order_service::AccountValueLedgerOperation::Credit
+    );
+    assert_eq!(
+        commands[2].idempotency_key,
+        "coupon-recharge:fulfill:order-coupon-1:credit:2"
+    );
+}
+
+#[tokio::test]
+async fn coupon_failure_marker_preserves_active_credit_and_compensation_stages() {
+    let store = MockAccountValueFulfillmentStore::default();
+    for status in ["processing", "credit_started", "compensating"] {
+        let mut context = coupon_context("50");
+        context.fulfillment_status = status.to_owned();
+        store.seed_context(context);
+        let marked = store
+            .mark_coupon_redemption_fulfillment_failed(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                "order-coupon-1",
+                "dependency failed",
+            )
+            .await
+            .expect("failure marker");
+        assert!(!marked, "{status} must retain its durable stage");
+        assert_eq!(store.fulfillment_status("order-coupon-1"), status);
+    }
+}
+
+#[tokio::test]
+async fn failed_credit_attempt_retains_intent_until_explicit_stale_recovery() {
+    let store = MockAccountValueFulfillmentStore::default();
+    store.seed_context(coupon_context("50"));
+    let ledger = MockAccountValueLedgerPort::default();
+    ledger.fail_next("ledger transport failed");
+
+    let error = fulfill_account_value_order(&store, &ledger, coupon_command())
+        .await
+        .expect_err("credit must fail");
+    assert_eq!(error.code(), "provider-unavailable");
+    assert_eq!(
+        store
+            .contexts
+            .lock()
+            .expect("contexts lock")
+            .get("order-coupon-1")
+            .expect("coupon context")
+            .fulfillment_status,
+        "credit_started"
+    );
+
+    let active = fulfill_account_value_order(&store, &ledger, coupon_command())
+        .await
+        .expect_err("active credit must not be compensated by a normal retry");
+    assert_eq!(active.code(), "conflict");
+    assert_eq!(ledger.commands().len(), 0);
 }
 
 fn coupon_context(grant_amount: &str) -> AccountValueFulfillmentContext {
@@ -645,6 +1071,7 @@ fn coupon_context(grant_amount: &str) -> AccountValueFulfillmentContext {
         coupon_benefit: Some(CouponRedemptionBenefit::TokenBankCredit {
             grant_amount: CommerceMoney::new(grant_amount).expect("coupon benefit grant"),
         }),
+        credit_intent: None,
     }
 }
 
@@ -693,16 +1120,16 @@ impl CouponRedemptionPort for MockCouponRedemptionPort {
             .lock()
             .expect("coupon requests lock")
             .push(request.clone());
-        let mut consumed = self
-            .consumed_request_nos
-            .lock()
-            .expect("consumed locks");
+        let mut consumed = self.consumed_request_nos.lock().expect("consumed locks");
         let replayed = consumed.iter().any(|value| value == &request.request_no);
         if !replayed {
             consumed.push(request.request_no);
         }
         let grant_amount = self.grant_amount.clone();
-        let benefit = self.benefit.clone().unwrap_or(CouponRedemptionBenefit::TokenBankCredit { grant_amount });
+        let benefit = self
+            .benefit
+            .clone()
+            .unwrap_or(CouponRedemptionBenefit::TokenBankCredit { grant_amount });
         Box::pin(async move {
             // Yield so a concurrent replay reaches redemption before this
             // attempt finishes fulfilment.
@@ -732,7 +1159,10 @@ impl MembershipPurchaseFulfillmentPort for SuccessfulSubscriptionMembershipPort 
         &'a self,
         request: CouponSubscriptionFulfillmentRequest,
     ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionFulfillmentOutcome> {
-        self.requests.lock().expect("membership requests").push(request);
+        self.requests
+            .lock()
+            .expect("membership requests")
+            .push(request);
         Box::pin(async {
             Ok(CouponSubscriptionFulfillmentOutcome {
                 accepted: true,
@@ -773,7 +1203,9 @@ async fn coupon_subscription_local_commit_failure_preserves_remote_grant_stage()
     store.seed_context(context);
     let mut coupon = MockCouponRedemptionPort::new("300");
     coupon.benefit = Some(benefit);
-    let membership = SuccessfulSubscriptionMembershipPort { requests: Mutex::new(Vec::new()) };
+    let membership = SuccessfulSubscriptionMembershipPort {
+        requests: Mutex::new(Vec::new()),
+    };
     store.fail_next_commit();
 
     let error = redeem_coupon_and_fulfill_order(
@@ -786,7 +1218,10 @@ async fn coupon_subscription_local_commit_failure_preserves_remote_grant_stage()
     .await
     .expect_err("local commit failure");
     assert!(matches!(error, CouponFulfillmentError::BenefitDelivery(_)));
-    assert_eq!(store.fulfillment_status("order-coupon-1"), "processing_membership_granted");
+    assert_eq!(
+        store.fulfillment_status("order-coupon-1"),
+        "processing_membership_granted"
+    );
     assert_eq!(membership.requests.lock().expect("requests").len(), 1);
     assert_eq!(store.release_calls(), 0);
     // Retry reuses the deterministic membership idempotency key, then commits.
@@ -808,6 +1243,7 @@ async fn coupon_subscription_local_commit_failure_preserves_remote_grant_stage()
 struct MockAccountValueFulfillmentStore {
     contexts: Mutex<HashMap<String, AccountValueFulfillmentContext>>,
     failure_evidence: Mutex<HashMap<String, String>>,
+    updated_at: Mutex<HashMap<String, String>>,
     reserve_calls: Mutex<u32>,
     commit_calls: Mutex<u32>,
     release_calls: Mutex<u32>,
@@ -1065,11 +1501,19 @@ impl PhysicalGoodsFulfillmentPort for CapturingPhysicalGoodsFulfillmentPort {
 #[derive(Default)]
 struct CapturingMembershipPurchaseFulfillmentPort {
     requests: Mutex<Vec<MembershipPurchaseFulfillmentRequest>>,
+    recharge_requests: Mutex<Vec<MembershipQuotaRechargeFulfillmentRequest>>,
 }
 
 impl CapturingMembershipPurchaseFulfillmentPort {
     fn requests(&self) -> Vec<MembershipPurchaseFulfillmentRequest> {
         self.requests.lock().expect("requests lock").clone()
+    }
+
+    fn recharge_requests(&self) -> Vec<MembershipQuotaRechargeFulfillmentRequest> {
+        self.recharge_requests
+            .lock()
+            .expect("recharge requests lock")
+            .clone()
     }
 }
 
@@ -1101,12 +1545,20 @@ impl MembershipPurchaseFulfillmentPort for CapturingMembershipPurchaseFulfillmen
 
     fn fulfill_membership_quota_recharge<'a>(
         &'a self,
-        _request: MembershipQuotaRechargeFulfillmentRequest,
+        request: MembershipQuotaRechargeFulfillmentRequest,
     ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipQuotaRechargeFulfillmentOutcome> {
+        self.recharge_requests
+            .lock()
+            .expect("recharge requests lock")
+            .push(request);
         Box::pin(async {
-            Err(CommerceServiceError::unsupported_capability(
-                "quota recharge should not be called for membership purchase",
-            ))
+            Ok(MembershipQuotaRechargeFulfillmentOutcome {
+                accepted: true,
+                replayed: false,
+                subscription_id: "subscription-1".to_owned(),
+                balance_after: 2000,
+                fulfillment_status: "fulfilled".to_owned(),
+            })
         })
     }
 }
@@ -1163,10 +1615,29 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
     fn reserve_account_value_fulfillment<'a>(
         &'a self,
         _command: &'a FulfillAccountValueOrderCommand,
-        _context: &'a AccountValueFulfillmentContext,
+        context: &'a AccountValueFulfillmentContext,
     ) -> AccountValueFulfillmentFuture<'a, ()> {
         *self.reserve_calls.lock().expect("reserve lock") += 1;
-        Box::pin(async { Ok(()) })
+        let mut contexts = self.contexts.lock().expect("contexts lock");
+        match contexts.get_mut(&context.order_id) {
+            Some(current) if !current.already_fulfilled() && !current.fulfillment_in_progress() => {
+                current.fulfillment_status = "processing".to_owned();
+                Box::pin(async { Ok(()) })
+            }
+            Some(current) if current.already_fulfilled() || current.fulfillment_in_progress() => {
+                Box::pin(async { Ok(()) })
+            }
+            Some(_) => Box::pin(async {
+                Err(CommerceServiceError::conflict(
+                    "account value fulfillment reservation could not be claimed",
+                ))
+            }),
+            None => Box::pin(async {
+                Err(CommerceServiceError::not_found(
+                    "account value order was not found",
+                ))
+            }),
+        }
     }
 
     fn mark_coupon_redemption_fulfillment_failed<'a>(
@@ -1181,7 +1652,12 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
         let Some(context) = contexts.get_mut(order_id) else {
             return Box::pin(async { Ok(false) });
         };
-        if context.already_fulfilled() {
+        if context.already_fulfilled()
+            || !matches!(
+                context.fulfillment_status.as_str(),
+                "unfulfilled" | "failed" | "processing_membership_granted"
+            )
+        {
             return Box::pin(async { Ok(false) });
         }
         context.fulfillment_status = "failed".to_owned();
@@ -1204,6 +1680,186 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
         Box::pin(async { Ok(()) })
     }
 
+    fn mark_account_value_credit_started<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()> {
+        let mut contexts = self.contexts.lock().expect("contexts lock");
+        let result = match contexts.get_mut(&context.order_id) {
+            Some(current)
+                if current.fulfillment_status == "processing"
+                    && (current
+                        .credit_intent
+                        .as_ref()
+                        .map(|intent| intent.attempt)
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        == context.credit_intent.as_ref().map(|intent| intent.attempt)
+                        || (current.credit_intent.is_some()
+                            && current.credit_intent == context.credit_intent)) =>
+            {
+                current.fulfillment_status = "credit_started".to_owned();
+                current.credit_intent = context.credit_intent.clone();
+                self.updated_at
+                    .lock()
+                    .expect("updated at lock")
+                    .insert(context.order_id.clone(), "9999-12-31T23:59:59Z".to_owned());
+                Ok(())
+            }
+            Some(current)
+                if matches!(
+                    current.fulfillment_status.as_str(),
+                    "credit_started" | "processing_membership_granted"
+                ) && current.credit_intent == context.credit_intent =>
+            {
+                Ok(())
+            }
+            _ => Err(CommerceServiceError::conflict(
+                "account value credit intent could not be persisted",
+            )),
+        };
+        Box::pin(async move { result })
+    }
+
+    fn claim_account_value_credit_compensation<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+        recovery: Option<&'a sdkwork_order_service::AccountValueCreditRecovery>,
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim> {
+        let mut contexts = self.contexts.lock().expect("contexts lock");
+        let mut updated_at = self.updated_at.lock().expect("updated at lock");
+        let claim = match contexts.get_mut(&context.order_id) {
+            Some(current)
+                if matches!(
+                    current.fulfillment_status.as_str(),
+                    "credit_started" | "compensating"
+                ) && recovery.is_none()
+                    && current
+                        .credit_intent
+                        .as_ref()
+                        .map(|intent| intent.fencing_key.as_str())
+                        == context
+                            .credit_intent
+                            .as_ref()
+                            .map(|intent| intent.fencing_key.as_str()) =>
+            {
+                current.fulfillment_status = "compensating".to_owned();
+                AccountValueCreditCompensationClaim::Claimed
+            }
+            Some(current)
+                if matches!(
+                    current.fulfillment_status.as_str(),
+                    "credit_started" | "compensating"
+                ) && recovery.is_some_and(|recovery| {
+                    updated_at
+                        .get(&context.order_id)
+                        .is_none_or(|updated| updated < &recovery.stale_before)
+                }) =>
+            {
+                current.fulfillment_status = "compensating".to_owned();
+                if let Some(intent) = current.credit_intent.as_mut() {
+                    intent.fencing_key = recovery.expect("matched recovery").fencing_key.clone();
+                } else {
+                    current.credit_intent = context.credit_intent.clone();
+                }
+                updated_at.insert(context.order_id.clone(), "9999-12-31T23:59:59Z".to_owned());
+                AccountValueCreditCompensationClaim::Claimed
+            }
+            Some(current) if current.already_fulfilled() => {
+                AccountValueCreditCompensationClaim::AlreadyFulfilled
+            }
+            _ => AccountValueCreditCompensationClaim::InProgress,
+        };
+        Box::pin(async move { Ok(claim) })
+    }
+
+    fn mark_account_value_credit_compensated<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueFulfillmentContext> {
+        let mut contexts = self.contexts.lock().expect("contexts lock");
+        let Some(current) = contexts.get_mut(&context.order_id) else {
+            return Box::pin(async {
+                Err(CommerceServiceError::not_found(
+                    "account value order was not found",
+                ))
+            });
+        };
+        if current.fulfillment_status != "compensating"
+            || current
+                .credit_intent
+                .as_ref()
+                .map(|intent| intent.fencing_key.as_str())
+                != context
+                    .credit_intent
+                    .as_ref()
+                    .map(|intent| intent.fencing_key.as_str())
+        {
+            return Box::pin(async {
+                Err(CommerceServiceError::conflict(
+                    "account value compensation fencing key is no longer current",
+                ))
+            });
+        }
+        let mut recovered_context = context.clone();
+        if let Some(current) = contexts.get_mut(&context.order_id) {
+            if current.fulfillment_status == "compensating"
+                && current
+                    .credit_intent
+                    .as_ref()
+                    .map(|intent| intent.fencing_key.as_str())
+                    == context
+                        .credit_intent
+                        .as_ref()
+                        .map(|intent| intent.fencing_key.as_str())
+            {
+                let previous = current.credit_intent.clone().unwrap_or(
+                    sdkwork_order_service::AccountValueCreditIntent {
+                        attempt: 0,
+                        request_no: String::new(),
+                        idempotency_key: String::new(),
+                        fencing_key: context
+                            .credit_intent
+                            .as_ref()
+                            .map(|intent| intent.fencing_key.clone())
+                            .unwrap_or_default(),
+                    },
+                );
+                let attempt = previous.attempt.max(
+                    context
+                        .credit_intent
+                        .as_ref()
+                        .map(|intent| intent.attempt)
+                        .unwrap_or(0),
+                ) + 1;
+                let idempotency_key = format!(
+                    "{}:credit:{}",
+                    context
+                        .subject
+                        .fulfillment_idempotency_key(&context.order_id)
+                        .expect("fulfillment key"),
+                    attempt
+                );
+                current.fulfillment_status = "processing".to_owned();
+                current.credit_intent = Some(sdkwork_order_service::AccountValueCreditIntent {
+                    attempt,
+                    request_no: format!("{}:credit:{}", context.order_id, attempt),
+                    idempotency_key: idempotency_key.clone(),
+                    fencing_key: context
+                        .credit_intent
+                        .as_ref()
+                        .map(|intent| intent.fencing_key.clone())
+                        .unwrap_or_default(),
+                });
+                recovered_context = current.clone();
+            }
+        }
+        Box::pin(async move { Ok(recovered_context) })
+    }
+
     fn release_account_value_fulfillment_reservation<'a>(
         &'a self,
         _command: &'a FulfillAccountValueOrderCommand,
@@ -1220,7 +1876,11 @@ impl AccountValueFulfillmentStore for MockAccountValueFulfillmentStore {
     ) -> AccountValueFulfillmentFuture<'a, FulfillAccountValueOrderOutcome> {
         if *self.fail_next_commit.lock().expect("commit failure lock") {
             *self.fail_next_commit.lock().expect("commit failure lock") = false;
-            return Box::pin(async { Err(CommerceServiceError::storage("injected local commit failure")) });
+            return Box::pin(async {
+                Err(CommerceServiceError::storage(
+                    "injected local commit failure",
+                ))
+            });
         }
         *self.commit_calls.lock().expect("commit lock") += 1;
         let mut contexts = self.contexts.lock().expect("contexts lock");
@@ -1272,9 +1932,9 @@ impl AccountValueLedgerPort for MockAccountValueLedgerPort {
     ) -> AccountValueFulfillmentFuture<'a, AccountValueLedgerOutcome> {
         *self.attempts.lock().expect("attempts lock") += 1;
         if let Some(message) = self.fail_next.lock().expect("fail next lock").take() {
-            return Box::pin(async move {
-                Err(CommerceServiceError::provider_unavailable(message))
-            });
+            return Box::pin(
+                async move { Err(CommerceServiceError::provider_unavailable(message)) },
+            );
         }
         Box::pin(async move {
             // Yield so a concurrent replay reaches the idempotency guard too.

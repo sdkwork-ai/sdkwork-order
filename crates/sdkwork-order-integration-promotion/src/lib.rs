@@ -130,7 +130,11 @@ impl PromotionDiscountPort for PromotionDiscountAdapter {
                 &request.request_no,
                 &request.idempotency_key,
             )?;
-            let item = self.store.postgres.apply_promotion_discount(command).await?;
+            let item = self
+                .store
+                .postgres
+                .apply_promotion_discount(command)
+                .await?;
             Ok(PromotionDiscountOutcome {
                 discount_amount_minor: discount_amount_minor_from_item(&item)?,
             })
@@ -190,10 +194,7 @@ mod tests {
             "success",
         )
         .expect("item");
-        assert_eq!(
-            discount_amount_minor_from_item(&item).expect("minor"),
-            3000
-        );
+        assert_eq!(discount_amount_minor_from_item(&item).expect("minor"), 3000);
 
         let decimal = PromotionUserCouponItem::new(
             "coupon-2",

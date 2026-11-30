@@ -44,7 +44,8 @@ use sdkwork_payment_providers::{
 };
 use sdkwork_payment_repository_sqlx::{
     claim_due_payment_attempts_postgres, claim_due_refunds_postgres,
-    claim_succeeded_unsettled_payment_attempts_postgres, ensure_provider_account_matches,
+    claim_succeeded_unsettled_payment_attempts_postgres,
+    claim_succeeded_unsettled_refunds_postgres, ensure_provider_account_matches,
     load_active_provider_account_postgres, load_claim_attempt_provider_context_postgres,
     load_provider_account_for_existing_payment_postgres, provider_account_binding,
     ClaimedPaymentAttempt, ClaimedRefund,
@@ -87,11 +88,16 @@ pub struct PaymentCompensationRunSummary {
     pub claimed_refunds: usize,
     /// Settled (`succeeded`) attempts claimed for order-side convergence.
     pub claimed_settled_attempts: usize,
+    /// Settled (`succeeded`) refunds claimed for order-side convergence.
+    pub claimed_settled_refunds: usize,
     pub payment_events_applied: usize,
     pub refund_events_applied: usize,
     /// Convergence sweeps that re-entered settlement for an
     /// already-succeeded attempt (idempotent when the order was fine).
     pub converged_payments: usize,
+    /// Convergence sweeps that re-entered settlement for an
+    /// already-succeeded refund (idempotent when the order was fine).
+    pub converged_refunds: usize,
     pub payments_still_pending: usize,
     pub payments_not_found: usize,
     pub refunds_still_processing: usize,
@@ -136,8 +142,10 @@ pub async fn run_payment_compensation_pass_with_registries(
         claimed_payment_attempts: 0,
         claimed_refunds: 0,
         claimed_settled_attempts: 0,
+        claimed_settled_refunds: 0,
         payment_events_applied: 0,
         converged_payments: 0,
+        converged_refunds: 0,
         refund_events_applied: 0,
         payments_still_pending: 0,
         payments_not_found: 0,
@@ -233,6 +241,46 @@ pub async fn run_payment_compensation_pass_with_registries(
                     order_id = %attempt.order_id,
                     error = ?error,
                     "settled payment convergence failed for one attempt"
+                );
+            }
+        }
+    }
+
+    // Refund convergence is the counterpart to the settled-attempt sweep:
+    // Payment may have persisted succeeded before the order rejected settlement
+    // or crashed. Because terminal refunds are absent from claim_due_refunds,
+    // this independent claim is required; otherwise a successful provider
+    // refund could remain unrecorded by the order forever.
+    let settled_refunds = claim_succeeded_unsettled_refunds_postgres(
+        pool,
+        tenant_id,
+        organization_id,
+        config.batch_size,
+        now_seconds,
+        config.min_age_seconds,
+    )
+    .await?;
+    summary.claimed_settled_refunds = settled_refunds.len();
+    for refund in settled_refunds {
+        match converge_settled_refund(
+            pool,
+            &ports,
+            &refund_state_store,
+            refund_notify_registry,
+            &refund,
+        )
+        .await
+        {
+            Ok(ConvergedRefund::Converged) => summary.converged_refunds += 1,
+            Ok(ConvergedRefund::Unrepresentable) => summary.skipped_unrepresentable += 1,
+            Err(error) => {
+                summary.errors += 1;
+                tracing::warn!(
+                    target = "order.payment_compensation",
+                    refund_no = %refund.refund_no,
+                    order_id = %refund.order_id,
+                    error = ?error,
+                    "settled refund convergence failed for one refund"
                 );
             }
         }
@@ -524,6 +572,84 @@ async fn converge_settled_payment_attempt(
         "convergence sweep re-entered settlement for a succeeded attempt"
     );
     Ok(ConvergedPayment::Converged)
+}
+
+/// Outcome of one settled-refund convergence claim.
+enum ConvergedRefund {
+    Converged,
+    Unrepresentable,
+}
+
+async fn converge_settled_refund(
+    pool: &PgPool,
+    ports: &StorePaymentNotifyPorts,
+    refund_state_store: &PostgresCommerceOrderStore,
+    refund_registry: &dyn RefundNotifyHandlerRegistry,
+    refund: &ClaimedRefund,
+) -> Result<ConvergedRefund, CommerceServiceError> {
+    let Some(context) =
+        load_claim_attempt_provider_context_postgres(pool, &refund.payment_attempt_id).await?
+    else {
+        return Ok(ConvergedRefund::Unrepresentable);
+    };
+    if context.tenant_id != refund.tenant_id
+        || context.organization_id != refund.organization_id
+        || context.attempt_id != refund.payment_attempt_id
+    {
+        return Err(CommerceServiceError::conflict(
+            "settled refund provider context does not match its persisted scope",
+        ));
+    }
+    let provider_code = context.provider_code.trim().to_ascii_lowercase();
+    let Some(raw_status) =
+        compensation_refund_raw_status(&provider_code, ProviderRefundSubmissionState::Succeeded)
+    else {
+        tracing::warn!(
+            target = "order.payment_compensation",
+            refund_no = %refund.refund_no,
+            provider_code,
+            "refund convergence: provider has no succeeded notify representation; skipped"
+        );
+        return Ok(ConvergedRefund::Unrepresentable);
+    };
+    let refund_amount_minor = refund
+        .amount
+        .parse::<i64>()
+        .map_err(|_| CommerceServiceError::conflict("refund convergence amount is invalid"))?;
+    let event = PaymentNotifyEvent {
+        provider_code: provider_code.clone(),
+        provider_event_id: Some(format!(
+            "reconcile:{provider_code}:{}:{}:succeeded",
+            context.out_trade_no, refund.refund_no
+        )),
+        event_type: Some("reconcile.refund".to_owned()),
+        out_trade_no: Some(context.out_trade_no.clone()),
+        payment_status: Some(raw_status.to_owned()),
+        payload: serde_json::json!({
+            "out_refund_no": refund.refund_no,
+            "refund_status": raw_status,
+            "amount": refund_amount_minor,
+            "currency": refund.currency_code,
+            "out_trade_no": context.out_trade_no,
+            "source": "refund-convergence",
+        }),
+        tenant_id: Some(context.tenant_id.clone()),
+        organization_id: context.organization_id.clone(),
+        converged_attempt: false,
+    };
+    let outcome =
+        process_refund_notify_verified(event, ports, refund_state_store, refund_registry).await?;
+    tracing::info!(
+        target = "order.payment_compensation",
+        webhook_event_id = %outcome.webhook_event_id,
+        refund_no = %refund.refund_no,
+        order_id = %refund.order_id,
+        order_refund_marked = outcome.order_refund_marked,
+        replayed = outcome.replayed,
+        status = %outcome.status,
+        "refund convergence re-entered settlement for a succeeded refund"
+    );
+    Ok(ConvergedRefund::Converged)
 }
 
 async fn compensate_refund(

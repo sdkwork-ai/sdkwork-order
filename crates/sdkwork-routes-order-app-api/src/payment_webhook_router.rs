@@ -140,10 +140,13 @@ pub fn app_payment_webhook_router_with_postgres_pool_and_integrations_and_regist
             account_value_ledger_port.clone(),
             None,
             None,
-            Arc::new(sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
-                pool.clone(),
-                account_value_ledger_port.clone(),
-            )),
+            Arc::new(
+                sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::with_membership_refund(
+                    pool.clone(),
+                    account_value_ledger_port.clone(),
+                    sdkwork_order_integration_membership::membership_purchase_refund_port_from_postgres_pool(pool.clone()),
+                ),
+            ),
         )
     });
     let framework = Arc::new(ProviderWebhookFramework::new(

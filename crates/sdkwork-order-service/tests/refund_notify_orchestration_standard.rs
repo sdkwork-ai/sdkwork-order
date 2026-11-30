@@ -2,16 +2,19 @@
 //! block: verify → ingest → refund status dispatch (refunded / refund_failed
 //! / accepted), with terminal-safe idempotency on the order side.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_service::{
-    process_refund_notify, OwnerOrderRefundStateFuture, OwnerOrderRefundStateOutcome,
+    process_refund_notify, process_refund_notify_verified, refund_notify_handler_registry_with,
+    NoopAccountValueLedgerPort, OwnerOrderRefundStateFuture, OwnerOrderRefundStateOutcome,
     PaymentNotifyAttemptContext, PaymentNotifyEvent, PaymentNotifyVerifyFuture,
-    PaymentNotifyVerifyPort, RefundNotifyContext, RefundNotifyIngestFuture,
-    RefundNotifyIngestOutcome, RefundNotifyIngestPort, RefundNotifyStatePort,
-    REFUND_NOTIFY_STATUS_ACCEPTED, REFUND_NOTIFY_STATUS_REFUNDED,
-    REFUND_NOTIFY_STATUS_REFUND_FAILED,
+    PaymentNotifyVerifyPort, RefundNotifyContext, RefundNotifyHandler, RefundNotifyHandlerFuture,
+    RefundNotifyHandlerRegistry, RefundNotifyIngestFuture, RefundNotifyIngestOutcome,
+    RefundNotifyIngestPort, RefundNotifyStatePort, RefundRequestSettlementContext,
+    RefundRequestSettlementFuture, RefundRequestSettlementPort,
+    ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED, REFUND_NOTIFY_STATUS_ACCEPTED,
+    REFUND_NOTIFY_STATUS_REFUNDED, REFUND_NOTIFY_STATUS_REFUND_FAILED,
 };
 
 fn notify_attempt(order_id: &str) -> PaymentNotifyAttemptContext {
@@ -83,7 +86,10 @@ impl RefundNotifyIngestPort for MockRefundIngestPort {
 struct MockRefundStatePort {
     calls: Mutex<u32>,
     statuses: Mutex<Vec<String>>,
+    reconciliation_calls: Mutex<Vec<(String, String)>>,
     terminal: bool,
+    reject_refunded: bool,
+    fail_reconciliation: bool,
 }
 
 impl MockRefundStatePort {
@@ -94,6 +100,13 @@ impl MockRefundStatePort {
     fn statuses(&self) -> Vec<String> {
         self.statuses.lock().expect("state lock").clone()
     }
+
+    fn reconciliation_calls(&self) -> Vec<(String, String)> {
+        self.reconciliation_calls
+            .lock()
+            .expect("reconciliation lock")
+            .clone()
+    }
 }
 
 impl RefundNotifyStatePort for MockRefundStatePort {
@@ -102,6 +115,13 @@ impl RefundNotifyStatePort for MockRefundStatePort {
         _attempt: &'a sdkwork_order_service::OrderPaymentSettlementAttempt,
         refund_status: &'a str,
     ) -> OwnerOrderRefundStateFuture<'a> {
+        if self.reject_refunded && refund_status == "refunded" {
+            return Box::pin(async {
+                Err(CommerceServiceError::unsupported_capability(
+                    "entitlement reversal is unavailable",
+                ))
+            });
+        }
         *self.calls.lock().expect("state lock") += 1;
         self.statuses
             .lock()
@@ -114,6 +134,31 @@ impl RefundNotifyStatePort for MockRefundStatePort {
                 refund_status,
                 terminal_preserved: terminal,
             })
+        })
+    }
+
+    fn mark_owner_order_refund_reconciliation_required<'a>(
+        &'a self,
+        _attempt: &'a sdkwork_order_service::OrderPaymentSettlementAttempt,
+        refund_id: &'a str,
+        reason_code: &'a str,
+    ) -> OwnerOrderRefundStateFuture<'a> {
+        self.reconciliation_calls
+            .lock()
+            .expect("reconciliation lock")
+            .push((refund_id.to_owned(), reason_code.to_owned()));
+        let fail = self.fail_reconciliation;
+        Box::pin(async move {
+            if fail {
+                Err(CommerceServiceError::provider_unavailable(
+                    "reconciliation store is unavailable",
+                ))
+            } else {
+                Ok(OwnerOrderRefundStateOutcome {
+                    refund_status: ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED.to_owned(),
+                    terminal_preserved: false,
+                })
+            }
         })
     }
 }
@@ -263,4 +308,338 @@ async fn missing_provider_event_id_derives_stable_fallback_identity() {
     let outcome = run(&verify, &ingest, &state).await.expect("refund notify");
     assert_eq!(REFUND_NOTIFY_STATUS_ACCEPTED, outcome.status);
     assert_eq!(0, state.calls());
+}
+
+#[derive(Default)]
+struct RecordingRefundHandler {
+    calls: Mutex<Vec<&'static str>>,
+    reject_validation: bool,
+    state_calls_before_handle: Mutex<Vec<u32>>,
+    state: Option<Arc<MockRefundStatePort>>,
+}
+impl RefundNotifyHandler for RecordingRefundHandler {
+    fn business_type(&self) -> &'static str {
+        sdkwork_order_service::REFUND_NOTIFY_BUSINESS_REFUND
+    }
+
+    fn validate<'a>(
+        &'a self,
+        _ctx: &'a RefundNotifyContext,
+        _attempt: &'a PaymentNotifyAttemptContext,
+    ) -> RefundNotifyHandlerFuture<'a> {
+        self.calls.lock().expect("handler lock").push("validate");
+        let reject = self.reject_validation;
+        Box::pin(async move {
+            if reject {
+                Err(CommerceServiceError::unsupported_capability(
+                    "entitlement reversal is unavailable",
+                ))
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn handle<'a>(
+        &'a self,
+        _ctx: &'a RefundNotifyContext,
+        _attempt: &'a PaymentNotifyAttemptContext,
+    ) -> RefundNotifyHandlerFuture<'a> {
+        let state_calls = self
+            .state
+            .as_ref()
+            .map_or(0, |state| MockRefundStatePort::calls(state.as_ref()));
+        self.state_calls_before_handle
+            .lock()
+            .expect("handler lock")
+            .push(state_calls);
+        self.calls.lock().expect("handler lock").push("handle");
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct SingleHandlerRegistry(Arc<dyn RefundNotifyHandler>);
+
+impl RefundNotifyHandlerRegistry for SingleHandlerRegistry {
+    fn resolve(&self, business_type: &str) -> Option<Arc<dyn RefundNotifyHandler>> {
+        (business_type == sdkwork_order_service::REFUND_NOTIFY_BUSINESS_REFUND)
+            .then(|| self.0.clone())
+    }
+}
+
+#[tokio::test]
+async fn entitlement_validation_failure_prevents_order_settlement_and_business_effects() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-entitlement".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-entitlement", "succeeded")),
+            payment_attempt: Some(notify_attempt("order-entitlement")),
+        },
+    };
+    let state = MockRefundStatePort::default();
+    let handler = Arc::new(RecordingRefundHandler {
+        reject_validation: true,
+        ..Default::default()
+    });
+    let registry = SingleHandlerRegistry(handler.clone());
+
+    let error =
+        process_refund_notify_verified(refund_event("wechat_pay"), &ingest, &state, &registry)
+            .await
+            .expect_err("unsupported entitlement refund must fail closed");
+
+    assert_eq!(error.code(), "unsupported-capability");
+    assert_eq!(
+        vec!["validate"],
+        *handler.calls.lock().expect("handler lock")
+    );
+    assert_eq!(0, state.calls());
+    assert_eq!(
+        vec![(
+            "refund-order-entitlement".to_owned(),
+            "entitlement_reversal_unavailable".to_owned()
+        )],
+        state.reconciliation_calls()
+    );
+}
+
+#[tokio::test]
+async fn order_settlement_guard_failure_records_reconciliation_without_business_effects() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-order-guard".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-guard", "succeeded")),
+            payment_attempt: Some(notify_attempt("order-guard")),
+        },
+    };
+    let state = MockRefundStatePort {
+        reject_refunded: true,
+        ..Default::default()
+    };
+    let handler = Arc::new(RecordingRefundHandler::default());
+    let registry = SingleHandlerRegistry(handler.clone());
+
+    let error =
+        process_refund_notify_verified(refund_event("wechat_pay"), &ingest, &state, &registry)
+            .await
+            .expect_err("order settlement guard must fail closed");
+
+    assert_eq!(error.code(), "unsupported-capability");
+    assert_eq!(0, state.calls());
+    assert_eq!(
+        vec!["validate"],
+        *handler.calls.lock().expect("handler lock")
+    );
+    assert_eq!(
+        vec![(
+            "refund-order-guard".to_owned(),
+            "entitlement_reversal_unavailable".to_owned()
+        )],
+        state.reconciliation_calls()
+    );
+}
+
+#[tokio::test]
+async fn non_success_refund_rejection_does_not_record_success_reconciliation() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-refund-failed".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-failed", "failed")),
+            payment_attempt: Some(notify_attempt("order-failed")),
+        },
+    };
+    let state = MockRefundStatePort::default();
+    let handler = Arc::new(RecordingRefundHandler {
+        reject_validation: true,
+        ..Default::default()
+    });
+    let registry = SingleHandlerRegistry(handler);
+
+    let error =
+        process_refund_notify_verified(refund_event("wechat_pay"), &ingest, &state, &registry)
+            .await
+            .expect_err("validation failure remains retryable");
+
+    assert_eq!(error.code(), "unsupported-capability");
+    assert!(state.reconciliation_calls().is_empty());
+}
+
+#[tokio::test]
+async fn reconciliation_persistence_failure_does_not_ack_the_refund() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-reconciliation-failure".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-reconciliation-failure", "succeeded")),
+            payment_attempt: Some(notify_attempt("order-reconciliation-failure")),
+        },
+    };
+    let state = MockRefundStatePort {
+        reject_refunded: true,
+        fail_reconciliation: true,
+        ..Default::default()
+    };
+
+    let error = process_refund_notify_verified(
+        refund_event("wechat_pay"),
+        &ingest,
+        &state,
+        &SingleHandlerRegistry(Arc::new(RecordingRefundHandler::default())),
+    )
+    .await
+    .expect_err("reconciliation persistence failure must not be acked");
+
+    assert_eq!(error.code(), "provider-unavailable");
+    assert_eq!(1, state.reconciliation_calls().len());
+}
+
+#[tokio::test]
+async fn validated_refund_runs_business_effects_after_order_settlement() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-validated".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-validated", "succeeded")),
+            payment_attempt: Some(notify_attempt("order-validated")),
+        },
+    };
+    let state = Arc::new(MockRefundStatePort::default());
+    let handler = Arc::new(RecordingRefundHandler {
+        state: Some(state.clone()),
+        ..Default::default()
+    });
+    let registry = SingleHandlerRegistry(handler.clone());
+
+    let outcome = process_refund_notify_verified(
+        refund_event("wechat_pay"),
+        &ingest,
+        state.as_ref(),
+        &registry,
+    )
+    .await
+    .expect("validated refund");
+
+    assert!(outcome.order_refund_marked);
+    assert_eq!(1, state.calls());
+    assert_eq!(
+        vec!["validate", "handle"],
+        *handler.calls.lock().expect("handler lock")
+    );
+    assert_eq!(
+        vec![1],
+        *handler
+            .state_calls_before_handle
+            .lock()
+            .expect("handler lock")
+    );
+}
+
+struct MockRefundSettlementPort {
+    request: Option<RefundRequestSettlementContext>,
+}
+
+impl RefundRequestSettlementPort for MockRefundSettlementPort {
+    fn load_refund_request_for_settlement<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _refund_no: &'a str,
+    ) -> RefundRequestSettlementFuture<'a, Option<RefundRequestSettlementContext>> {
+        let request = self.request.clone();
+        Box::pin(async move { Ok(request) })
+    }
+
+    fn mark_refund_request_settled<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _request_id: &'a str,
+        _target_status: &'a str,
+        _provider_reference_id: Option<&'a str>,
+    ) -> RefundRequestSettlementFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+fn subscription_refund_request() -> RefundRequestSettlementContext {
+    RefundRequestSettlementContext {
+        request_id: "refund-request-subscription".to_owned(),
+        tenant_id: "tenant-1".to_owned(),
+        organization_id: Some("org-1".to_owned()),
+        owner_user_id: "user-1".to_owned(),
+        original_order_id: "order-subscription".to_owned(),
+        target_asset: "subscription".to_owned(),
+        amount: "100".to_owned(),
+        currency_code: "CNY".to_owned(),
+        request_no: "refund-request-subscription".to_owned(),
+        status: "provider_refund_processing".to_owned(),
+        hold_id: Some("hold-subscription".to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn account_value_handler_rejects_succeeded_subscription_target_before_order_state() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-subscription-target".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-subscription", "succeeded")),
+            payment_attempt: Some(notify_attempt("order-subscription")),
+        },
+    };
+    let state = MockRefundStatePort::default();
+    let registry = refund_notify_handler_registry_with(
+        Arc::new(MockRefundSettlementPort {
+            request: Some(subscription_refund_request()),
+        }),
+        Arc::new(NoopAccountValueLedgerPort),
+        None,
+        None,
+    );
+
+    let error = process_refund_notify_verified(
+        refund_event("wechat_pay"),
+        &ingest,
+        &state,
+        registry.as_ref(),
+    )
+    .await
+    .expect_err("subscription target must fail closed");
+
+    assert_eq!(error.code(), "unsupported-capability");
+    assert_eq!(0, state.calls());
+}
+
+#[tokio::test]
+async fn account_value_handler_allows_processing_subscription_refund_without_side_effects() {
+    let ingest = MockRefundIngestPort {
+        outcome: RefundNotifyIngestOutcome {
+            webhook_event_id: "webhook-subscription-processing".to_owned(),
+            replayed: false,
+            refund: Some(refund_context("order-subscription", "processing")),
+            payment_attempt: Some(notify_attempt("order-subscription")),
+        },
+    };
+    let state = MockRefundStatePort::default();
+    let registry = refund_notify_handler_registry_with(
+        Arc::new(MockRefundSettlementPort {
+            request: Some(subscription_refund_request()),
+        }),
+        Arc::new(NoopAccountValueLedgerPort),
+        None,
+        None,
+    );
+
+    let outcome = process_refund_notify_verified(
+        refund_event("wechat_pay"),
+        &ingest,
+        &state,
+        registry.as_ref(),
+    )
+    .await
+    .expect("processing refund carries no settled money movement");
+
+    assert_eq!("refunding", outcome.status);
+    assert_eq!(1, state.calls());
 }

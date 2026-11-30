@@ -97,7 +97,6 @@ async fn execute_postgres_refund(
     credentials: &ProviderCredentialBundle,
     request: PaymentRefundExecutionRequest,
 ) -> Result<PaymentExecutorOutcome, CommerceServiceError> {
-    ensure_refund_asset_reversal_supported(pool, &request).await?;
     let command = payment_refund_command(&request)?;
     let mut refund = refunds.create_owner_refund(command).await?;
     if !refund_requires_provider_submission(&refund.status) {
@@ -172,50 +171,6 @@ async fn execute_postgres_refund(
         }
     }
     Ok(refund_outcome(refund))
-}
-
-async fn ensure_refund_asset_reversal_supported(
-    pool: &PgPool,
-    request: &PaymentRefundExecutionRequest,
-) -> Result<(), CommerceServiceError> {
-    let unsupported = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT o.subject IN ('membership', 'subscription')
-            OR LOWER(COALESCE(
-                NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'targetAsset', ''),
-                NULLIF(COALESCE(NULLIF(pa.callback_payload::text, ''), '{}')::jsonb ->> 'assetCode', ''),
-                NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'targetAsset', ''),
-                NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json::text, ''), '{}')::jsonb ->> 'assetCode', ''),
-                ''
-            )) = 'subscription'
-        FROM commerce_order o
-        LEFT JOIN commerce_order_item oi
-          ON oi.tenant_id = o.tenant_id AND oi.organization_id = o.organization_id
-         AND oi.order_id = o.id
-        LEFT JOIN commerce_payment_attempt pa
-          ON pa.tenant_id = o.tenant_id AND pa.organization_id = o.organization_id
-         AND pa.order_id = o.id
-        WHERE o.tenant_id = $1 AND o.organization_id = $2
-          AND o.owner_user_id = $3 AND o.id = $4
-        LIMIT 1
-        "#,
-    )
-    .bind(&request.tenant_id)
-    .bind(request.organization_id.as_deref().unwrap_or("0"))
-    .bind(&request.owner_user_id)
-    .bind(&request.original_order_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|error| {
-        CommerceServiceError::storage(format!("failed to validate refund asset reversal: {error}"))
-    })?
-    .ok_or_else(|| CommerceServiceError::not_found("refunded order was not found"))?;
-    if unsupported {
-        return Err(CommerceServiceError::unsupported_capability(
-            "membership and subscription refunds require an owning entitlement revoke/compensation operation",
-        ));
-    }
-    Ok(())
 }
 
 fn refund_requires_provider_submission(status: &str) -> bool {

@@ -1,5 +1,6 @@
 mod http_adapter;
 mod store_adapter;
+mod wire;
 
 pub use http_adapter::HttpAccountPointsCreditAdapter;
 pub use store_adapter::StoreAccountPointsCreditAdapter;

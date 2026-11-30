@@ -581,14 +581,13 @@ mod tests {
     #[test]
     fn list_query_carries_facets_through_the_builder() {
         let tags = crate::OrderTagSet::parse_many(["VIP", "risk"], "tags", 4).unwrap();
-        let query =
-            OrderManagementListQuery::new("t1", None, None, None, Some(1), Some(20))
-                .unwrap()
-                .with_facets(
-                    Some(crate::OrderScene::H5),
-                    tags,
-                    crate::OrderTagMatchMode::All,
-                );
+        let query = OrderManagementListQuery::new("t1", None, None, None, Some(1), Some(20))
+            .unwrap()
+            .with_facets(
+                Some(crate::OrderScene::H5),
+                tags,
+                crate::OrderTagMatchMode::All,
+            );
         assert_eq!(query.scene, Some(crate::OrderScene::H5));
         assert_eq!(query.tags.to_values(), vec!["vip", "risk"]);
         assert_eq!(query.tag_match, crate::OrderTagMatchMode::All);
@@ -632,7 +631,11 @@ mod tests {
     #[test]
     fn tag_commands_reject_an_over_long_tag_set() {
         let tags = (0..=crate::ORDER_TAG_MAX_COUNT)
-            .map(|index| crate::OrderTag::normalize(&format!("tag{index}")).unwrap().unwrap())
+            .map(|index| {
+                crate::OrderTag::normalize(&format!("tag{index}"))
+                    .unwrap()
+                    .unwrap()
+            })
             .collect::<Vec<_>>();
         assert!(AddOrderTagsCommand::new("t1", None, "o1", tags.clone(), None).is_err());
         assert!(

@@ -68,6 +68,9 @@ impl RefundNotifyHandlerRegistry for DefaultRefundNotifyHandlerRegistry {
 pub const ORDER_REFUND_STATUS_REFUNDING: &str = "refunding";
 pub const ORDER_REFUND_STATUS_REFUNDED: &str = "refunded";
 pub const ORDER_REFUND_STATUS_REFUND_FAILED: &str = "refund_failed";
+pub const ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED: &str = "reconciliation_required";
+
+const REFUND_RECONCILIATION_REASON_CODE: &str = "entitlement_reversal_unavailable";
 
 /// Canonical statuses reported for the refund notify response surface.
 pub const REFUND_NOTIFY_STATUS_REFUNDED: &str = "refunded";
@@ -184,9 +187,38 @@ pub async fn process_refund_notify_verified(
     };
 
     let settlement_attempt = order_payment_settlement_attempt_from_notify(attempt);
-    let state_outcome = refund_state_port
-        .mark_owner_order_refund_status(&settlement_attempt, order_refund_status)
-        .await?;
+    let handler = refund_handler_registry.resolve(&refund.business_type);
+    let settlement_result = async {
+        if let Some(handler) = handler.as_ref() {
+            handler.validate(refund, attempt).await?;
+        }
+        refund_state_port
+            .mark_owner_order_refund_status(&settlement_attempt, order_refund_status)
+            .await
+    }
+    .await;
+    let state_outcome = match settlement_result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if refund.status == "succeeded" {
+                tracing::error!(
+                    target = "order.refund_notify",
+                    refund_no = %refund.refund_no,
+                    order_id = %attempt.order_id,
+                    error = ?error,
+                    "provider refund succeeded but order settlement failed; recording reconciliation requirement"
+                );
+                refund_state_port
+                    .mark_owner_order_refund_reconciliation_required(
+                        &settlement_attempt,
+                        &refund.refund_id,
+                        REFUND_RECONCILIATION_REASON_CODE,
+                    )
+                    .await?;
+            }
+            return Err(error);
+        }
+    };
     tracing::info!(
         target = "order.refund_notify",
         webhook_event_id = %ingest.webhook_event_id,
@@ -198,7 +230,7 @@ pub async fn process_refund_notify_verified(
     );
     // Business-specific refund post-processing (release account-value holds,
     // link after-sales requests, ...). Handlers must be idempotent.
-    if let Some(handler) = refund_handler_registry.resolve(&refund.business_type) {
+    if let Some(handler) = handler {
         handler.handle(refund, attempt).await?;
     }
     if state_outcome.terminal_preserved {
@@ -241,6 +273,10 @@ mod tests {
         assert_eq!(ORDER_REFUND_STATUS_REFUNDED, "refunded");
         assert_eq!(ORDER_REFUND_STATUS_REFUND_FAILED, "refund_failed");
         assert_eq!(ORDER_REFUND_STATUS_REFUNDING, "refunding");
+        assert_eq!(
+            ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED,
+            "reconciliation_required"
+        );
         assert_eq!(REFUND_NOTIFY_STATUS_REFUNDED, "refunded");
         assert_eq!(REFUND_NOTIFY_STATUS_ACCEPTED, "accepted");
     }

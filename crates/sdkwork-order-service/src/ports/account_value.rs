@@ -49,6 +49,12 @@ pub struct AccountValueLedgerCommand {
     pub resource_id: String,
     pub request_no: String,
     pub idempotency_key: String,
+    /// Credit owner fence. Only credit adjustments send this to Account.
+    pub fencing_key: Option<String>,
+    /// Original credit idempotency key for a fenced debit/reversal compensation.
+    pub compensation_of_idempotency_key: Option<String>,
+    /// Explicit recovery owner that supersedes the original credit fence.
+    pub superseded_by_fencing_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -326,13 +332,14 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         command: &'a ReviewAccountValueRequestCommand,
     ) -> AccountValueFuture<'a, Option<AccountValueRequestView>>;
 
-    /// Loads the original order subject before a provider refund is submitted.
-    fn load_original_order_subject<'a>(
+    /// Rejects refunds whose original order requires an owning entitlement
+    /// revoke/compensation operation before any account hold is placed.
+    fn ensure_original_order_refund_supported<'a>(
         &'a self,
         tenant_id: &'a str,
         organization_id: Option<&'a str>,
         order_id: &'a str,
-    ) -> AccountValueFuture<'a, String>;
+    ) -> AccountValueFuture<'a, ()>;
 
     fn mark_account_value_request_status<'a>(
         &'a self,
@@ -354,6 +361,14 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
 pub type AccountValueFulfillmentFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
 
+/// Explicit stale-credit recovery cutoff and unique compensation owner fence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountValueCreditRecovery {
+    pub stale_before: String,
+    pub fencing_key: String,
+}
+
+/// Result of an atomic credit-compensation ownership claim.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountValueCreditCompensationClaim {
     Claimed,
@@ -381,28 +396,28 @@ pub trait AccountValueFulfillmentStore: Send + Sync {
     ) -> AccountValueFulfillmentFuture<'a, ()>;
 
     /// Atomically claims recovery from `credit_started` to `compensating`.
-    /// Returns false if another worker completed fulfillment or owns recovery.
+    /// A missing recovery permits only the original fenced credit worker.
+    /// Returns the ownership outcome without applying the ledger debit.
     fn claim_account_value_credit_compensation<'a>(
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
+        recovery: Option<&'a AccountValueCreditRecovery>,
     ) -> AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim>;
 
-    /// Marks an idempotently compensated credit retryable. `credit_started`
-    /// must survive failures until compensation has succeeded.
+    /// Marks an idempotently compensated credit retryable with a new durable intent.
     fn mark_account_value_credit_compensated<'a>(
         &'a self,
         command: &'a FulfillAccountValueOrderCommand,
         context: &'a AccountValueFulfillmentContext,
-    ) -> AccountValueFulfillmentFuture<'a, ()>;
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueFulfillmentContext>;
 
-    /// Persists failure evidence for a coupon-redemption fulfilment attempt
-    /// that already released its `processing` reservation, so an attempted and
-    /// failed order is distinguishable from one that was never attempted.
+    /// Persists failure evidence after a consumed coupon's benefit delivery fails.
     ///
-    /// Returns whether an order row was updated. Implementations must leave
-    /// `fulfilled`/`completed` orders untouched and must keep `failed` orders
-    /// reservable for a retry under the same idempotency key.
+    /// Implementations must leave `fulfilled`/`completed`, `processing`,
+    /// `credit_started`, and `compensating` rows untouched. Only
+    /// `unfulfilled`/`failed` rows and replay-safe `processing_membership_granted`
+    /// rows may become retryable `failed` rows. Returns whether a row changed.
     fn mark_coupon_redemption_fulfillment_failed<'a>(
         &'a self,
         tenant_id: &'a str,
@@ -652,8 +667,79 @@ impl AccountValueLedgerCommand {
             resource_id: resource_id.trim().to_string(),
             request_no: request_no.trim().to_string(),
             idempotency_key: idempotency_key.trim().to_string(),
+            fencing_key: None,
+            compensation_of_idempotency_key: None,
+            superseded_by_fencing_key: None,
         })
     }
+
+    /// Attaches the durable credit owner fence and its order resource scope.
+    ///
+    /// # Errors
+    /// Returns a validation error when the fence is empty.
+    pub fn with_fence(mut self, fencing_key: &str) -> Result<Self, CommerceServiceError> {
+        if !matches!(
+            self.operation,
+            AccountValueLedgerOperation::Credit
+                | AccountValueLedgerOperation::Debit
+                | AccountValueLedgerOperation::Reversal
+        ) {
+            return Err(CommerceServiceError::validation(
+                "only credit or fenced compensation commands can carry fencing_key",
+            ));
+        }
+        crate::validation::require_non_empty("fencing_key", fencing_key)?;
+        self.fencing_key = Some(fencing_key.trim().to_owned());
+        Ok(self)
+    }
+
+    /// Marks a fenced debit/reversal as compensation of an earlier credit.
+    ///
+    /// # Errors
+    /// Returns a validation error unless this is a fenced debit/reversal and
+    /// both idempotency references are non-empty.
+    pub fn with_compensation(
+        mut self,
+        compensates_idempotency_key: &str,
+        superseded_by_fencing_key: Option<&str>,
+    ) -> Result<Self, CommerceServiceError> {
+        if !matches!(
+            self.operation,
+            AccountValueLedgerOperation::Debit | AccountValueLedgerOperation::Reversal
+        ) {
+            return Err(CommerceServiceError::validation(
+                "only debit or reversal commands can compensate a fenced credit",
+            ));
+        }
+        if self.fencing_key.is_none() {
+            return Err(CommerceServiceError::validation(
+                "fenced credit compensation requires the original fencing_key",
+            ));
+        }
+        crate::validation::require_non_empty(
+            "compensates_idempotency_key",
+            compensates_idempotency_key,
+        )?;
+        self.compensation_of_idempotency_key = Some(compensates_idempotency_key.trim().to_owned());
+        self.superseded_by_fencing_key = superseded_by_fencing_key
+            .map(|key| {
+                crate::validation::require_non_empty("superseded_by_fencing_key", key)?;
+                Ok::<_, CommerceServiceError>(key.trim().to_owned())
+            })
+            .transpose()?;
+        Ok(self)
+    }
+}
+
+/// Stable Account business number for one ledger request attempt.
+///
+/// Recovery credits reuse the order and business type but must never reuse the
+/// prior journal/ledger-entry unique business number.
+pub fn account_value_transaction_no(command: &AccountValueLedgerCommand) -> String {
+    format!(
+        "{}:{}:{}",
+        command.business_type, command.resource_id, command.request_no
+    )
 }
 
 pub fn token_bank_recharge_fulfillment_idempotency_key(order_id: &str) -> String {

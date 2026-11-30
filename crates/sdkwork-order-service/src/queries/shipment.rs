@@ -453,7 +453,8 @@ impl ShipmentTrackingEventManagementListQuery {
 
 /// 运营端追加物流轨迹事件命令。
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CreateShipmentTrackingEventCommand {    pub event_status: Option<String>,
+pub struct CreateShipmentTrackingEventCommand {
+    pub event_status: Option<String>,
     pub event_time: Option<String>,
     pub event_type: String,
     pub idempotency_key: String,

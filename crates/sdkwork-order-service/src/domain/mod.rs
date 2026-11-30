@@ -14,10 +14,10 @@ pub use cart::{
 };
 
 pub use account_value::{
-    AccountValueAssetCode, AccountValueFulfillmentContext, AccountValueOrderSubject,
-    AccountValuePackageItem, AccountValuePackageListPage, AccountValueRequestListPage,
-    AccountValueRequestView, CreateAccountRechargeOrderOutcome, FulfillAccountValueOrderOutcome,
-    TokenBankPlanItem, TokenBankPlanListPage, TokenBankPlanPeriod,
+    AccountValueAssetCode, AccountValueCreditIntent, AccountValueFulfillmentContext,
+    AccountValueOrderSubject, AccountValuePackageItem, AccountValuePackageListPage,
+    AccountValueRequestListPage, AccountValueRequestView, CreateAccountRechargeOrderOutcome,
+    FulfillAccountValueOrderOutcome, TokenBankPlanItem, TokenBankPlanListPage, TokenBankPlanPeriod,
 };
 pub use app_template::{
     app_template_order_status_label, CreateAppTemplateOrderOutcome,

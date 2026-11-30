@@ -12,8 +12,7 @@ use sdkwork_order_integration_payment::{
 };
 use sdkwork_order_integration_physical_commerce::physical_commerce_ports_from_env;
 use sdkwork_order_integration_promotion::{
-    promotion_coupon_redemption_port_from_database_pool,
-    promotion_discount_port_from_database_pool,
+    promotion_coupon_redemption_port_from_database_pool, promotion_discount_port_from_database_pool,
 };
 pub use sdkwork_order_service::order_service_contract;
 use sdkwork_order_service::{
@@ -22,8 +21,8 @@ use sdkwork_order_service::{
     NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort,
     NoopPaymentPayoutExecutorPort, NoopPromotionDiscountPort, OrderPartnerRelationPort,
     OwnerOrderPaymentReconciliationPort, PaymentPayoutExecutorPort, PaymentRefundExecutorPort,
-    PhysicalCheckoutResolverPort, PhysicalGoodsFulfillmentPort,
-    PhysicalInventoryReservationPort, PromotionDiscountPort, UnavailablePhysicalCheckoutResolverPort,
+    PhysicalCheckoutResolverPort, PhysicalGoodsFulfillmentPort, PhysicalInventoryReservationPort,
+    PromotionDiscountPort, UnavailablePhysicalCheckoutResolverPort,
     UnavailablePhysicalGoodsFulfillmentPort, UnavailablePhysicalInventoryReservationPort,
     UnavailableVirtualGoodsFulfillmentPort, VirtualGoodsFulfillmentPort,
 };
@@ -90,8 +89,7 @@ impl OrderServiceHost {
             account_value_ledger_port_from_database_pool(database.pool())?;
         let coupon_redemption_port =
             promotion_coupon_redemption_port_from_database_pool(database.pool());
-        let promotion_discount_port =
-            promotion_discount_port_from_database_pool(database.pool());
+        let promotion_discount_port = promotion_discount_port_from_database_pool(database.pool());
         let membership_fulfillment_port =
             membership_purchase_fulfillment_port_from_database_pool(database.pool())?;
         let app_template_fulfillment_port =

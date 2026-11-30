@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS commerce_order (
     shop_snapshot_json TEXT,
     payment_status TEXT,
     fulfillment_status TEXT,
+    fulfillment_credit_attempt BIGINT NOT NULL DEFAULT 0,
+    fulfillment_credit_request_no TEXT,
+    fulfillment_credit_idempotency_key TEXT,
+    fulfillment_recovery_fencing_key TEXT,
     refund_status TEXT,
     request_no TEXT,
     idempotency_key TEXT,
@@ -67,12 +71,20 @@ CREATE TABLE IF NOT EXISTS commerce_order (
 
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS payment_status TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS fulfillment_status TEXT;
+ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS fulfillment_credit_attempt BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS fulfillment_credit_request_no TEXT;
+ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS fulfillment_credit_idempotency_key TEXT;
+ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS refund_status TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS request_fingerprint TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS purchase_intent_key TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS membership_action TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS partner_id TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS partner_snapshot_json TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
+    ON commerce_order (updated_at, id)
+    WHERE fulfillment_status IN ('credit_started', 'compensating');
 
 CREATE INDEX IF NOT EXISTS idx_order_partner_list
     ON commerce_order(tenant_id, organization_id, partner_id, created_at DESC, id DESC);
@@ -1134,6 +1146,10 @@ BEGIN;
 
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS partner_id TEXT;
 ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS partner_snapshot_json TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
+    ON commerce_order (updated_at, id)
+    WHERE fulfillment_status IN ('credit_started', 'compensating');
 
 CREATE INDEX IF NOT EXISTS idx_order_partner_list
     ON commerce_order(tenant_id, organization_id, partner_id, created_at DESC, id DESC);

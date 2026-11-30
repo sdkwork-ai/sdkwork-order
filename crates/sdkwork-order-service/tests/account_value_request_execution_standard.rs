@@ -576,10 +576,11 @@ async fn entitlement_refund_is_rejected_before_hold_or_provider_submission() {
             "CNY",
             "requested",
         ));
-        store.original_subjects.lock().expect("subjects lock").insert(
-            "order-entitlement".to_owned(),
-            subject.to_owned(),
-        );
+        store
+            .original_subjects
+            .lock()
+            .expect("subjects lock")
+            .insert("order-entitlement".to_owned(), subject.to_owned());
 
         let error = execute_account_value_request_review(
             store.as_ref(),
@@ -603,6 +604,43 @@ async fn entitlement_refund_is_rejected_before_hold_or_provider_submission() {
     }
 }
 
+#[tokio::test]
+async fn subscription_target_asset_is_rejected_before_order_lookup_hold_or_provider_submission() {
+    let store = Arc::new(MockAccountValueRequestStore::default());
+    let ledger = Arc::new(MockAccountValueLedgerPort::default());
+    let refunds = Arc::new(MockPaymentRefundExecutorPort::default());
+    let payouts = Arc::new(MockPaymentPayoutExecutorPort::default());
+    store.seed(request_view(
+        "refund-subscription-target",
+        Some("order-subscription-target"),
+        AccountValueOrderSubject::RefundRequest,
+        AccountValueAssetCode::Subscription,
+        "9900",
+        "CNY",
+        "requested",
+    ));
+
+    let error = execute_account_value_request_review(
+        store.as_ref(),
+        ledger.as_ref(),
+        refunds.as_ref(),
+        payouts.as_ref(),
+        &NoopPhysicalInventoryPort,
+        review_command(
+            AccountValueOrderSubject::RefundRequest,
+            "refund-subscription-target",
+            AccountValueRequestReviewAction::Approve,
+        ),
+    )
+    .await
+    .expect_err("subscription target refund must fail closed");
+
+    assert_eq!(error.code(), "unsupported-capability");
+    assert!(refunds.requests().is_empty());
+    assert!(ledger.commands().is_empty());
+    assert!(store.status_commands().is_empty());
+}
+
 #[derive(Default)]
 struct MockAccountValueRequestStore {
     requests: Mutex<HashMap<String, AccountValueRequestView>>,
@@ -624,12 +662,12 @@ impl MockAccountValueRequestStore {
 }
 
 impl AccountValueRequestExecutionStore for MockAccountValueRequestStore {
-    fn load_original_order_subject<'a>(
+    fn ensure_original_order_refund_supported<'a>(
         &'a self,
         _tenant_id: &'a str,
         _organization_id: Option<&'a str>,
         order_id: &'a str,
-    ) -> AccountValueFuture<'a, String> {
+    ) -> AccountValueFuture<'a, ()> {
         let subject = self
             .original_subjects
             .lock()
@@ -637,7 +675,15 @@ impl AccountValueRequestExecutionStore for MockAccountValueRequestStore {
             .get(order_id)
             .cloned()
             .unwrap_or_else(|| "token_bank_recharge".to_owned());
-        Box::pin(async move { Ok(subject) })
+        Box::pin(async move {
+            if matches!(subject.as_str(), "membership" | "subscription") {
+                Err(CommerceServiceError::unsupported_capability(
+                    "membership and subscription refunds require an owning entitlement revoke/compensation operation",
+                ))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn load_account_value_request_for_execution<'a>(

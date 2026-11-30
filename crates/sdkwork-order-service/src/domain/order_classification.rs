@@ -206,9 +206,8 @@ impl OrderTag {
     /// Unlike [`Self::normalize`], a value that would change under
     /// normalization is rejected: stored data must already be canonical.
     pub fn parse_strict(value: &str) -> Result<Self, CommerceServiceError> {
-        let normalized = Self::normalize(value)?.ok_or_else(|| {
-            CommerceServiceError::validation("order tag must not be empty")
-        })?;
+        let normalized = Self::normalize(value)?
+            .ok_or_else(|| CommerceServiceError::validation("order tag must not be empty"))?;
         if normalized.0 != value {
             return Err(CommerceServiceError::validation(format!(
                 "order tag is not canonical: {value}"
@@ -323,9 +322,7 @@ impl OrderTagSet {
 }
 
 /// Validates and trims the operator remark.
-pub fn normalize_order_remark(
-    value: Option<&str>,
-) -> Result<Option<String>, CommerceServiceError> {
+pub fn normalize_order_remark(value: Option<&str>) -> Result<Option<String>, CommerceServiceError> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -463,7 +460,10 @@ mod tests {
 
     #[test]
     fn tag_match_mode_parses() {
-        assert_eq!(OrderTagMatchMode::parse("").unwrap(), OrderTagMatchMode::Any);
+        assert_eq!(
+            OrderTagMatchMode::parse("").unwrap(),
+            OrderTagMatchMode::Any
+        );
         assert_eq!(
             OrderTagMatchMode::parse("AND").unwrap(),
             OrderTagMatchMode::All

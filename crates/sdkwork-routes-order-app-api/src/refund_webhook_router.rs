@@ -81,10 +81,13 @@ pub fn app_refund_webhook_router_with_postgres_pool_and_handlers(
             Some(Arc::new(
                 sdkwork_order_repository_sqlx::PostgresCommerceRechargeStore::new(pool.clone()),
             )),
-            Arc::new(sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
-                pool.clone(),
-                ledger,
-            )),
+            Arc::new(
+                sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::with_membership_refund(
+                    pool.clone(),
+                    ledger.clone(),
+                    sdkwork_order_integration_membership::membership_purchase_refund_port_from_postgres_pool(pool.clone()),
+                ),
+            ),
         ),
         None => default_refund_notify_handler_registry(),
     };

@@ -39,6 +39,17 @@ test("order openapi authorities declare v3 list and command envelopes", () => {
     backendSpec.paths["/backend/v3/api/orders/{orderId}/payment_confirmations"]?.post,
     "manual payment confirmation must be on order backend-api",
   );
+  const orderDetailProperties =
+    backendSpec.components.schemas.OrderDetail.allOf[1].properties;
+  assert.equal(
+    orderDetailProperties.refundStatus?.type,
+    "string",
+    "order detail must expose the order-side refund state",
+  );
+  assert.ok(
+    orderDetailProperties.refundStatus.enum.includes("reconciliation_required"),
+    "order detail must expose provider-success/order-settlement gaps",
+  );
 
   const cancelPost =
     appSpec.paths["/app/v3/api/orders/{orderId}/cancellations"]?.post;

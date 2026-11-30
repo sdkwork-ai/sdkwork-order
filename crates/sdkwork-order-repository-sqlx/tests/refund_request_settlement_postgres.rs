@@ -81,15 +81,14 @@ async fn webhook_terminalization_mirrors_the_refund_status_onto_the_after_sales_
         .expect("settle refund request");
     assert!(settled);
 
-    let request = sqlx::query("SELECT status, provider_reference_id FROM commerce_order_refund_request WHERE id = $1")
-        .bind(REQUEST_ID)
-        .fetch_one(&pool)
-        .await
-        .expect("refund request row");
-    assert_eq!(
-        request.try_get::<String, _>("status").unwrap(),
-        "refunded"
-    );
+    let request = sqlx::query(
+        "SELECT status, provider_reference_id FROM commerce_order_refund_request WHERE id = $1",
+    )
+    .bind(REQUEST_ID)
+    .fetch_one(&pool)
+    .await
+    .expect("refund request row");
+    assert_eq!(request.try_get::<String, _>("status").unwrap(), "refunded");
     assert_eq!(
         request
             .try_get::<Option<String>, _>("provider_reference_id")
@@ -98,10 +97,12 @@ async fn webhook_terminalization_mirrors_the_refund_status_onto_the_after_sales_
         Some("RF-SYNC-1")
     );
 
-    let after_sales = sqlx::query("SELECT refund_status FROM commerce_after_sales_request WHERE id = 'after-sales-sync-1'")
-        .fetch_one(&pool)
-        .await
-        .expect("after sales row");
+    let after_sales = sqlx::query(
+        "SELECT refund_status FROM commerce_after_sales_request WHERE id = 'after-sales-sync-1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("after sales row");
     assert_eq!(
         after_sales.try_get::<String, _>("refund_status").unwrap(),
         "refunded"
@@ -114,10 +115,12 @@ async fn webhook_terminalization_mirrors_the_refund_status_onto_the_after_sales_
         .await
         .expect("replay settlement");
     assert!(!replayed);
-    let after_sales = sqlx::query("SELECT refund_status FROM commerce_after_sales_request WHERE id = 'after-sales-sync-1'")
-        .fetch_one(&pool)
-        .await
-        .expect("after sales row after replay");
+    let after_sales = sqlx::query(
+        "SELECT refund_status FROM commerce_after_sales_request WHERE id = 'after-sales-sync-1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("after sales row after replay");
     assert_eq!(
         after_sales.try_get::<String, _>("refund_status").unwrap(),
         "refunded"

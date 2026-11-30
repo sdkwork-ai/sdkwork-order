@@ -309,7 +309,7 @@ impl TestSettlement {
             membership_port: &NoopMembershipPurchaseFulfillmentPort,
             app_template_port: &NoopAppTemplatePurchaseFulfillmentPort,
             physical_goods_port: &AcceptingPhysicalGoodsFulfillmentPort,
-        virtual_goods_port: &UnavailableVirtualGoodsFulfillmentPort,
+            virtual_goods_port: &UnavailableVirtualGoodsFulfillmentPort,
             promotion_discount_port: &NoopPromotionDiscountPort,
         }
     }
@@ -443,6 +443,76 @@ async fn sandbox_compensation_pass_marks_due_refund_succeeded_and_order_refunded
         "refunded",
         order_refund_status(&pool, "order-comp-refund").await
     );
+}
+
+#[tokio::test]
+async fn succeeded_refund_convergence_repairs_order_reconciliation_state() {
+    let _guard = TEST_LOCK.lock().await;
+    let Some(pool) = fixture().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    reset_fixture_tenant(&pool).await;
+    insert_order(&pool, "order-comp-refund-gap", &minutes_ago_iso(10))
+        .await
+        .expect("seed order");
+    sqlx::query(
+        "UPDATE commerce_order SET refund_status = 'reconciliation_required' WHERE id = $1",
+    )
+    .bind("order-comp-refund-gap")
+    .execute(&pool)
+    .await
+    .expect("seed order reconciliation state");
+    insert_payment_attempt(
+        &pool,
+        "attempt-comp-refund-gap",
+        "order-comp-refund-gap",
+        "trade-comp-refund-gap",
+        "succeeded",
+        &minutes_ago_iso(10),
+    )
+    .await
+    .expect("seed settled payment attempt");
+    insert_refund(
+        &pool,
+        "refund-comp-gap",
+        "order-comp-refund-gap",
+        "attempt-comp-refund-gap",
+        "succeeded",
+        &minutes_ago_iso(10),
+    )
+    .await
+    .expect("seed settled refund");
+
+    let settlement = TestSettlement::new(pool.clone());
+    let summary = run_payment_compensation_pass(
+        &pool,
+        &ProviderCredentialBundle::from_env(),
+        settlement.ports(),
+        &default_config(),
+    )
+    .await
+    .expect("compensation pass must run");
+    assert_eq!(0, summary.claimed_refunds);
+    assert_eq!(1, summary.claimed_settled_refunds);
+    assert_eq!(1, summary.converged_refunds);
+    assert_eq!(0, summary.errors);
+    assert_eq!(
+        "refunded",
+        order_refund_status(&pool, "order-comp-refund-gap").await
+    );
+
+    let again = run_payment_compensation_pass(
+        &pool,
+        &ProviderCredentialBundle::from_env(),
+        settlement.ports(),
+        &default_config(),
+    )
+    .await
+    .expect("second compensation pass must run");
+    assert_eq!(0, again.claimed_settled_refunds);
+    assert_eq!(0, again.converged_refunds);
+    assert_eq!(0, again.errors);
 }
 
 #[tokio::test]

@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.component.spec",
+  "component": {
+    "name": "sdkwork-order-integration-account",
+    "displayName": "SDKWork Order Account Integration",
+    "version": "0.1.0",
+    "type": "rust-crate",
+    "root": "crates/sdkwork-order-integration-account",
+    "domain": "commerce",
+    "capability": "order-account-integration",
+    "surface": "backend-service",
+    "status": "stable",
+    "languages": ["rust"],
+    "generated": false,
+    "private": false,
+    "manifests": ["Cargo.toml"]
+  },
+  "canonicalSpecs": [
+    {
+      "file": "INTEGRATION_SPEC.md",
+      "path": "../../../sdkwork-specs/INTEGRATION_SPEC.md",
+      "purpose": "Cross-module adapter boundaries and dependency identity."
+    },
+    {
+      "file": "APP_SDK_INTEGRATION_SPEC.md",
+      "path": "../../../sdkwork-specs/APP_SDK_INTEGRATION_SPEC.md",
+      "purpose": "SDKWork surface registry resolution and dependency contracts."
+    },
+    {
+      "file": "RUST_CODE_SPEC.md",
+      "path": "../../../sdkwork-specs/RUST_CODE_SPEC.md",
+      "purpose": "Rust crate, fallibility, and adapter rules."
+    },
+    {
+      "file": "TEST_SPEC.md",
+      "path": "../../../sdkwork-specs/TEST_SPEC.md",
+      "purpose": "Wire-body, idempotency, and recovery verification."
+    }
+  ],
+  "contracts": {
+    "layerRole": "backend-service",
+    "publicExports": [
+      "HttpAccountPointsCreditAdapter",
+      "StoreAccountPointsCreditAdapter",
+      "AccountLedgerAdapterMode",
+      "account_value_ledger_port_from_database_pool"
+    ],
+    "providedPorts": [
+      {
+        "name": "AccountValueLedgerPort HTTP adapter",
+        "export": "HttpAccountPointsCreditAdapter"
+      },
+      {
+        "name": "AccountValueLedgerPort store adapter",
+        "export": "StoreAccountPointsCreditAdapter"
+      }
+    ],
+    "requiredPorts": [],
+    "runtimeEntrypoints": [
+      "HttpAccountPointsCreditAdapter::new",
+      "StoreAccountPointsCreditAdapter::postgres",
+      "account_value_ledger_port_from_database_pool"
+    ],
+    "routeManifest": null,
+    "sdkClients": [],
+    "sdkDependencies": ["sdkwork-account-service", "sdkwork-account-repository-sqlx"],
+    "dependencyApiExports": [
+      "AppendLedgerEntryCommand::with_fence",
+      "CompensateLedgerFenceCommand::new",
+      "CompensateLedgerFenceOutcome",
+      "PostgresCommerceAccountStore::compensate_ledger_fence"
+    ],
+    "dependencyApiSurfaces": [
+      "POST /backend/v3/api/wallet/adjustments (fenced credit)",
+      "POST /backend/v3/api/wallet/fulfillment_fences/compensate"
+    ],
+    "events": [],
+    "configKeys": [
+      "SDKWORK_ORDER_ACCOUNT_LEDGER_ADAPTER",
+      "SDKWORK_ACCOUNT_BACKEND_API_ORIGIN",
+      "SDKWORK_ACCESS_TOKEN",
+      "SDKWORK_ORDER_ACCOUNT_CREDIT_ALLOW_INSECURE"
+    ]
+  },
+  "verification": {
+    "commands": [
+      "cargo test -p sdkwork-order-integration-account --test account_http_adapter_standard",
+      "cargo test -p sdkwork-order-integration-account --lib"
+    ]
+  },
+  "metadata": {
+    "managedBy": "sdkwork-order",
+    "standardVersion": "2026-11-30"
+  }
+}

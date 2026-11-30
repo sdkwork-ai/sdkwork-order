@@ -219,6 +219,8 @@ struct OrderSummaryResponse {
 struct OrderDetailResponse {
     #[serde(flatten)]
     summary: OrderSummaryResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refund_status: Option<String>,
     items: Vec<OrderItemResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     out_trade_no: Option<String>,
@@ -446,7 +448,8 @@ async fn list_orders(
         Ok(subject) => subject,
         Err(message) => return unauthorized(ctx, message),
     };
-    let repeated_tags = sdkwork_order_service::collect_repeated_query_values(raw_query.as_deref(), "tags");
+    let repeated_tags =
+        sdkwork_order_service::collect_repeated_query_values(raw_query.as_deref(), "tags");
     let facets = match sdkwork_order_service::OrderListFacets::parse(
         params.scene.as_deref(),
         params.tags.as_deref(),
@@ -981,6 +984,7 @@ fn map_order_summary(value: OrderOwnerSummary) -> OrderSummaryResponse {
 fn map_order_detail(value: OrderOwnerDetail) -> OrderDetailResponse {
     OrderDetailResponse {
         summary: map_order_summary(value.summary),
+        refund_status: value.refund_status,
         items: value
             .items
             .into_iter()

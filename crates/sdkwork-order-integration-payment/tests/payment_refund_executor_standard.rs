@@ -1,6 +1,8 @@
 use sdkwork_contract_service::CommerceMoney;
 use sdkwork_order_integration_payment::StorePaymentRefundExecutorAdapter;
 use sdkwork_order_service::{PaymentRefundExecutionRequest, PaymentRefundExecutorPort};
+use sdkwork_payment_repository_sqlx::{claim_due_refunds_postgres, PostgresCommerceRefundStore};
+use sdkwork_payment_service::CreateOwnerRefundCommand;
 use sqlx::{postgres::PgPoolOptions, Row};
 
 fn postgres_url() -> Option<String> {
@@ -141,6 +143,103 @@ async fn rejects_entitlement_refunds_before_creating_or_submitting_a_provider_re
         .await
         .expect("refund count");
     assert_eq!(refunds, 0);
+    drop_payment_refund_schema(&pool, &schema).await;
+}
+
+#[tokio::test]
+async fn payment_repository_rejects_subscription_item_despite_non_subscription_payment_evidence() {
+    let Some((pool, schema)) = payment_refund_pool().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    seed_paid_sandbox_order(&pool).await;
+    sqlx::query(
+        "UPDATE commerce_payment_attempt SET callback_payload = '{\"targetAsset\":\"token_bank\"}' WHERE id = 'payment-attempt-1'",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed non-subscription payment evidence");
+    sqlx::query(
+        "INSERT INTO commerce_order_item (id, tenant_id, organization_id, order_id, sku_snapshot_json) VALUES ('item-1', 'tenant-1', 'org-1', 'order-1', '{\"targetAsset\":\"subscription\"}')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed subscription order item");
+    let command = CreateOwnerRefundCommand::new_with_currency(
+        "tenant-1",
+        Some("org-1"),
+        "user-1",
+        "order-1",
+        Some("payment-attempt-1"),
+        Some("500"),
+        Some("USD"),
+        Some("order_refund_request"),
+        "refund-request-1",
+        "refund-direct-idem-1",
+    )
+    .expect("refund command");
+
+    let error = PostgresCommerceRefundStore::new(pool.clone())
+        .create_owner_refund(command)
+        .await
+        .expect_err("direct payment refund must not bypass entitlement protection");
+    assert_eq!(error.code(), "unsupported-capability");
+    let refunds: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM commerce_refund")
+        .fetch_one(&pool)
+        .await
+        .expect("refund count");
+    assert_eq!(refunds, 0);
+    sqlx::query(
+        "INSERT INTO commerce_refund (id, tenant_id, organization_id, order_id, payment_attempt_id, refund_no, amount, currency_code, status, requested_by_type, request_no, idempotency_key, created_at, updated_at) VALUES ('legacy-refund', 'tenant-1', 'org-1', 'order-1', 'payment-attempt-1', 'RF-LEGACY', 500, 'USD', 'submitted', 'operator', 'legacy-request', 'legacy-idem', '1971-01-01T00:00:00Z', '1971-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed legacy entitlement refund");
+    let error = PostgresCommerceRefundStore::new(pool.clone())
+        .mark_owner_refund_provider_submission_processing(
+            "tenant-1",
+            Some("org-1"),
+            "legacy-refund",
+            "operator",
+            Some("operator-1"),
+            "retry-request",
+            "retry-idem",
+        )
+        .await
+        .expect_err("legacy entitlement refund must not be submitted without reversal");
+    assert_eq!(error.code(), "unsupported-capability");
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM commerce_refund WHERE id = 'legacy-refund'")
+            .fetch_one(&pool)
+            .await
+            .expect("legacy refund status");
+    assert_eq!(status, "submitted");
+    let now_seconds = sqlx::query_scalar::<_, i64>("SELECT EXTRACT(EPOCH FROM NOW())::BIGINT")
+        .fetch_one(&pool)
+        .await
+        .expect("database timestamp");
+    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", Some("org-1"), 10, now_seconds, 0)
+        .await
+        .expect("claim due refunds");
+    assert!(claimed.is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT status FROM commerce_refund WHERE id = 'legacy-refund'"
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("legacy refund status"),
+        "submitted"
+    );
+    sqlx::query("UPDATE commerce_refund SET status = 'processing' WHERE id = 'legacy-refund'")
+        .execute(&pool)
+        .await
+        .expect("mark prior provider submission");
+    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", Some("org-1"), 10, now_seconds, 0)
+        .await
+        .expect("reconcile prior provider submission");
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].id, "legacy-refund");
     drop_payment_refund_schema(&pool, &schema).await;
 }
 

@@ -136,7 +136,11 @@ async fn release_promotion_discount(host: &OrderServiceHost, record: &ExpiringOr
         organization_id: record.organization_id.clone(),
         order_id: record.order_id.clone(),
     };
-    match host.promotion_discount_port().release_discounts(request).await {
+    match host
+        .promotion_discount_port()
+        .release_discounts(request)
+        .await
+    {
         Ok(0) => {}
         Ok(released) => {
             tracing::info!(

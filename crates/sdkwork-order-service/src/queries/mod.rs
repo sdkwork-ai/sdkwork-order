@@ -50,12 +50,12 @@ pub use owner::{
 };
 pub use shipment::{
     CarrierListQuery, CarrierPage, CarrierView, CreateCarrierCommand, CreateShipmentCommand,
-    CreateShipmentPackageCommand, CreateShipmentTrackingEventCommand, MarkShipmentShippedCommand, ShipmentDetailQuery, ShipmentManagementDetailQuery,
-    ShipmentManagementListPage, ShipmentManagementListQuery, ShipmentPackageListQuery,
-    ShipmentPackageManagementListQuery, ShipmentPackagePage, ShipmentPackageView,
-    ShipmentTrackingEventListQuery, ShipmentTrackingEventManagementListQuery,
-    ShipmentTrackingEventPage, ShipmentTrackingEventView, ShipmentView, UpdateCarrierCommand,
-    UpdateShipmentPackageCommand,
+    CreateShipmentPackageCommand, CreateShipmentTrackingEventCommand, MarkShipmentShippedCommand,
+    ShipmentDetailQuery, ShipmentManagementDetailQuery, ShipmentManagementListPage,
+    ShipmentManagementListQuery, ShipmentPackageListQuery, ShipmentPackageManagementListQuery,
+    ShipmentPackagePage, ShipmentPackageView, ShipmentTrackingEventListQuery,
+    ShipmentTrackingEventManagementListQuery, ShipmentTrackingEventPage, ShipmentTrackingEventView,
+    ShipmentView, UpdateCarrierCommand, UpdateShipmentPackageCommand,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]

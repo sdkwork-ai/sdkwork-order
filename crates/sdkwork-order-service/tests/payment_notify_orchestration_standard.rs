@@ -6,24 +6,24 @@ use std::sync::{Arc, Mutex};
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_service::{
     process_payment_notify, AccountPointsCreditFuture, AccountPointsCreditPort,
-    AccountValueCreditCompensationClaim,
-    AccountValueFulfillmentContext, AccountValueFulfillmentFuture, AccountValueFulfillmentStore,
-    AccountValueLedgerCommand, AccountValueLedgerOutcome, AccountValueLedgerPort,
-    ConfirmOwnerOrderPaymentOutcome, CouponSubscriptionFulfillmentOutcome,
-    CouponSubscriptionFulfillmentRequest, FulfillAccountValueOrderCommand,
-    FulfillAccountValueOrderOutcome, FulfillPointsRechargeOrderCommand,
-    FulfillPointsRechargeOrderOutcome, MarkPointsRechargePaymentSucceededCommand,
-    MembershipPurchaseFulfillmentFuture, MembershipPurchaseFulfillmentOutcome,
-    MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
-    MembershipQuotaRechargeFulfillmentOutcome, MembershipQuotaRechargeFulfillmentRequest,
-    NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort, NoopPromotionDiscountPort,
-    OrderPaymentSettlementAttempt, OwnerOrderPaymentConfirmationFuture,
-    OwnerOrderPaymentConfirmationPort, OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort,
-    OwnerOrderSettlementPorts, PaymentNotifyAttemptContext, PaymentNotifyEvent,
-    PaymentNotifyIngestFuture, PaymentNotifyIngestOutcome, PaymentNotifyIngestPort,
-    PaymentNotifyOrderContext, PaymentNotifyOrderContextFuture, PaymentNotifyOrderContextPort,
-    PaymentNotifyVerifyFuture, PaymentNotifyVerifyPort, PointsRechargeCreditOutcome,
-    PointsRechargeCreditRequest, PointsRechargeFulfillmentContext, PointsRechargeFulfillmentFuture,
+    AccountValueCreditCompensationClaim, AccountValueFulfillmentContext,
+    AccountValueFulfillmentFuture, AccountValueFulfillmentStore, AccountValueLedgerCommand,
+    AccountValueLedgerOutcome, AccountValueLedgerPort, ConfirmOwnerOrderPaymentOutcome,
+    CouponSubscriptionFulfillmentOutcome, CouponSubscriptionFulfillmentRequest,
+    FulfillAccountValueOrderCommand, FulfillAccountValueOrderOutcome,
+    FulfillPointsRechargeOrderCommand, FulfillPointsRechargeOrderOutcome,
+    MarkPointsRechargePaymentSucceededCommand, MembershipPurchaseFulfillmentFuture,
+    MembershipPurchaseFulfillmentOutcome, MembershipPurchaseFulfillmentPort,
+    MembershipPurchaseFulfillmentRequest, MembershipQuotaRechargeFulfillmentOutcome,
+    MembershipQuotaRechargeFulfillmentRequest, NoopAppTemplatePurchaseFulfillmentPort,
+    NoopCouponRedemptionPort, NoopPromotionDiscountPort, OrderPaymentSettlementAttempt,
+    OwnerOrderPaymentConfirmationFuture, OwnerOrderPaymentConfirmationPort,
+    OwnerOrderPaymentStateOutcome, OwnerOrderPaymentStatePort, OwnerOrderSettlementPorts,
+    PaymentNotifyAttemptContext, PaymentNotifyEvent, PaymentNotifyIngestFuture,
+    PaymentNotifyIngestOutcome, PaymentNotifyIngestPort, PaymentNotifyOrderContext,
+    PaymentNotifyOrderContextFuture, PaymentNotifyOrderContextPort, PaymentNotifyVerifyFuture,
+    PaymentNotifyVerifyPort, PointsRechargeCreditOutcome, PointsRechargeCreditRequest,
+    PointsRechargeFulfillmentContext, PointsRechargeFulfillmentFuture,
     PointsRechargeFulfillmentStore, UnavailablePhysicalGoodsFulfillmentPort,
     UnavailableVirtualGoodsFulfillmentPort, PAYMENT_NOTIFY_STATUS_ACCEPTED,
     PAYMENT_NOTIFY_STATUS_ORDER_FAILURE_MARKED, PAYMENT_NOTIFY_STATUS_SETTLED,
@@ -258,6 +258,8 @@ async fn succeeded_notify_retries_fulfillment_after_paid_crash_window() {
         context: Some(PaymentNotifyOrderContext {
             subject: "virtual_goods".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -300,15 +302,26 @@ impl sdkwork_order_service::PromotionDiscountPort for FailingPromotionDiscountPo
     fn apply_discount<'a>(
         &'a self,
         _request: sdkwork_order_service::PromotionDiscountRequest,
-    ) -> sdkwork_order_service::PromotionDiscountFuture<'a, sdkwork_order_service::PromotionDiscountOutcome> {
-        Box::pin(async { Err(CommerceServiceError::provider_unavailable("promotion unavailable")) })
+    ) -> sdkwork_order_service::PromotionDiscountFuture<
+        'a,
+        sdkwork_order_service::PromotionDiscountOutcome,
+    > {
+        Box::pin(async {
+            Err(CommerceServiceError::provider_unavailable(
+                "promotion unavailable",
+            ))
+        })
     }
 
     fn settle_discounts<'a>(
         &'a self,
         _request: sdkwork_order_service::PromotionDiscountSettlementRequest,
     ) -> sdkwork_order_service::PromotionDiscountFuture<'a, usize> {
-        Box::pin(async { Err(CommerceServiceError::provider_unavailable("promotion unavailable")) })
+        Box::pin(async {
+            Err(CommerceServiceError::provider_unavailable(
+                "promotion unavailable",
+            ))
+        })
     }
 
     fn release_discounts<'a>(
@@ -321,7 +334,9 @@ impl sdkwork_order_service::PromotionDiscountPort for FailingPromotionDiscountPo
 
 #[tokio::test]
 async fn promotion_settlement_failure_is_persisted_for_retry() {
-    let verify = MockNotifyVerifyPort { event: success_event("alipay") };
+    let verify = MockNotifyVerifyPort {
+        event: success_event("alipay"),
+    };
     let ingest = MockNotifyIngestPort {
         outcome: PaymentNotifyIngestOutcome {
             webhook_event_id: "webhook-promotion-retry".to_owned(),
@@ -333,7 +348,12 @@ async fn promotion_settlement_failure_is_persisted_for_retry() {
         received: Mutex::new(Vec::new()),
     };
     let context = MockNotifyOrderContextPort {
-        context: Some(PaymentNotifyOrderContext { subject: "virtual_goods".to_owned(), membership_purchase: None }),
+        context: Some(PaymentNotifyOrderContext {
+            subject: "virtual_goods".to_owned(),
+            membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
+        }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
     let order_state_store = Arc::new(MockOwnerOrderPaymentStateStore::default());
@@ -352,7 +372,10 @@ async fn promotion_settlement_failure_is_persisted_for_retry() {
     .await
     .expect("payment remains settled while promotion retry is persisted");
     assert_eq!(PAYMENT_NOTIFY_STATUS_SETTLED, outcome.status);
-    assert_eq!(vec!["order-promotion-retry".to_owned()], order_state_store.promotion_retries());
+    assert_eq!(
+        vec!["order-promotion-retry".to_owned()],
+        order_state_store.promotion_retries()
+    );
 }
 
 #[tokio::test]
@@ -374,6 +397,8 @@ async fn failed_notify_marks_the_owner_order_failed_idempotently() {
         context: Some(PaymentNotifyOrderContext {
             subject: "product".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -512,6 +537,8 @@ async fn recovery_notify_after_failure_reaches_late_payment_path() {
         context: Some(PaymentNotifyOrderContext {
             subject: "product".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -569,6 +596,8 @@ async fn terminal_conflict_ack_does_not_re_enter_settlement() {
         context: Some(PaymentNotifyOrderContext {
             subject: "virtual_goods".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -616,6 +645,8 @@ async fn redelivered_notify_replays_and_resettles_without_double_effects() {
         context: Some(PaymentNotifyOrderContext {
             subject: "virtual_goods".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -662,6 +693,8 @@ async fn failed_notify_marks_the_owner_order_failed_through_the_pipeline() {
         context: Some(PaymentNotifyOrderContext {
             subject: "product".to_owned(),
             membership_purchase: None,
+            paid_amount: None,
+            currency_code: None,
         }),
     };
     let payment_store = Arc::new(MockOwnerOrderPaymentStore::default());
@@ -886,6 +919,7 @@ impl AccountValueFulfillmentStore for UnsupportedAccountValueFulfillmentStore {
         &'a self,
         _command: &'a FulfillAccountValueOrderCommand,
         _context: &'a AccountValueFulfillmentContext,
+        _recovery: Option<&'a sdkwork_order_service::AccountValueCreditRecovery>,
     ) -> AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim> {
         Box::pin(async {
             Err(CommerceServiceError::unsupported_capability(
@@ -898,7 +932,7 @@ impl AccountValueFulfillmentStore for UnsupportedAccountValueFulfillmentStore {
         &'a self,
         _command: &'a FulfillAccountValueOrderCommand,
         _context: &'a AccountValueFulfillmentContext,
-    ) -> AccountValueFulfillmentFuture<'a, ()> {
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueFulfillmentContext> {
         Box::pin(async {
             Err(CommerceServiceError::unsupported_capability(
                 "account value compensation completion should not be called in orchestration tests",

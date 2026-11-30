@@ -95,7 +95,7 @@ async fn http_account_value_hold_settle_posts_to_hold_settle_endpoint() {
     );
     assert_eq!(
         request.body["transactionNo"],
-        "token_bank_reversal:hold-token-bank-1"
+        "token_bank_reversal:hold-token-bank-1:req-settle-1"
     );
     assert_eq!(request.body["requestNo"], "req-settle-1");
     assert_eq!(request.body["idempotencyKey"], "idem-settle-1");
@@ -144,6 +144,184 @@ async fn http_account_value_hold_release_posts_to_wallet_hold_release_endpoint()
         outcome.account_effect_reference_id.as_deref(),
         Some("cash-hold-1")
     );
+}
+
+#[tokio::test]
+async fn http_fenced_credit_sends_paired_fence_and_attempt_transaction_identity() {
+    let server = OneShotHttpServer::spawn(
+        200,
+        json!({
+            "code": 0,
+            "traceId": "trace-1",
+            "data": { "item": { "accepted": true, "replayed": false, "ledgerEntry": { "id": "credit-1" } } }
+        }),
+    );
+    let adapter = HttpAccountPointsCreditAdapter::new(server.origin(), Some("test-token".into()))
+        .expect("adapter builds");
+    let outcome = adapter
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::credit(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                AccountValueAssetCode::TokenBank,
+                CommerceMoney::new("100").expect("amount"),
+                "TOKEN_BANK",
+                CommerceLedgerBusinessType::TOKEN_BANK_GRANT,
+                "order-1",
+                "credit-request-2",
+                "credit-idem-2",
+            )
+            .expect("credit")
+            .with_fence("fence-2")
+            .expect("fence"),
+        )
+        .await
+        .expect("credit request");
+
+    let request = server.recorded_request();
+    assert_eq!(request.path, "/backend/v3/api/wallet/adjustments");
+    assert_eq!(request.body["fencingKey"], "fence-2");
+    assert_eq!(request.body["fenceResourceId"], "order-1");
+    assert_eq!(
+        request.body["transactionNo"],
+        "token_bank_grant:order-1:credit-request-2"
+    );
+    assert_eq!(outcome.ledger_entry_id.as_deref(), Some("credit-1"));
+}
+
+#[tokio::test]
+async fn http_fenced_compensation_uses_fence_endpoint_and_accepts_no_ledger_id() {
+    let server = OneShotHttpServer::spawn(
+        200,
+        json!({
+            "code": 0,
+            "traceId": "trace-1",
+            "data": { "item": { "accepted": true, "replayed": false, "creditApplied": false } }
+        }),
+    );
+    let adapter = HttpAccountPointsCreditAdapter::new(server.origin(), Some("test-token".into()))
+        .expect("adapter builds");
+    let outcome = adapter
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::reversal(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                AccountValueAssetCode::TokenBank,
+                CommerceMoney::new("100").expect("amount"),
+                "TOKEN_BANK",
+                CommerceLedgerBusinessType::TOKEN_BANK_REVERSAL,
+                "order-1",
+                "old-credit:compensate",
+                "old-idem:compensate",
+            )
+            .expect("reversal")
+            .with_fence("old-fence")
+            .expect("fence")
+            .with_compensation("old-idem", None)
+            .expect("compensation"),
+        )
+        .await
+        .expect("compensation request");
+
+    let request = server.recorded_request();
+    assert_eq!(
+        request.path,
+        "/backend/v3/api/wallet/fulfillment_fences/compensate"
+    );
+    assert_eq!(request.body["resourceId"], "order-1");
+    assert_eq!(request.body["fencingKey"], "old-fence");
+    assert_eq!(request.body["compensatesIdempotencyKey"], "old-idem");
+    assert!(request.body.get("supersededByFencingKey").is_none());
+    assert!(outcome.accepted);
+    assert!(!outcome.replayed);
+    assert_eq!(outcome.ledger_entry_id, None);
+}
+
+#[tokio::test]
+async fn http_only_explicit_recovery_compensation_supersedes_old_fence() {
+    let server = OneShotHttpServer::spawn(
+        200,
+        json!({
+            "code": 0,
+            "traceId": "trace-1",
+            "data": { "item": { "accepted": true, "replayed": true, "creditApplied": true, "compensationLedgerEntryId": "debit-1" } }
+        }),
+    );
+    let adapter = HttpAccountPointsCreditAdapter::new(server.origin(), Some("test-token".into()))
+        .expect("adapter builds");
+    let outcome = adapter
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::debit(
+                "tenant-1",
+                Some("org-1"),
+                "user-1",
+                AccountValueAssetCode::Cash,
+                CommerceMoney::new("100").expect("amount"),
+                "CNY",
+                "cash_reversal",
+                "order-1",
+                "old-credit:compensate:recover:new-fence",
+                "old-idem:compensate:recover:new-fence",
+            )
+            .expect("debit")
+            .with_fence("old-fence")
+            .expect("fence")
+            .with_compensation("old-idem", Some("new-fence"))
+            .expect("compensation"),
+        )
+        .await
+        .expect("recovery compensation request");
+
+    let request = server.recorded_request();
+    assert_eq!(request.body["supersededByFencingKey"], "new-fence");
+    assert_eq!(
+        request.body["idempotencyKey"],
+        "old-idem:compensate:recover:new-fence"
+    );
+    assert_eq!(outcome.ledger_entry_id.as_deref(), Some("debit-1"));
+}
+
+#[tokio::test]
+async fn http_unfenced_adjustment_keeps_legacy_path_and_body_without_fence_fields() {
+    let server = OneShotHttpServer::spawn(
+        200,
+        json!({
+            "code": 0,
+            "traceId": "trace-1",
+            "data": { "item": { "accepted": true, "replayed": false } }
+        }),
+    );
+    let adapter = HttpAccountPointsCreditAdapter::new(server.origin(), Some("test-token".into()))
+        .expect("adapter builds");
+    adapter
+        .apply_account_value_ledger_command(
+            AccountValueLedgerCommand::credit(
+                "tenant-1",
+                None,
+                "user-1",
+                AccountValueAssetCode::Points,
+                CommerceMoney::new("25").expect("amount"),
+                "POINT",
+                "points_grant",
+                "order-2",
+                "request-1",
+                "idem-1",
+            )
+            .expect("credit"),
+        )
+        .await
+        .expect("credit request");
+    let request = server.recorded_request();
+    assert_eq!(request.path, "/backend/v3/api/wallet/adjustments/points");
+    assert_eq!(request.body["organizationId"], Value::Null);
+    assert_eq!(
+        request.body["transactionNo"],
+        "points_grant:order-2:request-1"
+    );
+    assert!(request.body.get("fencingKey").is_none());
+    assert!(request.body.get("fenceResourceId").is_none());
 }
 
 struct OneShotHttpServer {

@@ -410,6 +410,7 @@ impl CreateOrderRefundRequestCommand {
         currency_code: &str,
         idempotency_key: &str,
     ) -> Result<Self, CommerceServiceError> {
+        AccountValueOrderSubject::RefundRequest.validate_target_asset(target_asset)?;
         crate::validation::require_non_empty("tenant_id", tenant_id)?;
         crate::validation::require_non_empty("owner_user_id", owner_user_id)?;
         crate::validation::require_non_empty("refund_request_id", refund_request_id)?;

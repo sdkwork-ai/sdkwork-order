@@ -247,6 +247,15 @@ impl TokenBankPlanPeriod {
     }
 }
 
+/// Durable identity for one account-ledger credit attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountValueCreditIntent {
+    pub attempt: i64,
+    pub request_no: String,
+    pub idempotency_key: String,
+    pub fencing_key: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountValueFulfillmentContext {
     pub order_id: String,
@@ -261,6 +270,7 @@ pub struct AccountValueFulfillmentContext {
     pub asset_unit_code: String,
     pub coupon_code: Option<String>,
     pub coupon_benefit: Option<crate::CouponRedemptionBenefit>,
+    pub credit_intent: Option<AccountValueCreditIntent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -524,7 +534,10 @@ impl AccountValueFulfillmentContext {
             || self
                 .fulfillment_status
                 .eq_ignore_ascii_case("processing_membership_granted")
-            || matches!(self.fulfillment_status.as_str(), "credit_started" | "compensating")
+            || matches!(
+                self.fulfillment_status.as_str(),
+                "credit_started" | "compensating"
+            )
     }
 
     pub fn validate_for_fulfillment(&self) -> Result<(), CommerceServiceError> {

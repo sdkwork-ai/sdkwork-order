@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.database.migration-metadata",
+  "engine": "postgres",
+  "sourcePolicy": "historical-immutable",
+  "migrations": {
+    "0027_order_asset_refund_reversal.up.sql": {
+      "engine": "postgres",
+      "reversible": "false",
+      "rollback": "forward-fix (the refund reversal table retains financial reconciliation evidence)",
+      "transactional": "true",
+      "lock": "lightweight",
+      "lock_timeout": "2s",
+      "statement_timeout": "30s",
+      "correctionReason": "The historical migration has no metadata header or paired down migration; its financial reconciliation table must be retained and repaired forward."
+    },
+    "0028_order_promotion_settlement_retry.up.sql": {
+      "engine": "postgres",
+      "reversible": "false",
+      "rollback": "forward-fix (the settlement retry table retains pending fulfillment evidence)",
+      "transactional": "true",
+      "lock": "lightweight",
+      "lock_timeout": "2s",
+      "statement_timeout": "30s",
+      "correctionReason": "The historical migration has no metadata header or paired down migration; dropping its pending settlement retry evidence would be destructive."
+    },
+    "0029_order_asset_refund_reversal_amount.up.sql": {
+      "engine": "postgres",
+      "reversible": "false",
+      "rollback": "forward-fix (the nullable refund amount preserves refund reconciliation evidence)",
+      "transactional": "true",
+      "lock": "lightweight",
+      "lock_timeout": "2s",
+      "statement_timeout": "30s",
+      "correctionReason": "The historical migration has no metadata header or paired down migration; dropping the refund amount would discard financial evidence."
+    },
+    "0030_order_promotion_settlement_retry_status.up.sql": {
+      "engine": "postgres",
+      "reversible": "true",
+      "rollback": "down-migration (drop the settlement retry status column)",
+      "transactional": "true",
+      "lock": "lightweight",
+      "lock_timeout": "2s",
+      "statement_timeout": "30s",
+      "correctionReason": "The historical migration has no metadata header or explicit transaction; the sidecar records its transactional DDL and paired down migration."
+    }
+  }
+}

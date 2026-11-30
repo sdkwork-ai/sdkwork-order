@@ -164,10 +164,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(facets.scene, Some(OrderScene::Web));
-        assert_eq!(
-            facets.tags.to_values(),
-            vec!["vip", "risk", "summer-sale"]
-        );
+        assert_eq!(facets.tags.to_values(), vec!["vip", "risk", "summer-sale"]);
         assert_eq!(facets.tag_match, OrderTagMatchMode::All);
     }
 

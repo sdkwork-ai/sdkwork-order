@@ -19,6 +19,7 @@ sdkwork-database-sqlx.workspace = true
 sdkwork_contract_service.workspace = true
 sdkwork_membership_repository_sqlx.workspace = true
 sdkwork_order_service.workspace = true
+sqlx.workspace = true
 
 [dev-dependencies]
 sdkwork-database-config.workspace = true

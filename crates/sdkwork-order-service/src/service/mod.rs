@@ -9,6 +9,7 @@ mod refund_notify_orchestration;
 
 pub use account_value_fulfillment::{
     default_fulfill_account_value_order_command, fulfill_account_value_order,
+    recover_account_value_credit_intent,
 };
 pub use account_value_request_execution::execute_account_value_request_review;
 pub use coupon_recharge_fulfillment::{
@@ -49,7 +50,8 @@ pub use points_recharge_fulfillment::{
 pub use refund_notify_orchestration::{
     default_refund_notify_handler_registry, process_refund_notify, process_refund_notify_verified,
     DefaultRefundNotifyHandlerRegistry, RefundNotifyProcessingOutcome,
-    ORDER_REFUND_STATUS_REFUNDED, ORDER_REFUND_STATUS_REFUNDING, ORDER_REFUND_STATUS_REFUND_FAILED,
+    ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED, ORDER_REFUND_STATUS_REFUNDED,
+    ORDER_REFUND_STATUS_REFUNDING, ORDER_REFUND_STATUS_REFUND_FAILED,
     REFUND_NOTIFY_STATUS_ACCEPTED, REFUND_NOTIFY_STATUS_REFUNDED, REFUND_NOTIFY_STATUS_REFUNDING,
     REFUND_NOTIFY_STATUS_REFUND_FAILED,
 };

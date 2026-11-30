@@ -37,8 +37,7 @@ use crate::{
     MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
     MembershipPurchaseSettlementSnapshot, MembershipQuotaRechargeFulfillmentRequest,
     OrderPaymentSettlementAttempt, OrderSubjectKind, OwnerOrderSettlementPorts,
-    PhysicalGoodsFulfillmentPort, PointsRechargeFulfillmentStore,
-    VirtualGoodsFulfillmentPort,
+    PhysicalGoodsFulfillmentPort, PointsRechargeFulfillmentStore, VirtualGoodsFulfillmentPort,
 };
 
 /// Canonical business type for points recharge orders.
@@ -506,6 +505,8 @@ where
                 owner_user_id: attempt.owner_user_id.clone(),
                 order_id: attempt.order_id.clone(),
                 quantity,
+                paid_amount: snapshot.paid_amount,
+                currency_code: snapshot.currency_code.clone(),
                 request_no: request_no.to_owned(),
                 idempotency_key,
             })
@@ -535,6 +536,8 @@ where
             request_no: request_no.to_owned(),
             idempotency_key,
             quantity: snapshot.quantity.max(1),
+            paid_amount: snapshot.paid_amount,
+            currency_code: snapshot.currency_code.clone(),
         })
         .await?;
 
@@ -942,9 +945,14 @@ mod tests {
     async fn virtual_goods_success_delivers_once_with_the_tenant_scope() {
         let port = RecordingVirtualGoodsPort::accepting();
 
-        let outcome = settle_virtual_goods_subject(&port, &virtual_attempt(), "2026-01-01T00:00:00Z", "req-1")
-            .await
-            .expect("virtual settlement");
+        let outcome = settle_virtual_goods_subject(
+            &port,
+            &virtual_attempt(),
+            "2026-01-01T00:00:00Z",
+            "req-1",
+        )
+        .await
+        .expect("virtual settlement");
 
         assert!(outcome.accepted);
         assert!(!outcome.replayed);
@@ -971,9 +979,14 @@ mod tests {
         // PSP retry forever): the order stays paid and the delivery is deferred.
         let port = RecordingVirtualGoodsPort::unavailable();
 
-        let outcome = settle_virtual_goods_subject(&port, &virtual_attempt(), "2026-01-01T00:00:00Z", "req-2")
-            .await
-            .expect("deferred virtual settlement");
+        let outcome = settle_virtual_goods_subject(
+            &port,
+            &virtual_attempt(),
+            "2026-01-01T00:00:00Z",
+            "req-2",
+        )
+        .await
+        .expect("deferred virtual settlement");
 
         assert!(!outcome.accepted);
         assert_eq!("awaiting_virtual_goods_fulfillment", outcome.status);
@@ -982,7 +995,10 @@ mod tests {
 
     #[test]
     fn virtual_goods_is_a_first_class_business_type_not_the_external_bucket() {
-        assert_ne!(PAYMENT_NOTIFY_BUSINESS_EXTERNAL, PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS);
+        assert_ne!(
+            PAYMENT_NOTIFY_BUSINESS_EXTERNAL,
+            PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS
+        );
         let registry = default_payment_notify_handler_registry();
         let handler = registry
             .resolve(PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS)

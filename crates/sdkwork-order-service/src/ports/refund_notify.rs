@@ -57,6 +57,16 @@ pub trait RefundNotifyHandler: Send + Sync {
         ctx: &'a RefundNotifyContext,
         attempt: &'a PaymentNotifyAttemptContext,
     ) -> RefundNotifyHandlerFuture<'a>;
+
+    /// Checks business preconditions before the canonical order refund state
+    /// is advanced. The default is a no-op for handlers without preconditions.
+    fn validate<'a>(
+        &'a self,
+        _ctx: &'a RefundNotifyContext,
+        _attempt: &'a PaymentNotifyAttemptContext,
+    ) -> RefundNotifyHandlerFuture<'a> {
+        Box::pin(async move { Ok(()) })
+    }
 }
 
 /// Resolves the handler registered for a refund business type. Unknown types
@@ -119,6 +129,19 @@ pub trait RefundNotifyStatePort: Send + Sync {
         Box::pin(async move {
             Err(CommerceServiceError::provider_unavailable(
                 "order refund state marking is not configured",
+            ))
+        })
+    }
+
+    fn mark_owner_order_refund_reconciliation_required<'a>(
+        &'a self,
+        _attempt: &'a OrderPaymentSettlementAttempt,
+        _refund_id: &'a str,
+        _reason_code: &'a str,
+    ) -> OwnerOrderRefundStateFuture<'a> {
+        Box::pin(async move {
+            Err(CommerceServiceError::provider_unavailable(
+                "order refund reconciliation marking is not configured",
             ))
         })
     }
@@ -206,6 +229,36 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
         REFUND_NOTIFY_BUSINESS_REFUND
     }
 
+    fn validate<'a>(
+        &'a self,
+        ctx: &'a RefundNotifyContext,
+        attempt: &'a PaymentNotifyAttemptContext,
+    ) -> RefundNotifyHandlerFuture<'a> {
+        Box::pin(async move {
+            if ctx.status != "succeeded" {
+                return Ok(());
+            }
+            let request = self
+                .settlement
+                .load_refund_request_for_settlement(&ctx.tenant_id, &ctx.refund_no)
+                .await?;
+            let subscription_request = request.as_ref().is_some_and(|request| {
+                request.target_asset == crate::AccountValueAssetCode::Subscription.as_str()
+            });
+            if (request.is_none() || subscription_request) && self.asset_reversal.is_none() {
+                return Err(CommerceServiceError::unsupported_capability(
+                    "paid refunds require an owning entitlement revoke/compensation operation",
+                ));
+            }
+            if request.is_none() || subscription_request {
+                if let Some(reversal) = self.asset_reversal.as_ref() {
+                    reversal.reverse_paid_order_assets(ctx, attempt).await?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn handle<'a>(
         &'a self,
         ctx: &'a RefundNotifyContext,
@@ -232,6 +285,30 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
             if request.status != IN_FLIGHT {
                 // Terminal (or not yet held): the synchronous execution path
                 // already owns the outcome.
+                return Ok(());
+            }
+            if request.target_asset == crate::AccountValueAssetCode::Subscription.as_str()
+                && ctx.status == "succeeded"
+            {
+                self.settlement
+                    .mark_refund_request_settled(
+                        &request.tenant_id,
+                        &request.request_id,
+                        "refunded",
+                        Some(&ctx.refund_no),
+                    )
+                    .await?;
+                if let Some(order_state) = self.order_state.as_ref() {
+                    order_state
+                        .mark_owner_order_refunded(
+                            &request.tenant_id,
+                            request.organization_id.as_deref(),
+                            &request.owner_user_id,
+                            &request.original_order_id,
+                            "refunded",
+                        )
+                        .await?;
+                }
                 return Ok(());
             }
             let Some(hold_id) = request.hold_id.as_deref() else {
@@ -416,5 +493,143 @@ struct SingleRefundHandlerRegistry {
 impl RefundNotifyHandlerRegistry for SingleRefundHandlerRegistry {
     fn resolve(&self, business_type: &str) -> Option<std::sync::Arc<dyn RefundNotifyHandler>> {
         (business_type == REFUND_NOTIFY_BUSINESS_REFUND).then(|| self.handler.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ports::NoopAccountValueLedgerPort;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Settlement(Option<RefundRequestSettlementContext>);
+
+    impl RefundRequestSettlementPort for Settlement {
+        fn load_refund_request_for_settlement<'a>(
+            &'a self,
+            _tenant_id: &'a str,
+            _refund_no: &'a str,
+        ) -> RefundRequestSettlementFuture<'a, Option<RefundRequestSettlementContext>> {
+            Box::pin(async move { Ok(self.0.clone()) })
+        }
+
+        fn mark_refund_request_settled<'a>(
+            &'a self,
+            _tenant_id: &'a str,
+            _request_id: &'a str,
+            _target_status: &'a str,
+            _provider_reference_id: Option<&'a str>,
+        ) -> RefundRequestSettlementFuture<'a, bool> {
+            Box::pin(async move { Ok(true) })
+        }
+    }
+
+    struct Reversal(Arc<AtomicUsize>);
+
+    impl RefundAssetReversalPort for Reversal {
+        fn reverse_paid_order_assets<'a>(
+            &'a self,
+            _ctx: &'a RefundNotifyContext,
+            _attempt: &'a PaymentNotifyAttemptContext,
+        ) -> RefundNotifyHandlerFuture<'a> {
+            Box::pin(async move {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        }
+    }
+
+    fn attempt() -> PaymentNotifyAttemptContext {
+        PaymentNotifyAttemptContext {
+            payment_attempt_id: "attempt-1".to_owned(),
+            out_trade_no: "trade-1".to_owned(),
+            tenant_id: "1".to_owned(),
+            organization_id: None,
+            owner_user_id: "2".to_owned(),
+            order_id: "order-1".to_owned(),
+        }
+    }
+
+    fn context() -> RefundNotifyContext {
+        RefundNotifyContext {
+            refund_id: "refund-1".to_owned(),
+            refund_no: "RF-1".to_owned(),
+            order_id: "order-1".to_owned(),
+            tenant_id: "1".to_owned(),
+            organization_id: None,
+            status: "succeeded".to_owned(),
+            amount: "6500".to_owned(),
+            business_type: REFUND_NOTIFY_BUSINESS_REFUND.to_owned(),
+        }
+    }
+
+    fn request(target_asset: &str) -> RefundRequestSettlementContext {
+        RefundRequestSettlementContext {
+            request_id: "request-1".to_owned(),
+            tenant_id: "1".to_owned(),
+            organization_id: None,
+            owner_user_id: "2".to_owned(),
+            original_order_id: "order-1".to_owned(),
+            target_asset: target_asset.to_owned(),
+            amount: "6500".to_owned(),
+            currency_code: "CNY".to_owned(),
+            request_no: "RR-1".to_owned(),
+            status: "provider_refund_processing".to_owned(),
+            hold_id: Some("hold-1".to_owned()),
+        }
+    }
+
+    #[tokio::test]
+    async fn request_backed_asset_refunds_never_reverse_the_original_grant() {
+        for asset in ["points", "cash", "token_bank"] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let handler = AccountValueRefundNotifyHandler {
+                settlement: Arc::new(Settlement(Some(request(asset)))),
+                ledger: Arc::new(NoopAccountValueLedgerPort),
+                inventory: None,
+                order_state: None,
+                asset_reversal: Some(Arc::new(Reversal(Arc::clone(&calls)))),
+            };
+            handler
+                .validate(&context(), &attempt())
+                .await
+                .expect("hold-backed refund");
+            assert_eq!(0, calls.load(Ordering::SeqCst));
+        }
+    }
+
+    #[tokio::test]
+    async fn entitlement_refunds_require_and_invoke_compensation() {
+        for request in [Some(request("subscription")), None] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let handler = AccountValueRefundNotifyHandler {
+                settlement: Arc::new(Settlement(request)),
+                ledger: Arc::new(NoopAccountValueLedgerPort),
+                inventory: None,
+                order_state: None,
+                asset_reversal: Some(Arc::new(Reversal(Arc::clone(&calls)))),
+            };
+            handler
+                .validate(&context(), &attempt())
+                .await
+                .expect("entitlement refund");
+            assert_eq!(1, calls.load(Ordering::SeqCst));
+        }
+        let handler = AccountValueRefundNotifyHandler {
+            settlement: Arc::new(Settlement(Some(request("subscription")))),
+            ledger: Arc::new(NoopAccountValueLedgerPort),
+            inventory: None,
+            order_state: None,
+            asset_reversal: None,
+        };
+        assert_eq!(
+            handler
+                .validate(&context(), &attempt())
+                .await
+                .expect_err("missing compensation")
+                .code(),
+            "unsupported-capability",
+        );
     }
 }

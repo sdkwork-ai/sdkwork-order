@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS commerce_order (
     shop_snapshot_json TEXT,
     payment_status TEXT,
     fulfillment_status TEXT,
+    fulfillment_failure_reason TEXT,
+    fulfillment_failed_at TIMESTAMPTZ,
+    fulfillment_credit_attempt BIGINT NOT NULL DEFAULT 0,
+    fulfillment_credit_request_no TEXT,
+    fulfillment_credit_idempotency_key TEXT,
+    fulfillment_recovery_fencing_key TEXT,
     refund_status TEXT,
     request_no TEXT,
     idempotency_key TEXT,
@@ -33,6 +39,18 @@ CREATE TABLE IF NOT EXISTS commerce_order (
     expired_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL
 );
+
+ALTER TABLE commerce_order
+    ADD COLUMN IF NOT EXISTS fulfillment_failure_reason TEXT,
+    ADD COLUMN IF NOT EXISTS fulfillment_failed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS fulfillment_credit_attempt BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS fulfillment_credit_request_no TEXT,
+    ADD COLUMN IF NOT EXISTS fulfillment_credit_idempotency_key TEXT,
+    ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
+    ON commerce_order (updated_at, id)
+    WHERE fulfillment_status IN ('credit_started', 'compensating');
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_membership_order_active_purchase_intent
     ON commerce_order(

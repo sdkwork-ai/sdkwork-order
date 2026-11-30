@@ -618,7 +618,10 @@ impl PostgresCommerceOrderStore {
         )
         .await?;
         tx.commit().await.map_err(|error| {
-            store_error("failed to commit after sales refund link transaction", error)
+            store_error(
+                "failed to commit after sales refund link transaction",
+                error,
+            )
         })?;
         Ok(())
     }
@@ -979,9 +982,7 @@ fn map_after_sales_request_row(
         .ok()
         .flatten()
         .filter(|value| !value.trim().is_empty())
-        .map(|value| {
-            commerce_money_stored(&value, "approved_amount", &after_sales_request_id)
-        })
+        .map(|value| commerce_money_stored(&value, "approved_amount", &after_sales_request_id))
         .transpose()?;
     Ok(AfterSalesRequestView {
         after_sales_request_id,

@@ -106,7 +106,9 @@
     "publicExports": [
       "payment_notify building block: PaymentNotifyHandler, PaymentNotifyHandlerRegistry, PaymentNotifyContext, default_payment_notify_handler_registry, process_payment_notify",
       "refund_notify building block: process_refund_notify, RefundNotifyIngestPort, RefundNotifyStatePort (spec: specs/refund-notify.spec.json)",
-      "settlement entrypoints: settle_owner_order_after_payment_success, settle_owner_order_after_payment_success_with_registry"
+      "settlement entrypoints: settle_owner_order_after_payment_success, settle_owner_order_after_payment_success_with_registry",
+      "account value fencing: AccountValueLedgerCommand::with_fence, AccountValueLedgerCommand::with_compensation, account_value_transaction_no",
+      "account value recovery: recover_account_value_credit_intent, AccountValueCreditRecovery"
     ],
     "runtimeEntrypoints": [
       "Cargo.toml"

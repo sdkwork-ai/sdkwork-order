@@ -191,11 +191,7 @@ LIMIT $7
 ///
 /// The fragments come from [`crate::order_facets`] and contain only `$N`
 /// placeholders, so this never interpolates user text.
-fn render_management_sql(
-    template: &str,
-    scene_predicate: &str,
-    tags_predicate: &str,
-) -> String {
+fn render_management_sql(template: &str, scene_predicate: &str, tags_predicate: &str) -> String {
     template
         .replace("  /* facets:scene */\n", &facet_line(scene_predicate))
         .replace("  /* facets:tags */\n", &facet_line(tags_predicate))
@@ -303,13 +299,14 @@ impl PostgresCommerceOrderStore {
                 scene_predicate.as_deref().unwrap_or_default(),
                 tags_predicate.as_deref().unwrap_or_default(),
             );
-            let mut count_statement = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()))
-                .bind(&query.tenant_id)
-                .bind(query.organization_id.as_deref())
-                .bind(query.status.as_deref())
-                .bind(search.as_deref())
-                .bind(query.created_from.as_deref())
-                .bind(query.created_to.as_deref());
+            let mut count_statement =
+                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()))
+                    .bind(&query.tenant_id)
+                    .bind(query.organization_id.as_deref())
+                    .bind(query.status.as_deref())
+                    .bind(search.as_deref())
+                    .bind(query.created_from.as_deref())
+                    .bind(query.created_to.as_deref());
             if let Some(scene) = binding.scene {
                 count_statement = count_statement.bind(scene);
             }
@@ -531,6 +528,7 @@ impl PostgresCommerceOrderStore {
                 o.order_no AS order_sn,
                 o.status,
                 o.payment_status,
+                o.refund_status,
                 o.subject,
                 TO_CHAR(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
                 TO_CHAR(o.paid_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS pay_time,
@@ -611,6 +609,7 @@ impl PostgresCommerceOrderStore {
         Ok(Some(OrderOwnerDetail {
             summary,
             payment_status: optional_string_cell(&row, "payment_status"),
+            refund_status: optional_string_cell(&row, "refund_status"),
             items,
             out_trade_no: optional_string_cell(&row, "out_trade_no"),
             transaction_id: optional_string_cell(&row, "transaction_id"),

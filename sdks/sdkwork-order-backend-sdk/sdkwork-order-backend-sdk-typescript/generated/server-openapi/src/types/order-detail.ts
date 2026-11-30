@@ -31,6 +31,8 @@ export interface OrderDetail {
   /** Operator note recorded beside the classification. */
   remark?: string;
   items: OrderItem[];
+  /** Order-side refund settlement state. reconciliation_required means the provider refund succeeded but order entitlement reversal or settlement is unavailable; it is not a successful order refund. */
+  refundStatus?: 'refunding' | 'refunded' | 'refund_failed' | 'reconciliation_required';
   outTradeNo?: string;
   transactionId?: string;
 }

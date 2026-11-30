@@ -15,6 +15,10 @@ pub struct MembershipPurchaseSettlementSnapshot {
     pub grant_quantity: Option<i64>,
     /// 席位数量：团队/组织套餐按席位计价，单席位订单为 1。
     pub quantity: i64,
+    /// 订单优惠后的实付金额，单位为该币种的最小货币单位。
+    pub paid_amount: i64,
+    /// 实付金额的 ISO 4217 币种代码。
+    pub currency_code: String,
 }
 
 /// 订阅期额度充值履约请求：向当前有效会员订阅的权益账户追加额度。
@@ -25,6 +29,10 @@ pub struct MembershipQuotaRechargeFulfillmentRequest {
     pub owner_user_id: String,
     pub order_id: String,
     pub quantity: i64,
+    /// 订单优惠后的实付金额，单位为该币种的最小货币单位。
+    pub paid_amount: i64,
+    /// 实付金额的 ISO 4217 币种代码。
+    pub currency_code: String,
     pub request_no: String,
     pub idempotency_key: String,
 }
@@ -52,6 +60,10 @@ pub struct MembershipPurchaseFulfillmentRequest {
     pub idempotency_key: String,
     /// 席位数量：团队/组织套餐按席位计价，单席位订单为 1。
     pub quantity: i64,
+    /// 订单优惠后的实付金额，单位为该币种的最小货币单位。
+    pub paid_amount: i64,
+    /// 实付金额的 ISO 4217 币种代码。
+    pub currency_code: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,6 +71,57 @@ pub struct MembershipPurchaseFulfillmentOutcome {
     pub accepted: bool,
     pub replayed: bool,
     pub fulfillment_status: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MembershipPurchaseRefundSubject {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub owner_user_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MembershipPurchaseRefundCommand {
+    pub subject: MembershipPurchaseRefundSubject,
+    pub refund_id: String,
+    pub refund_no: String,
+    pub order_id: String,
+    pub amount: i64,
+    pub currency_code: String,
+    pub request_no: String,
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MembershipPurchaseRefundOutcome {
+    pub accepted: bool,
+    pub replayed: bool,
+    pub fulfillment_status: String,
+    pub compensation_id: String,
+}
+
+pub trait MembershipPurchaseRefundPort: Send + Sync {
+    fn compensate_paid_purchase<'a>(
+        &'a self,
+        command: MembershipPurchaseRefundCommand,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipPurchaseRefundOutcome>;
+}
+
+pub const MEMBERSHIP_PURCHASE_REFUND_PORT: &str = "membership.purchase.refund";
+
+pub struct NoopMembershipPurchaseRefundPort;
+
+impl MembershipPurchaseRefundPort for NoopMembershipPurchaseRefundPort {
+    fn compensate_paid_purchase<'a>(
+        &'a self,
+        _command: MembershipPurchaseRefundCommand,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipPurchaseRefundOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership purchase refund compensation port is not configured",
+            ))
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

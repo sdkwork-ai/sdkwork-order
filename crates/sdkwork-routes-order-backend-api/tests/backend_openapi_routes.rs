@@ -507,13 +507,12 @@ async fn approving_after_sales_with_refund_moves_money_and_links_the_case() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(1, refunds.requests().len());
-    let request_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM commerce_order_refund_request WHERE id = $1",
-    )
-    .bind("refund-after-sales-after-sales-refund-1")
-    .fetch_one(&pool)
-    .await
-    .expect("refund request count");
+    let request_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM commerce_order_refund_request WHERE id = $1")
+            .bind("refund-after-sales-after-sales-refund-1")
+            .fetch_one(&pool)
+            .await
+            .expect("refund request count");
     assert_eq!(request_count, 1);
 }
 

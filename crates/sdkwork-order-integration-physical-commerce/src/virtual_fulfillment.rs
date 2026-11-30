@@ -98,7 +98,11 @@ async fn fulfill_postgres(
         .ok()
         .flatten()
         .unwrap_or_default();
-    validate_paid_order(&stored_owner_user_id, &request.owner_user_id, &payment_status)?;
+    validate_paid_order(
+        &stored_owner_user_id,
+        &request.owner_user_id,
+        &payment_status,
+    )?;
     let order_status = order
         .try_get::<Option<String>, _>("status")
         .ok()

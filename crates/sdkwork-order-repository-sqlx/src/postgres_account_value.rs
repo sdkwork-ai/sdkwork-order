@@ -11,11 +11,16 @@ use sdkwork_order_service::{
     ReviewAccountValueRequestCommand, TokenBankPlanItem, TokenBankPlanListPage,
     TokenBankPlanPeriod, UpsertAccountValuePackageCommand, UpsertTokenBankPlanCommand,
 };
-use sqlx::{Postgres, Row, Transaction};
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use crate::postgres_recharge::PostgresCommerceRechargeStore;
+use crate::{
+    order_payment_settlement::{
+        ensure_order_entitlement_refund_supported, mark_owner_order_refund_status_postgres,
+    },
+    postgres_recharge::PostgresCommerceRechargeStore,
+};
 
 const LIST_ACCOUNT_VALUE_PACKAGES: &str = r#"
 SELECT
@@ -687,6 +692,11 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: CreateOrderRefundRequestCommand,
     ) -> Result<AccountValueRequestView, CommerceServiceError> {
+        if command.target_asset == AccountValueAssetCode::Subscription {
+            return Err(CommerceServiceError::unsupported_capability(
+                "membership and subscription refunds require an owning entitlement revoke/compensation operation",
+            ));
+        }
         if let Some(view) = self
             .load_refund_request_by_idempotency(
                 &command.tenant_id,
@@ -713,6 +723,13 @@ impl PostgresCommerceRechargeStore {
             .execute(&mut *tx)
             .await
             .map_err(|error| store_error("failed to lock refund bounds", error))?;
+        ensure_order_entitlement_refund_supported(
+            &mut tx,
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            &command.original_order_id,
+        )
+        .await?;
 
         let now = current_command_timestamp();
         let inserted = sqlx::query(
@@ -1126,7 +1143,8 @@ impl PostgresCommerceRechargeStore {
         match insert_coupon_recharge_order(&mut tx, &command).await {
             Ok(()) => {}
             Err(error)
-                if error.kind() == &sdkwork_contract_service::CommerceServiceErrorKind::Conflict =>
+                if error.kind()
+                    == &sdkwork_contract_service::CommerceServiceErrorKind::Conflict =>
             {
                 // A concurrent request with the same idempotency key won the
                 // unique `commerce_order` insert. Roll back this attempt and
@@ -1289,6 +1307,21 @@ impl PostgresCommerceRechargeStore {
                 "idempotency key was used with a different refund request",
             ));
         }
+        let mut tx = self
+            .pool()
+            .begin()
+            .await
+            .map_err(|error| store_error("failed to begin refund replay validation", error))?;
+        ensure_order_entitlement_refund_supported(
+            &mut tx,
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            &command.original_order_id,
+        )
+        .await?;
+        tx.commit()
+            .await
+            .map_err(|error| store_error("failed to commit refund replay validation", error))?;
         Ok(())
     }
 
@@ -1617,31 +1650,28 @@ impl PostgresCommerceRechargeStore {
 }
 
 impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
-    fn load_original_order_subject<'a>(
+    fn ensure_original_order_refund_supported<'a>(
         &'a self,
         tenant_id: &'a str,
         organization_id: Option<&'a str>,
         order_id: &'a str,
-    ) -> AccountValueFuture<'a, String> {
+    ) -> AccountValueFuture<'a, ()> {
+        let pool = self.pool().clone();
         Box::pin(async move {
-            let row = sqlx::query(
-                r#"
-                SELECT subject FROM commerce_order
-                WHERE tenant_id = CAST($1 AS TEXT)
-                  AND ((organization_id = CAST($2 AS TEXT))
-                       OR (organization_id = '0' AND $2 IS NULL))
-                  AND id = CAST($3 AS TEXT)
-                "#,
+            let mut tx = pool
+                .begin()
+                .await
+                .map_err(|error| store_error("failed to begin refund support validation", error))?;
+            ensure_order_entitlement_refund_supported(
+                &mut tx,
+                tenant_id,
+                organization_id,
+                order_id,
             )
-            .bind(tenant_id)
-            .bind(organization_id)
-            .bind(order_id)
-            .fetch_optional(self.pool())
-            .await
-            .map_err(|error| store_error("failed to load original order subject", error))?;
-            row.map(|row| row.get::<String, _>("subject")).ok_or_else(|| {
-                CommerceServiceError::not_found("original order was not found for refund")
-            })
+            .await?;
+            tx.commit()
+                .await
+                .map_err(|error| store_error("failed to commit refund support validation", error))
         })
     }
 
@@ -1695,31 +1725,15 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
     ) -> AccountValueFuture<'a, ()> {
         let pool = self.pool().clone();
         Box::pin(async move {
-            let result = sqlx::query(
-                r#"
-                UPDATE commerce_order
-                SET refund_status = $1, updated_at = CAST($2 AS TIMESTAMPTZ)
-                WHERE tenant_id = CAST($3 AS TEXT)
-                  AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $5 IS NULL))
-                  AND owner_user_id = CAST($6 AS TEXT)
-                  AND id = CAST($7 AS TEXT)
-                "#,
+            mark_owner_order_refund_status_postgres(
+                &pool,
+                tenant_id,
+                organization_id,
+                owner_user_id,
+                order_id,
+                refund_status,
             )
-            .bind(refund_status)
-            .bind(current_command_timestamp())
-            .bind(tenant_id)
-            .bind(organization_id)
-            .bind(organization_id)
-            .bind(owner_user_id)
-            .bind(order_id)
-            .execute(&pool)
-            .await
-            .map_err(|error| store_error("failed to mark owner order refunded", error))?;
-            if result.rows_affected() == 0 {
-                return Err(CommerceServiceError::not_found(
-                    "owner order was not found for refund sync",
-                ));
-            }
+            .await?;
             Ok(())
         })
     }

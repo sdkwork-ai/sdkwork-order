@@ -114,7 +114,10 @@ pub async fn load_cashier_order_postgres(
         currency_code: string_cell(&row, "currency_code"),
         quantity: row.try_get::<i64, _>("quantity").unwrap_or(1),
         status: string_cell(&row, "status"),
-        expire_time: row.try_get::<Option<String>, _>("expire_time").ok().flatten(),
+        expire_time: row
+            .try_get::<Option<String>, _>("expire_time")
+            .ok()
+            .flatten(),
         owner_user_id: string_cell(&row, "owner_user_id"),
         organization_id: row
             .try_get::<Option<String>, _>("organization_id")
@@ -281,7 +284,10 @@ mod tests {
         assert!(link.matches_out_trade_no("PROVIDER-1"));
         assert!(link.matches_out_trade_no("  MEMBERSHIP-1  "));
         // The matched stored value is what the token binds, not the raw request.
-        assert_eq!(link.matched_out_trade_no("  MEMBERSHIP-1  "), Some("MEMBERSHIP-1"));
+        assert_eq!(
+            link.matched_out_trade_no("  MEMBERSHIP-1  "),
+            Some("MEMBERSHIP-1")
+        );
         assert_eq!(link.matched_out_trade_no("PROVIDER-1"), Some("PROVIDER-1"));
     }
 

@@ -348,6 +348,8 @@ fn payment_notify_order_context(
     PaymentNotifyOrderContext {
         subject: context.subject,
         membership_purchase: context.membership_purchase,
+        paid_amount: context.paid_amount,
+        currency_code: context.currency_code,
     }
 }
 
@@ -508,4 +510,41 @@ fn webhook_provider_resolution(
         |record| provider_registry_for_account(credentials, Some(provider_account_binding(record))),
     );
     WebhookProviderResolution { registry, scope }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::payment_notify_order_context;
+    use sdkwork_order_repository_sqlx::OrderPaymentSettlementContext;
+    use sdkwork_order_service::MembershipPurchaseSettlementSnapshot;
+
+    #[test]
+    fn payment_notify_context_preserves_membership_paid_amount_and_currency() {
+        let snapshot = MembershipPurchaseSettlementSnapshot {
+            action: "purchase".to_owned(),
+            order_no: "MB-1".to_owned(),
+            package_id: 21,
+            grant_quantity: None,
+            quantity: 1,
+            paid_amount: 6500,
+            currency_code: "CNY".to_owned(),
+        };
+        let context = payment_notify_order_context(OrderPaymentSettlementContext {
+            membership_purchase: Some(snapshot),
+            owner_user_id: "42".to_owned(),
+            subject: "membership".to_owned(),
+            paid_amount: Some(6500),
+            currency_code: Some("CNY".to_owned()),
+        });
+
+        assert_eq!(context.paid_amount, Some(6500));
+        assert_eq!(context.currency_code.as_deref(), Some("CNY"));
+        assert_eq!(
+            context
+                .membership_purchase
+                .expect("membership snapshot")
+                .paid_amount,
+            6500
+        );
+    }
 }

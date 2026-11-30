@@ -383,7 +383,9 @@ impl PostgresCommerceOrderStore {
         .bind(query.offset())
         .fetch_all(self.pool())
         .await
-        .map_err(|error| store_error("failed to list management shipment tracking events", error))?;
+        .map_err(|error| {
+            store_error("failed to list management shipment tracking events", error)
+        })?;
 
         let total = rows
             .first()

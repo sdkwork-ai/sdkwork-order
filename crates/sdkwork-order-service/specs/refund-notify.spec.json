@@ -16,29 +16,42 @@
     "steps": [
       "PaymentNotifyVerifyPort.verify_and_normalize（共享验签/规范化）",
       "RefundNotifyIngestPort.ingest（payment 域退款事件幂等入库 + commerce_refund 状态机应用）",
-      "refund status dispatch：succeeded -> 订单 refund_status=refunded；failed/canceled -> refund_failed；processing -> refunding；unmatched -> 审计 + accepted"
+      "RefundNotifyHandler.validate（业务前置校验；失败时订单状态与业务副作用均不执行）",
+      "refund status dispatch：succeeded -> 订单 refund_status=refunded；failed/canceled -> refund_failed；processing -> refunding；unmatched -> 审计 + accepted",
+      "succeeded 且 validate/订单结算守卫返回 unsupported-capability 时，持久化 refund_status=reconciliation_required 与幂等审计事件，但仍返回错误让 PSP/补偿 worker 重试",
+      "RefundNotifyHandler.handle（订单状态推进后的幂等业务后处理）"
     ],
     "refundLink": "退款通知按 refund_no 关联 commerce_refund（订单网关把本地 refund_no 作为 provider out_refund_no 提交），无需 DDL 变更",
-    "idempotency": "event_id 幂等入库；退款状态机 terminal 幂等（succeeded 终态不可覆盖）；订单 refund_status 幂等（refunded 终态不被 refund_failed 覆盖）"
+    "idempotency": "event_id 幂等入库；退款状态机 terminal 幂等（succeeded 终态不可覆盖）；订单 refund_status 幂等（refunded 终态不被 refund_failed 覆盖，reconciliation_required 不被 failed/processing 降级）"
   },
   "compensationMechanism": {
-    "role": "退款通知失败补偿：认领 submitted/processing 退款，查询 PSP 退款状态，复用本积木合成事件同步退款状态与订单 refund_status",
-    "syntheticEvent": "query:{provider}:{out_trade_no}:{refund_no}:{mapped_status}",
-    "claims": "commerce_refund 中 status IN (submitted,processing) + created_at 窗口 + FOR UPDATE SKIP LOCKED",
-    "query": "query_provider_refund（stripe re_ 原生 id 优先）；sandbox 短接 succeeded；not_found 记日志下周期重试",
+    "role": "退款通知失败补偿：认领 submitted/processing 退款查询 PSP，并独立认领 Payment 已 succeeded、Order 未 refunded 的退款，复用本积木完成订单侧收敛",
+    "syntheticEvent": "query:{provider}:{out_trade_no}:{refund_no}:{mapped_status}；成功退款收敛为 reconcile:{provider}:{out_trade_no}:{refund_no}:succeeded",
+    "claims": "submitted/processing 按 created_at 窗口 + FOR UPDATE SKIP LOCKED；succeeded 按 updated_at 窗口并 JOIN commerce_order 过滤 refund_status<>refunded；membership/subscription 等需权益反转的订单只领取 processing 用于查询对账，不首次提交 submitted 退款",
+    "query": "submitted/processing 使用 query_provider_refund（stripe re_ 原生 id 优先）；sandbox 短接 succeeded；not_found 记日志下周期重试。succeeded 退款不查询或再次提交 PSP，直接以持久化资金事实重放通知管道",
+    "convergence": "已 succeeded 的退款不进入 submitted/processing 认领；独立收敛扫描保证 webhook 后订单结算失败或跨域崩溃仍可重试，直到订单 refunded；unsupported-capability 仍记录 reconciliation_required 并返回错误",
     "statusVocabulary": "compensation_refund_raw_status：仅终态（succeeded/failed）发事件；processing 不发事件，下周期再查",
-    "env": "与支付补偿同一 worker：SDKWORK_ORDER_PAYMENT_COMPENSATION_WORKER_ENABLED（默认关闭）等"
+    "env": "与支付补偿同一 worker：SDKWORK_ORDER_PAYMENT_COMPENSATION_WORKER_ENABLED（默认开启）等"
   },
   "orderRefundStates": {
     "none": "初始",
     "refunding": "退款处理中（provider processing 通知）",
     "refunded": "退款成功（终态）",
-    "refund_failed": "退款失败/关闭"
+    "refund_failed": "退款失败/关闭",
+    "reconciliation_required": "PSP 已退款成功但订单权益反转/结算不可用；保留重试错误并写入幂等审计，等待人工对账或权威权益操作"
   },
   "extensionContract": {
     "register": "实现 RefundNotifyHandler，经 DefaultRefundNotifyHandlerRegistry::with 注册（按 business_type 分发）",
     "wire": "process_refund_notify_verified 注入注册表；默认注册表为空（订单 refund_status 更新为管道内置）",
-    "idempotency": "业务后处理 handler 必须幂等（稳定键 per refund）；订单 refund_status 状态机 terminal 幂等"
+    "idempotency": "业务后处理 handler 必须幂等（稳定键 per refund）；订单 refund_status 状态机 terminal 幂等",
+    "preconditions": "实现 validate 在订单 refund_status 推进前拒绝不支持的业务退款；默认 no-op 仅适用于无前置条件的 handler"
+  },
+  "entitlementRefunds": {
+    "policy": "membership/subscription 主题、payment callback 或 order-item snapshot 中 targetAsset/assetCode=subscription，以及 refund request target_asset=subscription，均 fail-closed",
+    "error": "unsupported-capability",
+    "scope": "webhook、同步退款申请、幂等回放、同步执行、订单状态同步与 PSP 提交共用守卫；Membership 提供权威权益撤销/补偿 operation 前不得本地伪造",
+    "nonSuccess": "failed/canceled 仅释放 hold；processing 不移动资金，允许查询 PSP 对账",
+    "reconciliation": "PSP succeeded 后业务 validate 或订单结算守卫返回 unsupported-capability：不写 refunded、不执行 handler.handle；同一事务写 refund_status=reconciliation_required 和 commerce_order_event(event_type=refund_reconciliation_required, reason_code=entitlement_reversal_unavailable)，编排仍返回原错误"
   },
   "security": {
     "rejectedAudit": "验签/规范化失败持久化 commerce_payment_webhook_event（status=rejected，系统租户 '0'，事件指纹 = sha256(body) 去重；payload 仅存 '{}'，原始体不落库——防未验证/攻击者数据持久化）",
@@ -75,7 +88,6 @@
     ]
   },
   "forFuture": [
-    "售后单（commerce_after_sales_request.refund_status）联动：一单多售后单存在关联歧义，需明确 refund_no -> after_sales_request 关联键后接入",
-    "退款轮询 worker（payment 域）：provider 异步退款无通知时的状态兜底"
+    "售后单（commerce_after_sales_request.refund_status）联动：一单多售后单存在关联歧义，需明确 refund_no -> after_sales_request 关联键后接入"
   ]
 }

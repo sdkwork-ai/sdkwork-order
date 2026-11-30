@@ -161,9 +161,10 @@ async fn run_compensation_pass(
     // compensation outcome, with the same idempotency keys as the
     // synchronous execution path.
     let asset_reversal = std::sync::Arc::new(
-        sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::new(
+        sdkwork_order_repository_sqlx::PostgresRefundAssetReversalStore::with_membership_refund(
             pool.clone(),
             account_value_ledger_port.clone(),
+            sdkwork_order_integration_membership::membership_purchase_refund_port_from_postgres_pool(pool.clone()),
         ),
     );
     let refund_registry = sdkwork_order_service::refund_notify_handler_registry_with_asset_reversal(
@@ -208,8 +209,12 @@ async fn run_compensation_pass(
         target = "order.payment_compensation",
         claimed_payment_attempts = summary.claimed_payment_attempts,
         claimed_refunds = summary.claimed_refunds,
+        claimed_settled_attempts = summary.claimed_settled_attempts,
+        claimed_settled_refunds = summary.claimed_settled_refunds,
         payment_events_applied = summary.payment_events_applied,
         refund_events_applied = summary.refund_events_applied,
+        converged_payments = summary.converged_payments,
+        converged_refunds = summary.converged_refunds,
         payments_still_pending = summary.payments_still_pending,
         payments_not_found = summary.payments_not_found,
         refunds_still_processing = summary.refunds_still_processing,
@@ -240,8 +245,16 @@ async fn recover_account_value_credit_intents(
             request_no: format!("recovery:{order_id}"),
             idempotency_key: format!("recovery:{order_id}"),
         };
-        if let Err(error) =
-            sdkwork_order_service::fulfill_account_value_order(recharge, ledger, command).await
+        if let Err(error) = sdkwork_order_service::recover_account_value_credit_intent(
+            recharge,
+            ledger,
+            command,
+            sdkwork_order_service::AccountValueCreditRecovery {
+                stale_before: stale_before.clone(),
+                fencing_key: sdkwork_utils_rust::uuid(),
+            },
+        )
+        .await
         {
             tracing::error!(
                 target = "order.payment_compensation",

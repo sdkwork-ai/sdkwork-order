@@ -4413,6 +4413,16 @@
                   "$ref": "#/components/schemas/OrderItem"
                 }
               },
+              "refundStatus": {
+                "type": "string",
+                "enum": [
+                  "refunding",
+                  "refunded",
+                  "refund_failed",
+                  "reconciliation_required"
+                ],
+                "description": "Order-side refund settlement state. reconciliation_required means the provider refund succeeded but order entitlement reversal or settlement is unavailable; it is not a successful order refund."
+              },
               "outTradeNo": {
                 "type": "string"
               },
