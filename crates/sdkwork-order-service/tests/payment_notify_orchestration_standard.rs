@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_service::{
     process_payment_notify, AccountPointsCreditFuture, AccountPointsCreditPort,
+    AccountValueCreditCompensationClaim,
     AccountValueFulfillmentContext, AccountValueFulfillmentFuture, AccountValueFulfillmentStore,
     AccountValueLedgerCommand, AccountValueLedgerOutcome, AccountValueLedgerPort,
     ConfirmOwnerOrderPaymentOutcome, CouponSubscriptionFulfillmentOutcome,
@@ -865,6 +866,42 @@ impl AccountValueFulfillmentStore for UnsupportedAccountValueFulfillmentStore {
         Box::pin(async {
             Err(CommerceServiceError::unsupported_capability(
                 "account value reservation should not be called in orchestration tests",
+            ))
+        })
+    }
+
+    fn mark_account_value_credit_started<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        _context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value credit start should not be called in orchestration tests",
+            ))
+        })
+    }
+
+    fn claim_account_value_credit_compensation<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        _context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, AccountValueCreditCompensationClaim> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value compensation claim should not be called in orchestration tests",
+            ))
+        })
+    }
+
+    fn mark_account_value_credit_compensated<'a>(
+        &'a self,
+        _command: &'a FulfillAccountValueOrderCommand,
+        _context: &'a AccountValueFulfillmentContext,
+    ) -> AccountValueFulfillmentFuture<'a, ()> {
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "account value compensation completion should not be called in orchestration tests",
             ))
         })
     }

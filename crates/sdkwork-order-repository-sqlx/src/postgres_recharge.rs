@@ -1341,7 +1341,9 @@ impl PostgresCommerceRechargeStore {
         .bind(limit)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| store_error("failed to claim stale account value credit intents", error))?;
+        .map_err(|error| {
+            store_error("failed to claim stale account value credit intents", error)
+        })?;
         rows.into_iter()
             .map(|row| {
                 Ok((
@@ -3430,13 +3432,7 @@ impl sdkwork_order_service::RefundAssetReversalPort for PostgresRefundAssetRever
                 )
             };
             let (reversal_amount, already_applied) = self
-                .reserve_refund_reversal(
-                    ctx,
-                    attempt,
-                    &organization_id,
-                    grant,
-                    refund_amount,
-                )
+                .reserve_refund_reversal(ctx, attempt, &organization_id, grant, refund_amount)
                 .await?;
             if already_applied || reversal_amount == 0 {
                 return Ok(());
@@ -3489,10 +3485,22 @@ impl PostgresRefundAssetReversalStore {
         };
         let rows = sqlx::query(
             r#"
+            WITH due AS (
+                SELECT tenant_id, organization_id, refund_id
+                FROM commerce_order_asset_refund_reversal
+                WHERE status = 'pending'
+                ORDER BY created_at, refund_id
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
             SELECT r.id AS refund_id, r.refund_no, r.order_id, r.tenant_id,
                    r.organization_id, r.status, CAST(r.amount AS TEXT) AS amount,
                    pa.id AS payment_attempt_id, pa.out_trade_no, o.owner_user_id
-            FROM commerce_order_asset_refund_reversal reversal
+            FROM due
+            JOIN commerce_order_asset_refund_reversal reversal
+              ON reversal.tenant_id = due.tenant_id
+             AND reversal.organization_id = due.organization_id
+             AND reversal.refund_id = due.refund_id
             JOIN commerce_refund r
               ON r.id = reversal.refund_id AND r.tenant_id = reversal.tenant_id
              AND r.organization_id = reversal.organization_id
@@ -3504,8 +3512,6 @@ impl PostgresRefundAssetReversalStore {
              AND o.organization_id = r.organization_id
             WHERE reversal.status = 'pending' AND r.status = 'succeeded'
             ORDER BY reversal.created_at, reversal.refund_id
-            LIMIT $1
-            FOR UPDATE OF reversal SKIP LOCKED
             "#,
         )
         .bind(limit)
@@ -3513,6 +3519,7 @@ impl PostgresRefundAssetReversalStore {
         .await
         .map_err(|error| store_error("failed to claim pending refund asset reversals", error))?;
         let mut completed = 0;
+        let mut first_error = None;
         for row in rows {
             let refund = RefundNotifyContext {
                 refund_id: row.try_get("refund_id").map_err(|_| {
@@ -3550,10 +3557,19 @@ impl PostgresRefundAssetReversalStore {
                 })?,
                 order_id: refund.order_id.clone(),
             };
-            self.reverse_paid_order_assets(&refund, &attempt).await?;
-            completed += 1;
+            match self.reverse_paid_order_assets(&refund, &attempt).await {
+                Ok(()) => completed += 1,
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
         }
-        Ok(completed)
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(completed),
+        }
     }
 
     async fn reserve_refund_reversal(
@@ -3579,7 +3595,9 @@ impl PostgresRefundAssetReversalStore {
         .await
         .map_err(|error| store_error("failed to lock order for refund reversal", error))?;
         if locked_order.is_none() {
-            return Err(CommerceServiceError::not_found("refunded order was not found"));
+            return Err(CommerceServiceError::not_found(
+                "refunded order was not found",
+            ));
         }
         let paid_amount = parse_refund_minor_amount(
             &sqlx::query_scalar::<_, String>(
@@ -3984,7 +4002,14 @@ mod tests {
         assert!(statement.contains("fulfillment_status = 'fulfilled'"));
         assert!(statement.contains("fulfillment_failure_reason = NULL"));
         assert!(statement.contains("fulfillment_failed_at = NULL"));
-        assert!(statement
-            .contains("LOWER(COALESCE(fulfillment_status, '')) NOT IN ('fulfilled', 'completed')"));
+        assert!(statement.contains("LOWER(COALESCE(fulfillment_status, '')) IN ("));
+        for state in [
+            "'processing'",
+            "'credit_started'",
+            "'processing_membership_granted'",
+        ] {
+            assert!(statement.contains(state), "commit must allow {state}");
+        }
+        assert!(!statement.contains("'compensating'"));
     }
 }

@@ -187,7 +187,10 @@ async fn run_compensation_pass(
     )
     .await
     .map_err(|error| format!("payment compensation pass failed: {error:?}"))?;
-    match asset_reversal.retry_pending_refund_asset_reversals(100).await {
+    match asset_reversal
+        .retry_pending_refund_asset_reversals(100)
+        .await
+    {
         Ok(completed) => tracing::info!(
             target = "order.payment_compensation",
             completed,
@@ -223,8 +226,7 @@ async fn recover_account_value_credit_intents(
     ledger: &dyn sdkwork_order_service::AccountValueLedgerPort,
 ) -> Result<(), String> {
     let now = sdkwork_utils_rust::datetime::now();
-    let stale_before =
-        sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() - 60);
+    let stale_before = sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() - 60);
     let intents = recharge
         .list_stale_account_value_credit_intents(&stale_before, 100)
         .await
@@ -238,12 +240,8 @@ async fn recover_account_value_credit_intents(
             request_no: format!("recovery:{order_id}"),
             idempotency_key: format!("recovery:{order_id}"),
         };
-        if let Err(error) = sdkwork_order_service::fulfill_account_value_order(
-            recharge,
-            ledger,
-            command,
-        )
-        .await
+        if let Err(error) =
+            sdkwork_order_service::fulfill_account_value_order(recharge, ledger, command).await
         {
             tracing::error!(
                 target = "order.payment_compensation",
@@ -319,7 +317,9 @@ async fn run_promotion_discount_retries(
                     error.as_deref(),
                 )
                 .await
-                .map_err(|error| format!("failed to complete promotion settlement retry: {error:?}"))?;
+                .map_err(|error| {
+                    format!("failed to complete promotion settlement retry: {error:?}")
+                })?;
         }
     }
     Ok(())

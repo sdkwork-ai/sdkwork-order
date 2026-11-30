@@ -109,6 +109,41 @@ async fn sandbox_refund_executor_reuses_payment_refund_for_same_idempotency_key(
     drop_payment_refund_schema(&pool, &schema).await;
 }
 
+#[tokio::test]
+async fn rejects_entitlement_refunds_before_creating_or_submitting_a_provider_refund() {
+    let Some((pool, schema)) = payment_refund_pool().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    seed_paid_sandbox_order(&pool).await;
+    sqlx::query("UPDATE commerce_order SET subject = 'subscription' WHERE id = 'order-1'")
+        .execute(&pool)
+        .await
+        .expect("mark entitlement order");
+    let adapter = StorePaymentRefundExecutorAdapter::postgres(pool.clone());
+    let error = adapter
+        .execute_provider_refund(PaymentRefundExecutionRequest {
+            tenant_id: "tenant-1".to_owned(),
+            organization_id: Some("org-1".to_owned()),
+            owner_user_id: "user-1".to_owned(),
+            refund_request_id: "refund-request-1".to_owned(),
+            original_order_id: "order-1".to_owned(),
+            amount: CommerceMoney::new("500").expect("amount"),
+            currency_code: "USD".to_owned(),
+            request_no: "refund-request-1".to_owned(),
+            idempotency_key: "refund-exec-idem-1".to_owned(),
+        })
+        .await
+        .expect_err("entitlement refund must be rejected");
+    assert_eq!(error.code(), "unsupported-capability");
+    let refunds: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM commerce_refund")
+        .fetch_one(&pool)
+        .await
+        .expect("refund count");
+    assert_eq!(refunds, 0);
+    drop_payment_refund_schema(&pool, &schema).await;
+}
+
 /// Each call creates its own schema so the two tests (and every other binary
 /// sharing the test database) never share reduced `commerce_*` tables in
 /// `public`; `CREATE TABLE IF NOT EXISTS` migrations elsewhere then keep the
@@ -241,6 +276,7 @@ DROP TABLE IF EXISTS commerce_payment_attempt;
 DROP TABLE IF EXISTS commerce_payment_channel;
 DROP TABLE IF EXISTS commerce_payment_notify_domain;
 DROP TABLE IF EXISTS commerce_order_amount_breakdown;
+DROP TABLE IF EXISTS commerce_order_item;
 DROP TABLE IF EXISTS commerce_order;
 CREATE TABLE commerce_order (
     id TEXT NOT NULL PRIMARY KEY,
@@ -268,6 +304,14 @@ CREATE TABLE commerce_order (
     expired_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE commerce_order_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    sku_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
 CREATE TABLE commerce_order_amount_breakdown (

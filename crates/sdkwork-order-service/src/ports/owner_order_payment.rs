@@ -4,8 +4,8 @@ pub use sdkwork_payment_service::{
     OWNER_ORDER_PAYMENT_CONFIRMATION_PORT,
 };
 
-pub use sdkwork_contract_service::CommerceServiceErrorKind;
 use sdkwork_contract_service::CommerceServiceError;
+pub use sdkwork_contract_service::CommerceServiceErrorKind;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionDiscountRetryTask {

@@ -462,7 +462,10 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
             .execute(self.pool())
             .await
             .map_err(|error| {
-                map_sqlx_store_error("failed to record terminal promotion settlement failure", error)
+                map_sqlx_store_error(
+                    "failed to record terminal promotion settlement failure",
+                    error,
+                )
             })?;
             Ok(())
         })
