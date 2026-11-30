@@ -8,12 +8,16 @@
 -- reversible: false
 -- rollback: forward-fix or point-in-time restore before cutover; never drop
 --   populated recovery evidence with a generic down migration.
--- transactional: false (required for CREATE INDEX CONCURRENTLY)
--- lock: ALTER TABLE takes ACCESS EXCLUSIVE briefly; concurrent index build
---   takes SHARE UPDATE EXCLUSIVE and permits reads and writes.
+-- transactional: true
+--   CONCURRENTLY is deliberately not used: the SDKWork migration runner executes
+--   every migration inside a transaction and PostgreSQL rejects CREATE INDEX
+--   CONCURRENTLY there. commerce_order is small at upgrade time, so the
+--   transactional index build is brief.
+-- lock: ALTER TABLE takes ACCESS EXCLUSIVE briefly; the index build holds
+--   SHARE on commerce_order for the duration of the build.
 -- lock_timeout: 2s per statement
--- statement_timeout: 0 for the bounded concurrent index build; application
---   transactions continue under their existing timeouts.
+-- statement_timeout: 0 for the bounded index build; application transactions
+--   continue under their existing timeouts.
 -- rewrite: PostgreSQL 11+ stores the constant BIGINT default without rewriting
 --   existing rows; nullable TEXT additions are catalog-only. Verify this on the
 --   actual minimum supported server version before production execution.
@@ -35,6 +39,6 @@ ALTER TABLE commerce_order
     ADD COLUMN IF NOT EXISTS fulfillment_credit_idempotency_key TEXT,
     ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT;
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_order_stale_account_value_credit
+CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
     ON commerce_order (updated_at, id)
     WHERE fulfillment_status IN ('credit_started', 'compensating');
