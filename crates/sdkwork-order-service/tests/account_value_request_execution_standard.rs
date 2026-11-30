@@ -908,7 +908,10 @@ async fn coupon_granted_subscription_refund_reverses_coupon_then_revokes_subscri
     let reversals = coupon.commands();
     assert_eq!(reversals.len(), 1);
     assert_eq!(reversals[0].order_id, "order-coupon-subscription");
-    assert_eq!(reversals[0].request_no, "review-request-no");
+    assert_eq!(
+        reversals[0].request_no, "order-request-order-coupon-subscription",
+        "the owning-module request number is the original order's request number"
+    );
     assert_eq!(
         reversals[0].idempotency_key,
         "coupon-redemption-reversal:refund-coupon-subscription"
@@ -1310,6 +1313,16 @@ impl AccountValueRequestExecutionStore for MockAccountValueRequestStore {
             .cloned()
             .unwrap_or_else(|| format!("provider-refund-no-{request_id}"));
         Box::pin(async move { Ok(refund_no) })
+    }
+
+    fn load_original_order_request_no<'a>(
+        &'a self,
+        _tenant_id: &'a str,
+        _organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, Option<String>> {
+        let request_no = format!("order-request-{order_id}");
+        Box::pin(async move { Ok(Some(request_no)) })
     }
 
     fn load_account_value_request_for_execution<'a>(

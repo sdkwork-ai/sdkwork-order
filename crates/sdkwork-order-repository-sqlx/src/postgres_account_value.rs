@@ -1825,9 +1825,40 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
             .map_err(|error| store_error("failed to load linked provider refund number", error))?
             .ok_or_else(|| {
                 CommerceServiceError::storage(
-                    "linked provider refund was not found for the settled refund request",
+                "linked provider refund was not found for the settled refund request",
                 )
             })
+        })
+    }
+
+    fn load_original_order_request_no<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, Option<String>> {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            let request_no = sqlx::query_scalar::<_, Option<String>>(
+                r#"
+                SELECT request_no
+                FROM commerce_order
+                WHERE tenant_id = CAST($1 AS TEXT)
+                  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+                  AND id = CAST($3 AS TEXT)
+                LIMIT 1
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(organization_id)
+            .bind(order_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| store_error("failed to load original order request number", error))?
+            .flatten()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+            Ok(request_no)
         })
     }
 

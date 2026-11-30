@@ -525,6 +525,17 @@ where
             "coupon-granted subscription refund currency must match the captured order currency",
         ));
     }
+    // The owning-module audit rows point at the order that granted the
+    // entitlement; the review request number is only a fallback for legacy
+    // orders that did not record one.
+    let order_request_no = store
+        .load_original_order_request_no(
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            original_order_id,
+        )
+        .await?
+        .unwrap_or_else(|| command.request_no.clone());
 
     mark_request_status(store, &command, "provider_refund_processing", None, None).await?;
 
@@ -601,7 +612,7 @@ where
             owner_user_id: request.owner_user_id.clone(),
             order_id: original_order_id.to_owned(),
             user_coupon_id: None,
-            request_no: command.request_no.clone(),
+            request_no: order_request_no.clone(),
             idempotency_key: coupon_redemption_reversal_idempotency_key(&refund_id),
             reason: Some(coupon_refund_reason(&command)),
         })
@@ -656,7 +667,7 @@ where
             organization_id: command.organization_id.clone(),
             owner_user_id: request.owner_user_id.clone(),
             order_id: original_order_id.to_owned(),
-            request_no: command.request_no.clone(),
+            request_no: order_request_no.clone(),
             idempotency_key: membership_coupon_subscription_revoke_idempotency_key(&refund_id),
             reason: coupon_refund_reason(&command),
         })

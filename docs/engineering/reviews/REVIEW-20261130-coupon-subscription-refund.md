@@ -53,6 +53,10 @@ partially reversed refund had no resumable state.
      subscription benefit credits the membership module, so the order ledger is
      untouched.
    - Membership revoke runs last (`membership-coupon-revoke:{refundId}`).
+   - Both owning-module calls carry the original order's `request_no` as their
+     `request_no` evidence (falling back to the review request number only for legacy
+     orders that did not record one), so the promotion/membership audit rows point at
+     the order that granted the entitlement.
    - A failure after an earlier step committed leaves the request in
      `provider_refund_processing` (never `refunded`), writes an
      `entitlement_refund_progress` order audit event carrying the applied coupon facts

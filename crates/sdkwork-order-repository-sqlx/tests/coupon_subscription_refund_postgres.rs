@@ -271,8 +271,8 @@ async fn coupon_granted_subscription_refund_reverses_coupon_and_revokes_subscrip
         format!("coupon-redemption-reversal:{}", REFUND.request_id)
     );
     assert_eq!(
-        reversals[0].request_no,
-        format!("approve-{}", REFUND.request_id)
+        reversals[0].request_no, "CP-REFUND-PG-REQ",
+        "the owning-module request number is the original order's request number"
     );
 
     let revokes = revoke.commands();
@@ -282,6 +282,7 @@ async fn coupon_granted_subscription_refund_reverses_coupon_and_revokes_subscrip
         revokes[0].idempotency_key,
         format!("membership-coupon-revoke:{}", REFUND.request_id)
     );
+    assert_eq!(revokes[0].request_no, "CP-REFUND-PG-REQ");
 
     let request = sqlx::query(
         "SELECT status, provider_reference_id FROM commerce_order_refund_request WHERE id = $1",

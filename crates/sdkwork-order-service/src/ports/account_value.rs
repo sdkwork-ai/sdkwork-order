@@ -542,6 +542,20 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         request_id: &'a str,
     ) -> AccountValueFuture<'a, String>;
 
+    /// Merchant request number recorded on the original order.
+    ///
+    /// The coupon reversal and coupon subscription revoke carry it as their
+    /// owning-module `request_no` evidence, so the coupon/membership audit rows
+    /// point at the order that granted the entitlement. `None` only for orders
+    /// created before the field was recorded; the caller then falls back to the
+    /// refund review request number.
+    fn load_original_order_request_no<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        order_id: &'a str,
+    ) -> AccountValueFuture<'a, Option<String>>;
+
     fn mark_account_value_request_status<'a>(
         &'a self,
         command: AccountValueRequestStatusCommand,
