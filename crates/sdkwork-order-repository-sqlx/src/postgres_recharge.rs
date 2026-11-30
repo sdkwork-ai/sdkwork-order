@@ -1878,6 +1878,26 @@ impl PostgresCommerceRechargeStore {
                 tenant_id: command.tenant_id.clone(),
                 organization_id: command.organization_id.clone(),
                 order_id: command.order_id.clone(),
+                event_type: PAYMENT_SUCCEEDED_EVENT_TYPE,
+                from_status: context.payment_status.clone(),
+                to_status: "success",
+                actor_type: "payment",
+                actor_id: None,
+                reason_code: None,
+                reason_message: Some("account value payment confirmed".to_owned()),
+                request_no: format!("payment-succeeded-{}", command.order_id),
+                idempotency_key: format!("order-payment-succeeded:{}", command.order_id),
+                now: now.clone(),
+            },
+        )
+        .await?;
+
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.order_id.clone(),
                 event_type: ORDER_FULFILLED_EVENT_TYPE,
                 from_status: context.fulfillment_status.clone(),
                 to_status: "fulfilled",
