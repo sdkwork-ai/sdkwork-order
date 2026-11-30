@@ -20,6 +20,10 @@ use crate::{
         ensure_order_entitlement_refund_supported, mark_owner_order_refund_status_postgres,
     },
     postgres_recharge::PostgresCommerceRechargeStore,
+    recharge_order_identity::{
+        account_value_recharge_request_fingerprint, coupon_recharge_request_fingerprint,
+        ensure_optional_request_fingerprint_matches,
+    },
 };
 
 const LIST_ACCOUNT_VALUE_PACKAGES: &str = r#"
@@ -1083,6 +1087,7 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: CreateAccountRechargeOrderCommand,
     ) -> Result<CreateAccountRechargeOrderOutcome, CommerceServiceError> {
+        let request_fingerprint = account_value_recharge_request_fingerprint(&command);
         // Resolve the operator-configured H5 payment domain before any database
         // work so a masked/misconfigured setting fails before an order exists.
         let cashier_base_url = crate::payment_domain_bridge::resolve_h5_cashier_base_url(
@@ -1100,6 +1105,18 @@ impl PostgresCommerceRechargeStore {
             )
             .await?
         {
+            let persisted_fingerprint = self
+                .load_account_value_order_fingerprint_by_idempotency_key(
+                    &command.tenant_id,
+                    command.organization_id.as_deref(),
+                    &command.owner_user_id,
+                    &command.idempotency_key,
+                )
+                .await?;
+            ensure_optional_request_fingerprint_matches(
+                persisted_fingerprint.as_deref(),
+                &request_fingerprint,
+            )?;
             return Ok(with_account_value_cashier_deep_link(
                 outcome,
                 cashier_base_url.as_deref(),
@@ -1110,7 +1127,43 @@ impl PostgresCommerceRechargeStore {
             .begin()
             .await
             .map_err(|error| store_error("failed to begin account recharge order", error))?;
-        insert_account_value_order(&mut tx, &command, false, None).await?;
+        if let Err(error) =
+            insert_account_value_order(&mut tx, &command, false, None, &request_fingerprint).await
+        {
+            if error.kind() == &sdkwork_contract_service::CommerceServiceErrorKind::Conflict {
+                // A concurrent request with the same idempotency key won the
+                // unique `commerce_order` insert. Replay the persisted winner
+                // only when its fingerprint proves the request is identical.
+                let _ = tx.rollback().await;
+                if let Some(outcome) = self
+                    .load_account_value_order_by_idempotency(
+                        &command.tenant_id,
+                        command.organization_id.as_deref(),
+                        &command.owner_user_id,
+                        &command.idempotency_key,
+                    )
+                    .await?
+                {
+                    let persisted_fingerprint = self
+                        .load_account_value_order_fingerprint_by_idempotency_key(
+                            &command.tenant_id,
+                            command.organization_id.as_deref(),
+                            &command.owner_user_id,
+                            &command.idempotency_key,
+                        )
+                        .await?;
+                    ensure_optional_request_fingerprint_matches(
+                        persisted_fingerprint.as_deref(),
+                        &request_fingerprint,
+                    )?;
+                    return Ok(with_account_value_cashier_deep_link(
+                        outcome,
+                        cashier_base_url.as_deref(),
+                    ));
+                }
+            }
+            return Err(error);
+        }
         tx.commit()
             .await
             .map_err(|error| store_error("failed to commit account recharge order", error))?;
@@ -1124,6 +1177,7 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: CreateCouponRechargeOrderCommand,
     ) -> Result<CreateAccountRechargeOrderOutcome, CommerceServiceError> {
+        let request_fingerprint = coupon_recharge_request_fingerprint(&command);
         if let Some(outcome) = self
             .load_account_value_order_by_idempotency(
                 &command.tenant_id,
@@ -1133,6 +1187,18 @@ impl PostgresCommerceRechargeStore {
             )
             .await?
         {
+            let persisted_fingerprint = self
+                .load_account_value_order_fingerprint_by_idempotency_key(
+                    &command.tenant_id,
+                    command.organization_id.as_deref(),
+                    &command.owner_user_id,
+                    &command.idempotency_key,
+                )
+                .await?;
+            ensure_optional_request_fingerprint_matches(
+                persisted_fingerprint.as_deref(),
+                &request_fingerprint,
+            )?;
             return Ok(outcome);
         }
         let mut tx = self
@@ -1140,7 +1206,7 @@ impl PostgresCommerceRechargeStore {
             .begin()
             .await
             .map_err(|error| store_error("failed to begin coupon recharge order", error))?;
-        match insert_coupon_recharge_order(&mut tx, &command).await {
+        match insert_coupon_recharge_order(&mut tx, &command, &request_fingerprint).await {
             Ok(()) => {}
             Err(error)
                 if error.kind()
@@ -1162,6 +1228,18 @@ impl PostgresCommerceRechargeStore {
                     )
                     .await?
                 {
+                    let persisted_fingerprint = self
+                        .load_account_value_order_fingerprint_by_idempotency_key(
+                            &command.tenant_id,
+                            command.organization_id.as_deref(),
+                            &command.owner_user_id,
+                            &command.idempotency_key,
+                        )
+                        .await?;
+                    ensure_optional_request_fingerprint_matches(
+                        persisted_fingerprint.as_deref(),
+                        &request_fingerprint,
+                    )?;
                     return Ok(outcome);
                 }
                 return Err(error);
@@ -1647,6 +1725,45 @@ impl PostgresCommerceRechargeStore {
             .map(map_account_value_order_outcome)
             .transpose()
     }
+
+    /// Loads the persisted request fingerprint for an account-value
+    /// idempotency-key replay. `None` means no order exists for the key or the
+    /// row predates the fingerprint column; both replay for compatibility.
+    async fn load_account_value_order_fingerprint_by_idempotency_key(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        owner_user_id: &str,
+        idempotency_key: &str,
+    ) -> Result<Option<String>, CommerceServiceError> {
+        let organization_id = normalize_organization_scope(organization_id);
+        let fingerprint = sqlx::query_scalar::<_, Option<String>>(
+            r#"
+            SELECT request_fingerprint
+            FROM commerce_order
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND owner_user_id = CAST($3 AS TEXT)
+              AND idempotency_key = CAST($4 AS TEXT)
+              AND subject IN ('token_bank_recharge', 'token_bank_plan_purchase', 'token_bank_plan_renewal', 'account_recharge_package', 'coupon_recharge')
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(&organization_id)
+        .bind(owner_user_id)
+        .bind(idempotency_key)
+        .fetch_optional(self.pool())
+        .await
+        .map_err(|error| {
+            store_error(
+                "failed to load account value order request fingerprint",
+                error,
+            )
+        })?;
+        Ok(fingerprint.flatten())
+    }
 }
 
 impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
@@ -1744,6 +1861,7 @@ async fn insert_account_value_order(
     command: &CreateAccountRechargeOrderCommand,
     coupon: bool,
     coupon_code: Option<&str>,
+    request_fingerprint: &str,
 ) -> Result<(), CommerceServiceError> {
     let title = account_value_order_title(command.subject);
     let organization_id = normalize_organization_scope(command.organization_id.as_deref());
@@ -1752,11 +1870,12 @@ async fn insert_account_value_order(
         INSERT INTO commerce_order
             (id, tenant_id, organization_id, owner_user_id, order_no, status, payment_status,
              fulfillment_status, refund_status, subject, currency_code, request_no,
-             idempotency_key, created_at, paid_at, cancelled_at, expired_at, updated_at)
+             idempotency_key, request_fingerprint, created_at, paid_at, cancelled_at,
+             expired_at, updated_at)
         VALUES
             ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT), $5, 'pending_payment',
-             'pending', 'unfulfilled', 'none', $6, $7, $8, $9, CAST($10 AS TIMESTAMPTZ),
-             NULL, NULL, CAST($11 AS TIMESTAMPTZ), CAST($12 AS TIMESTAMPTZ))
+             'pending', 'unfulfilled', 'none', $6, $7, $8, $9, $10, CAST($11 AS TIMESTAMPTZ),
+             NULL, NULL, CAST($12 AS TIMESTAMPTZ), CAST($13 AS TIMESTAMPTZ))
         "#,
     )
     .bind(&command.order_id)
@@ -1768,6 +1887,7 @@ async fn insert_account_value_order(
     .bind(&command.currency_code)
     .bind(&command.order_no)
     .bind(&command.idempotency_key)
+    .bind(request_fingerprint)
     .bind(&command.requested_at)
     .bind(&command.expire_at)
     .bind(&command.requested_at)
@@ -1817,6 +1937,7 @@ async fn insert_account_value_order(
 async fn insert_coupon_recharge_order(
     tx: &mut Transaction<'_, Postgres>,
     command: &CreateCouponRechargeOrderCommand,
+    request_fingerprint: &str,
 ) -> Result<(), CommerceServiceError> {
     let now = rfc3339_command_timestamp();
     let organization_id = normalize_organization_scope(command.organization_id.as_deref());
@@ -1840,11 +1961,12 @@ async fn insert_coupon_recharge_order(
         INSERT INTO commerce_order
             (id, tenant_id, organization_id, owner_user_id, order_no, status, payment_status,
              fulfillment_status, refund_status, subject, currency_code, request_no,
-             idempotency_key, created_at, paid_at, cancelled_at, expired_at, updated_at)
+             idempotency_key, request_fingerprint, created_at, paid_at, cancelled_at,
+             expired_at, updated_at)
         VALUES
             ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT), $5, $6, $7, 'unfulfilled',
-             'none', 'coupon_recharge', $8, $9, $10, CAST($11 AS TIMESTAMPTZ),
-             NULL, NULL, CAST($12 AS TIMESTAMPTZ), CAST($13 AS TIMESTAMPTZ))
+             'none', 'coupon_recharge', $8, $9, $10, $11, CAST($12 AS TIMESTAMPTZ),
+             NULL, NULL, CAST($13 AS TIMESTAMPTZ), CAST($14 AS TIMESTAMPTZ))
         "#,
     )
     .bind(&command.order_id)
@@ -1857,6 +1979,7 @@ async fn insert_coupon_recharge_order(
     .bind(&command.currency_code)
     .bind(&command.order_no)
     .bind(&command.idempotency_key)
+    .bind(request_fingerprint)
     .bind(&now)
     .bind(expires_at.as_deref())
     .bind(&now)

@@ -24,6 +24,7 @@ pub mod postgres_recharge;
 pub mod postgres_refund_request_settlement;
 pub mod postgres_shipment;
 pub mod read_model;
+mod recharge_order_identity;
 pub mod recharge_platform_catalog;
 pub mod sql_store_error;
 mod store_clock;

@@ -12,6 +12,8 @@ use crate::PostgresCommerceOrderStore;
 
 const LATE_PAYMENT_EVENT_TYPE: &str = "payment_succeeded_after_terminal";
 const LATE_PAYMENT_REASON_CODE: &str = "late_payment";
+const ORDER_PAID_EVENT_TYPE: &str = "paid";
+const ORDER_REFUND_SUCCEEDED_EVENT_TYPE: &str = "refund_succeeded";
 
 impl PostgresCommerceOrderStore {
     pub async fn mark_owner_order_payment_succeeded(
@@ -99,6 +101,28 @@ impl PostgresCommerceOrderStore {
             return Err(CommerceServiceError::storage(
                 "owner order payment-state update did not affect exactly one row",
             ));
+        }
+
+        if !late_payment && !duplicate_payment {
+            insert_order_event_postgres(
+                &mut tx,
+                &OrderLifecycleAuditInput {
+                    tenant_id: attempt.tenant_id.clone(),
+                    organization_id: attempt.organization_id.clone(),
+                    order_id: attempt.order_id.clone(),
+                    event_type: ORDER_PAID_EVENT_TYPE,
+                    from_status: order_status.clone(),
+                    to_status: "paid",
+                    actor_type: "payment",
+                    actor_id: None,
+                    reason_code: None,
+                    reason_message: Some("payment succeeded and order was marked paid".to_owned()),
+                    request_no: format!("order-paid-{}", attempt.order_id),
+                    idempotency_key: format!("order-paid:{}", attempt.order_id),
+                    now: paid_at.to_owned(),
+                },
+            )
+            .await?;
         }
 
         if late_payment {
@@ -576,6 +600,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
             .await?;
     }
 
+    let now = paid_at_now();
     sqlx::query(
         r#"
         UPDATE commerce_order
@@ -588,7 +613,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
         "#,
     )
     .bind(refund_status)
-    .bind(paid_at_now())
+    .bind(&now)
     .bind(tenant_id)
     .bind(organization_id)
     .bind(owner_user_id)
@@ -596,6 +621,29 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
     .execute(&mut *tx)
     .await
     .map_err(|error| map_sqlx_store_error("failed to mark owner order refund status", error))?;
+
+    if refund_status == ORDER_REFUND_STATUS_REFUNDED {
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: tenant_id.to_owned(),
+                organization_id: organization_id.map(str::to_owned),
+                order_id: order_id.to_owned(),
+                event_type: ORDER_REFUND_SUCCEEDED_EVENT_TYPE,
+                from_status: current_status.clone(),
+                to_status: ORDER_REFUND_STATUS_REFUNDED,
+                actor_type: "payment",
+                actor_id: None,
+                reason_code: None,
+                reason_message: Some("provider refund succeeded".to_owned()),
+                request_no: format!("order-refund-succeeded-{order_id}"),
+                idempotency_key: format!("order-refund-succeeded:{order_id}"),
+                now,
+            },
+        )
+        .await?;
+    }
+
     tx.commit().await.map_err(|error| {
         map_sqlx_store_error(
             "failed to commit owner order refund-state transaction",

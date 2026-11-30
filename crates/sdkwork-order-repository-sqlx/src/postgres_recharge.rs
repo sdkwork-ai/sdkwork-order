@@ -18,6 +18,10 @@ use sdkwork_utils_rust::decimal_math::{decimal_add, DecimalRounding};
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput};
+use crate::recharge_order_identity::{
+    ensure_optional_request_fingerprint_matches, points_recharge_request_fingerprint,
+};
 use crate::recharge_platform_catalog::materialize_platform_catalog_sql;
 
 const DEFAULT_BASE_CURRENCY_CODE: &str = "CNY";
@@ -26,6 +30,9 @@ const DEFAULT_USD_TO_CNY_RATE: &str = "7";
 const RECHARGE_RULE_NO: &str = "CASH_TO_POINTS";
 const RECHARGE_SETTINGS_PROJECTION: &str = "commerce_exchange_rule";
 const PLATFORM_ORGANIZATION_SCOPE_SENTINEL: &str = "0";
+const PAYMENT_SUCCEEDED_EVENT_TYPE: &str = "payment_succeeded";
+const ORDER_FULFILLED_EVENT_TYPE: &str = "fulfilled";
+const COUPON_SETTLED_EVENT_TYPE: &str = "coupon_settled";
 
 fn normalize_organization_scope(organization_id: Option<&str>) -> String {
     organization_id
@@ -858,10 +865,18 @@ impl PostgresCommerceRechargeStore {
         &self,
         command: CreatePointsRechargeOrderCommand,
     ) -> Result<CreatePointsRechargeOrderOutcome, CommerceServiceError> {
+        let request_fingerprint = points_recharge_request_fingerprint(&command);
         if let Some(snapshot) = self
             .load_recharge_checkout_by_idempotency_key(&command)
             .await?
         {
+            let persisted_fingerprint = self
+                .load_recharge_request_fingerprint_by_idempotency_key(&command)
+                .await?;
+            ensure_optional_request_fingerprint_matches(
+                persisted_fingerprint.as_deref(),
+                &request_fingerprint,
+            )?;
             return Ok(recharge_outcome_from_checkout_status(snapshot));
         }
 
@@ -917,7 +932,29 @@ impl PostgresCommerceRechargeStore {
             .map(|item| item.name.clone())
             .unwrap_or_else(|| product.product_name.clone());
 
-        insert_order(&mut tx, &command).await?;
+        if let Err(error) = insert_order(&mut tx, &command, &request_fingerprint).await {
+            if error.kind() == &sdkwork_contract_service::CommerceServiceErrorKind::Conflict {
+                // A concurrent request with the same idempotency key won the
+                // unique `commerce_order` insert. Roll back this attempt and
+                // replay the persisted winner only when its fingerprint proves
+                // the business request is identical.
+                let _ = tx.rollback().await;
+                if let Some(snapshot) = self
+                    .load_recharge_checkout_by_idempotency_key(&command)
+                    .await?
+                {
+                    let persisted_fingerprint = self
+                        .load_recharge_request_fingerprint_by_idempotency_key(&command)
+                        .await?;
+                    ensure_optional_request_fingerprint_matches(
+                        persisted_fingerprint.as_deref(),
+                        &request_fingerprint,
+                    )?;
+                    return Ok(recharge_outcome_from_checkout_status(snapshot));
+                }
+            }
+            return Err(error);
+        }
         insert_order_item(&mut tx, &command, &product, &product_name, credited_points).await?;
         insert_order_amount_breakdown(&mut tx, &command).await?;
         tx.commit()
@@ -1060,6 +1097,36 @@ impl PostgresCommerceRechargeStore {
             &order_id,
         )?)
         .await
+    }
+
+    /// Loads the persisted request fingerprint for an idempotency-key replay.
+    /// `None` means either no order exists for the key or the row predates the
+    /// fingerprint column; both are treated as legacy and replayable.
+    pub async fn load_recharge_request_fingerprint_by_idempotency_key(
+        &self,
+        command: &CreatePointsRechargeOrderCommand,
+    ) -> Result<Option<String>, CommerceServiceError> {
+        let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+        let fingerprint = sqlx::query_scalar::<_, Option<String>>(
+            r#"
+            SELECT request_fingerprint
+            FROM commerce_order
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND owner_user_id = CAST($3 AS TEXT)
+              AND idempotency_key = CAST($4 AS TEXT)
+              AND subject = 'points_recharge'
+            LIMIT 1
+            "#,
+        )
+        .bind(&command.tenant_id)
+        .bind(&organization_id)
+        .bind(&command.owner_user_id)
+        .bind(&command.idempotency_key)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to load recharge request fingerprint", error))?;
+        Ok(fingerprint.flatten())
     }
 
     pub async fn load_points_recharge_fulfillment_context(
@@ -1687,6 +1754,26 @@ impl PostgresCommerceRechargeStore {
             ));
         }
 
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.order_id.clone(),
+                event_type: ORDER_FULFILLED_EVENT_TYPE,
+                from_status: context.fulfillment_status.clone(),
+                to_status: "fulfilled",
+                actor_type: "system",
+                actor_id: Some("points-recharge-fulfillment".to_owned()),
+                reason_code: None,
+                reason_message: Some("points recharge credited".to_owned()),
+                request_no: format!("order-fulfilled-{}", command.order_id),
+                idempotency_key: format!("order-fulfilled:{}", command.order_id),
+                now: now.clone(),
+            },
+        )
+        .await?;
+
         tx.commit().await.map_err(|error| {
             store_error(
                 "failed to commit points recharge fulfillment transaction",
@@ -1783,6 +1870,50 @@ impl PostgresCommerceRechargeStore {
             return Err(CommerceServiceError::conflict(
                 "account value order could not be marked fulfilled; verify payment state and ownership scope",
             ));
+        }
+
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.order_id.clone(),
+                event_type: ORDER_FULFILLED_EVENT_TYPE,
+                from_status: context.fulfillment_status.clone(),
+                to_status: "fulfilled",
+                actor_type: "system",
+                actor_id: Some("account-value-fulfillment".to_owned()),
+                reason_code: None,
+                reason_message: Some("account value credited".to_owned()),
+                request_no: format!("order-fulfilled-{}", command.order_id),
+                idempotency_key: format!("order-fulfilled:{}", command.order_id),
+                now: now.clone(),
+            },
+        )
+        .await?;
+
+        if context.subject == AccountValueOrderSubject::CouponRecharge {
+            insert_order_event_postgres(
+                &mut tx,
+                &OrderLifecycleAuditInput {
+                    tenant_id: command.tenant_id.clone(),
+                    organization_id: command.organization_id.clone(),
+                    order_id: command.order_id.clone(),
+                    event_type: COUPON_SETTLED_EVENT_TYPE,
+                    from_status: context.fulfillment_status.clone(),
+                    to_status: "fulfilled",
+                    actor_type: "system",
+                    actor_id: Some("coupon-recharge-settlement".to_owned()),
+                    reason_code: None,
+                    reason_message: Some(
+                        "coupon benefit redeemed and account value credited".to_owned(),
+                    ),
+                    request_no: format!("coupon-settled-{}", command.order_id),
+                    idempotency_key: format!("coupon-settled:{}", command.order_id),
+                    now: now.clone(),
+                },
+            )
+            .await?;
         }
 
         tx.commit().await.map_err(|error| {
@@ -1903,6 +2034,26 @@ impl PostgresCommerceRechargeStore {
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to mark recharge order payment success", error))?;
+
+        insert_order_event_postgres(
+            &mut tx,
+            &OrderLifecycleAuditInput {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                order_id: command.order_id.clone(),
+                event_type: PAYMENT_SUCCEEDED_EVENT_TYPE,
+                from_status: "pending".to_owned(),
+                to_status: "success",
+                actor_type: "payment",
+                actor_id: None,
+                reason_code: None,
+                reason_message: Some("points recharge payment confirmed".to_owned()),
+                request_no: format!("payment-succeeded-{}", command.order_id),
+                idempotency_key: format!("order-payment-succeeded:{}", command.order_id),
+                now: command.paid_at.clone(),
+            },
+        )
+        .await?;
 
         tx.commit().await.map_err(|error| {
             store_error(
@@ -2451,15 +2602,16 @@ async fn expire_stale_recharge_orders(
 async fn insert_order(
     tx: &mut Transaction<'_, Postgres>,
     command: &CreatePointsRechargeOrderCommand,
+    request_fingerprint: &str,
 ) -> Result<(), CommerceServiceError> {
     let organization_id = normalize_organization_scope(command.organization_id.as_deref());
     sqlx::query(
         r#"
         INSERT INTO commerce_order
-            (id, tenant_id, organization_id, owner_user_id, order_no, status, payment_status, fulfillment_status, refund_status, subject, currency_code, request_no, idempotency_key, created_at, paid_at, cancelled_at, expired_at, updated_at)
+            (id, tenant_id, organization_id, owner_user_id, order_no, status, payment_status, fulfillment_status, refund_status, subject, currency_code, request_no, idempotency_key, request_fingerprint, created_at, paid_at, cancelled_at, expired_at, updated_at)
         VALUES
-            ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT), $5, 'pending_payment', 'pending', 'unfulfilled', 'none', 'points_recharge', $6, $7, $8,
-             CAST($9 AS TIMESTAMPTZ), NULL, NULL, CAST($10 AS TIMESTAMPTZ), CAST($9 AS TIMESTAMPTZ))
+            ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT), $5, 'pending_payment', 'pending', 'unfulfilled', 'none', 'points_recharge', $6, $7, $8, $9,
+             CAST($10 AS TIMESTAMPTZ), NULL, NULL, CAST($11 AS TIMESTAMPTZ), CAST($10 AS TIMESTAMPTZ))
         "#,
     )
     .bind(&command.order_id)
@@ -2470,6 +2622,7 @@ async fn insert_order(
     .bind(&command.currency_code)
     .bind(&command.order_no)
     .bind(&command.idempotency_key)
+    .bind(request_fingerprint)
     .bind(&command.requested_at)
     .bind(&command.expire_at)
     .execute(&mut **tx)
