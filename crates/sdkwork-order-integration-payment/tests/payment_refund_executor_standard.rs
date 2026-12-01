@@ -370,6 +370,7 @@ fn split_sql_statements(sql: &str) -> Vec<String> {
 }
 
 const PAYMENT_REFUND_SCHEMA: &str = r#"
+DROP TABLE IF EXISTS commerce_payment_event;
 DROP TABLE IF EXISTS commerce_refund_event;
 DROP TABLE IF EXISTS commerce_refund;
 DROP TABLE IF EXISTS commerce_payment_attempt;
@@ -513,5 +514,30 @@ CREATE TABLE commerce_refund_event (
     request_id TEXT,
     idempotency_key TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL
+);
+
+-- The refund executor delegates to the payment repository, which appends an
+-- `commerce_payment_event` row inside the same transaction as every refund
+-- transition. `amount` is BIGINT integer minor units, matching
+-- `sdkwork-payment`'s `0001_payment_baseline.sql`.
+CREATE TABLE commerce_payment_event (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    payment_intent_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    refund_id TEXT,
+    event_type TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    provider_code TEXT,
+    provider_transaction_id TEXT,
+    out_trade_no TEXT,
+    amount BIGINT NOT NULL,
+    currency_code TEXT NOT NULL,
+    source TEXT NOT NULL,
+    actor_id TEXT,
+    payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 "#;
