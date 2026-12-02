@@ -1,6 +1,6 @@
 import { useTradeAdminLink } from "../navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Eye, RefreshCw, RotateCcw, Search, ShieldCheck , Download} from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Download, Eye, RefreshCw, ShieldCheck } from "lucide-react";
 import { uuid } from "@sdkwork/utils/id";
 import {
   TradeAdminIntlProvider,
@@ -18,12 +18,10 @@ import {
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
-  FilterBar,
-  FilterBarActions,
-  FilterBarSection,
   LoadingBlock,
   StatusNotice,
 } from "@sdkwork/ui-pc-react";
+import { AdminPageHeader } from "@sdkwork/order-pc-admin-orders";
 import type { AccountValueRequestResponse } from "@sdkwork/order-pc-admin-core";
 import {
   localizeSdkworkOrderSubject,
@@ -42,6 +40,7 @@ import {
   formatAmount,
   formatTimestamp,
   resolveTradeStatusLabel,
+  TradeFilterPanel,
   TradeListPagination,
   TradeStatusBadge,
   TradeStatusSelect,
@@ -65,6 +64,7 @@ export interface AccountValueRequestCopy {
   actionRetry: string;
   amount: string;
   createdAt: string;
+  description: string;
   detailTitle: string;
   no: string;
   originalOrder: string;
@@ -88,6 +88,8 @@ type ReviewTarget = {
 export interface AccountValueRequestListPageProps extends TradeAdminIntlProps {
   canManage: boolean;
   copy: AccountValueRequestCopy;
+  /** Section glyph shown in the page header (owned by the host package). */
+  icon?: ReactNode;
   service: Pick<
     TradeAdminService,
     "listRefundRequests" | "listWithdrawalRequests" | "reviewRefundRequest" | "reviewWithdrawalRequest"
@@ -98,6 +100,7 @@ export interface AccountValueRequestListPageProps extends TradeAdminIntlProps {
 export function AccountValueRequestListPage({
   canManage,
   copy,
+  icon,
   listKind,
   service,
   locale,
@@ -108,6 +111,7 @@ export function AccountValueRequestListPage({
       <AccountValueRequestListPageInner
         canManage={canManage}
         copy={copy}
+        icon={icon}
         listKind={listKind}
         service={service}
       />
@@ -118,6 +122,7 @@ export function AccountValueRequestListPage({
 function AccountValueRequestListPageInner({
   canManage,
   copy,
+  icon,
   listKind,
   service,
 }: Omit<AccountValueRequestListPageProps, "locale" | "messages">) {
@@ -292,7 +297,9 @@ function AccountValueRequestListPageInner({
       header: t(copy.targetAsset, "Target asset"),
       width: "16%",
       cell: (request) => (
-        <span className="text-sm text-[var(--sdk-color-text-secondary)]">{request.targetAsset ?? t("admin.trade.common.noValue", "-")}</span>
+        <span className="whitespace-nowrap text-sm text-[var(--sdk-color-text-secondary)]">
+          {localizeSdkworkOrderTargetAsset(request.targetAsset, t) || t("admin.trade.common.noValue", "-")}
+        </span>
       ),
     },
     {
@@ -316,39 +323,34 @@ function AccountValueRequestListPageInner({
   const activeFilterCount = Number(Boolean(statusFilter));
 
   return (
-    <div aria-label={t(copy.title, "Requests")} className="flex min-h-0 flex-1 flex-col">
-      <form onSubmit={applyFilters}>
-        <FilterBar>
-          <FilterBarSection wrap={false}>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.status", "Status")}</span>
-              <TradeStatusSelect
-                ariaLabel={t("admin.trade.filter.status", "Status")}
-                className="w-36"
-                options={REQUEST_STATUS_OPTIONS}
-                placeholder={t("admin.trade.filter.statusAll", "All statuses")}
-                value={draftStatus}
-                onChange={setDraftStatus}
-              />
-            </label>
-          </FilterBarSection>
-          <FilterBarActions>
-            <Button aria-label={t("admin.trade.list.export", "Export")} disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
+    <div aria-label={t(copy.title, "Requests")} className="flex min-h-0 flex-1 flex-col gap-3">
+      <AdminPageHeader
+        actions={(
+          <>
+            <Button aria-label={t("admin.trade.list.export", "Export")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
               <Download aria-hidden="true" className="h-4 w-4" />
             </Button>
-            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
               <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
-            <Button disabled={loading} type="button" variant="outline" onClick={resetFilters}>
-              <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.reset", "Reset")}
-            </Button>
-            <Button disabled={loading} type="submit">
-              <Search aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.search", "Search")}
-            </Button>
-          </FilterBarActions>
-        </FilterBar>
+          </>
+        )}
+        description={t(copy.description, "")}
+        icon={icon}
+        meta={t("admin.trade.list.total", "{{total}} records", { total: totalItems.toLocaleString() })}
+        title={t(copy.title, "Requests")}
+      />
+      <form onSubmit={applyFilters}>
+        <TradeFilterPanel loading={loading} onReset={resetFilters}>
+          <TradeStatusSelect
+            ariaLabel={t("admin.trade.filter.status", "Status")}
+            className="w-full sm:w-40"
+            options={REQUEST_STATUS_OPTIONS}
+            placeholder={t("admin.trade.filter.statusAll", "All statuses")}
+            value={draftStatus}
+            onChange={setDraftStatus}
+          />
+        </TradeFilterPanel>
       </form>
 
       {listError ? <StatusNotice tone="danger">{listError}</StatusNotice> : null}
@@ -362,12 +364,8 @@ function AccountValueRequestListPageInner({
         emptyTitle={t("admin.trade.list.emptyTitle", "No records")}
         footer={<TradeListPagination
           loading={loading}
-          onFirst={() => setPage(1)}
           onJump={(next) => setPage(next)}
-          onLast={() => setPage(totalPages)}
-          onNext={() => setPage((value) => value + 1)}
           onPageSizeChange={changePageSize}
-          onPrev={() => setPage((value) => value - 1)}
           page={page}
           pageSize={pageSize}
           totalItems={totalItems}

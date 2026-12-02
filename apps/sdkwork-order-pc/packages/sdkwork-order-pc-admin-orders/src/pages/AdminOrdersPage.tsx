@@ -5,15 +5,12 @@ import {
   Ban,
   Check,
   Copy,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Download,
   Eye,
   RefreshCw,
   RotateCcw,
   Search,
+  ShoppingCart,
   Undo2,
 } from "lucide-react";
 import { uuid } from "@sdkwork/utils/id";
@@ -34,9 +31,6 @@ import {
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
-  FilterBar,
-  FilterBarActions,
-  FilterBarSection,
   Input,
   LoadingBlock,
   Modal,
@@ -50,6 +44,13 @@ import {
   StatusNotice,
   type StatusBadgeVariant,
 } from "@sdkwork/ui-pc-react";
+import {
+  AdminFilterField,
+  AdminFilterGrid,
+  AdminFilterPanel,
+  AdminListPagination,
+  AdminPageHeader,
+} from "../components/list-chrome";
 import {
   getSdkworkOrderBackendSdkClient,
   type OrderDetail,
@@ -70,6 +71,10 @@ import {
 } from "@sdkwork/order-service";
 
 const DEFAULT_PAGE_SIZE = 20;
+
+/** Native filter control styling; mirrors the design-system field tokens. */
+const filterControlClassName =
+  "h-9 w-full min-w-0 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]";
 
 type OrderMutation = {
   action: "cancel" | "close";
@@ -247,7 +252,6 @@ function AdminOrdersPageInner({
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [pageInput, setPageInput] = useState("1");
   const [draftStatus, setDraftStatus] = useState("");
   const [draftOrderNo, setDraftOrderNo] = useState("");
   const [draftQuery, setDraftQuery] = useState("");
@@ -558,8 +562,6 @@ function AdminOrdersPageInner({
     );
   };
 
-  useEffect(() => setPageInput(String(page)), [page]);
-
   /** Adds the tag currently typed in the editor, if it is a legal tag. */
   const commitTagDraft = () => {
     const [next] = normalizeSdkworkOrderTags(tagDraft);
@@ -635,15 +637,6 @@ function AdminOrdersPageInner({
     </button>
   );
 
-  const commitPageJump = () => {
-    const next = Number(pageInput);
-    if (Number.isInteger(next) && next >= 1 && next <= totalPages) {
-      setPage(next);
-    } else {
-      setPageInput(String(page));
-    }
-  };
-
   async function mutateOrder(target: OrderMutation) {
     setBusyId(target.orderId);
     setMessage(null);
@@ -705,7 +698,7 @@ function AdminOrdersPageInner({
     {
       id: "order",
       header: t("admin.orders.column.order", "Order"),
-      width: "34%",
+      width: "26%",
       cell: (order) => (
         <button
           className="min-w-0 text-left"
@@ -724,9 +717,10 @@ function AdminOrdersPageInner({
     {
       id: "status",
       header: t("admin.orders.column.status", "Status"),
-      width: "18%",
+      width: "14%",
       cell: (order) => (
         <StatusBadge
+          className="whitespace-nowrap"
           label={resolveOrderStatusLabel(order.status, order.statusName, t)}
           showIcon
           status={order.status}
@@ -738,7 +732,7 @@ function AdminOrdersPageInner({
       align: "right",
       id: "amount",
       header: t("admin.orders.column.amount", "Amount"),
-      width: "20%",
+      width: "12%",
       cell: (order) => (
         <span className="font-mono text-sm font-semibold tabular-nums text-[var(--sdk-color-text-primary)]">
           {formatAmount(order.totalAmount, locale)}
@@ -748,6 +742,7 @@ function AdminOrdersPageInner({
     {
       id: "partner",
       header: t("admin.orders.column.partner", "Partner"),
+      headerProps: { className: "whitespace-nowrap" },
       width: "16%",
       cell: (order) =>
         order.partnerName ? (
@@ -766,7 +761,7 @@ function AdminOrdersPageInner({
     {
       id: "scene",
       header: t("admin.orders.column.scene", "Scene"),
-      width: "14%",
+      width: "8%",
       cell: (order) => (
         <span className="whitespace-nowrap text-sm text-[var(--sdk-color-text-secondary)]">
           {resolveSceneLabel(order.scene, t)}
@@ -776,31 +771,29 @@ function AdminOrdersPageInner({
     {
       id: "tags",
       header: t("admin.orders.column.tags", "Tags"),
-      width: "20%",
+      width: "12%",
       cell: (order) => {
         // Tolerate a row from an older gateway that predates the facet
         // contract: an absent tag list is simply "untagged".
         const tags = Array.isArray(order.tags) ? order.tags : [];
         return (
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex min-w-0 flex-nowrap items-center gap-1">
             {tags.length === 0 ? (
               <span className="text-sm text-[var(--sdk-color-text-muted)]">-</span>
             ) : (
               <>
-                {tags.slice(0, 3).map((tag) => (
+                <span
+                  className="max-w-[6.5rem] truncate rounded-full border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--sdk-color-text-secondary)]"
+                  title={tags.join(", ")}
+                >
+                  {tags[0]}
+                </span>
+                {tags.length > 1 ? (
                   <span
-                    className="rounded-full border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--sdk-color-text-secondary)]"
-                    key={tag}
-                  >
-                    {tag}
-                  </span>
-                ))}
-                {tags.length > 3 ? (
-                  <span
-                    className="text-xs tabular-nums text-[var(--sdk-color-text-muted)]"
+                    className="whitespace-nowrap text-xs tabular-nums text-[var(--sdk-color-text-muted)]"
                     title={tags.join(", ")}
                   >
-                    +{tags.length - 3}
+                    +{tags.length - 1}
                   </span>
                 ) : null}
               </>
@@ -812,7 +805,7 @@ function AdminOrdersPageInner({
     {
       id: "createdAt",
       header: t("admin.orders.column.createdAt", "Created at"),
-      width: "28%",
+      width: "12%",
       cell: (order) => (
         <time className="whitespace-nowrap text-sm text-[var(--sdk-color-text-secondary)]" dateTime={order.createdAt}>
           {formatTimestamp(order.createdAt, locale)}
@@ -822,178 +815,193 @@ function AdminOrdersPageInner({
   ], [locale, t]);
 
   const activeFilterCount = Number(Boolean(statusFilter)) + Number(Boolean(searchQuery)) + Number(Boolean(createdFromFilter)) + Number(Boolean(createdToFilter)) + Number(Boolean(sceneFilter)) + Number(tagFilter.length > 0);
+  const advancedFilterCount = Number(Boolean(sceneFilter)) + Number(Boolean(createdFromFilter)) + Number(Boolean(createdToFilter)) + Number(tagFilter.length > 0);
 
   return (
-    <div aria-label={t("admin.orders.title", "Order supervision")} className="flex min-h-0 flex-1 flex-col">
-      <form onSubmit={applyFilters}>
-        <FilterBar>
-          <FilterBarSection wrap={false}>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.status", "Status")}</span>
-              <select
-                aria-label={t("admin.orders.filter.status", "Status")}
-                className="h-9 w-36 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                value={draftStatus}
-                onChange={(event) => setDraftStatus(event.target.value)}
-              >
-                <option value="">{t("admin.orders.filter.statusAll", "All statuses")}</option>
-                {STATUS_FILTER_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{t(option.labelKey, option.value)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.orderNo", "Order no.")}</span>
-              <div className="w-44">
-                <Input
-                  placeholder={t("admin.orders.filter.orderNoPlaceholder", "Exact order number")}
-                  value={draftOrderNo}
-                  onChange={(event) => setDraftOrderNo(event.target.value)}
-                />
-              </div>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.search", "Search")}</span>
-              <div className="relative w-56">
-                <Search aria-hidden="true" className="pointer-events-none absolute left-3 inset-y-0 my-auto h-4 w-4 text-[var(--sdk-color-text-muted)]" />
-                <Input
-                  className="pl-9"
-                  placeholder={t("admin.orders.filter.searchPlaceholder", "Order no., subject or reference")}
-                  value={draftQuery}
-                  onChange={(event) => setDraftQuery(event.target.value)}
-                />
-              </div>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.createdAt", "Created at")}</span>
-              <button
-                className="whitespace-nowrap text-xs font-medium text-[var(--sdk-color-brand-primary)] transition-colors hover:underline"
-                type="button"
-                onClick={() => applyQuickRange(7)}
-              >
-                {t("admin.orders.filter.last7Days", "Last 7 days")}
-              </button>
-              <button
-                className="whitespace-nowrap text-xs font-medium text-[var(--sdk-color-brand-primary)] transition-colors hover:underline"
-                type="button"
-                onClick={() => applyQuickRange(30)}
-              >
-                {t("admin.orders.filter.last30Days", "Last 30 days")}
-              </button>
-              <input
-                aria-label={t("admin.orders.filter.createdFrom", "Created from")}
-                className="h-9 w-36 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                max={draftCreatedTo || undefined}
-                type="date"
-                value={draftCreatedFrom}
-                onChange={(event) => setDraftCreatedFrom(event.target.value)}
-              />
-              <span className="whitespace-nowrap text-[var(--sdk-color-text-muted)]">{t("admin.orders.filter.rangeTo", "to")}</span>
-              <input
-                aria-label={t("admin.orders.filter.createdTo", "Created to")}
-                className="h-9 w-36 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                min={draftCreatedFrom || undefined}
-                type="date"
-                value={draftCreatedTo}
-                onChange={(event) => setDraftCreatedTo(event.target.value)}
-              />
-            </label>
-          </FilterBarSection>
-          {/* Scene / tag facets: the same two dimensions every order-centre
-              surface filters on (PC admin, PC buyer, H5, Flutter, mini
-              program), so operators and buyers share one vocabulary. */}
-          <FilterBarSection>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.scene", "Scene")}</span>
-              <select
-                aria-label={t("admin.orders.filter.scene", "Scene")}
-                className="h-9 w-36 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                value={draftScene}
-                onChange={(event) => setDraftScene(event.target.value as SdkworkOrderScene | "")}
-              >
-                <option value="">{t("admin.orders.filter.sceneAll", "All scenes")}</option>
-                {SCENE_FILTER_OPTIONS.map((option) => {
-                  // Bucket counts come from the facet endpoint; an absent bucket
-                  // means zero orders in that scene for the current scope.
-                  const bucket = facets?.scenes.find((item) => item.scene === option.value);
-                  return (
-                    <option key={option.value} value={option.value}>
-                      {t(option.labelKey, option.value)}
-                      {bucket ? ` (${bucket.count})` : ""}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.tags", "Tags")}</span>
-              <div className="w-56">
-                <Input
-                  aria-label={t("admin.orders.filter.tags", "Tags")}
-                  placeholder={t("admin.orders.filter.tagsPlaceholder", "Enter tags, comma separated")}
-                  value={draftTags}
-                  onChange={(event) => setDraftTags(event.target.value)}
-                />
-              </div>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.orders.filter.tagMatch", "Tag match")}</span>
-              <select
-                aria-label={t("admin.orders.filter.tagMatch", "Tag match")}
-                className="h-9 w-28 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                value={draftTagMatch}
-                onChange={(event) => setDraftTagMatch(event.target.value === "all" ? "all" : "any")}
-              >
-                <option value="any">{t("admin.orders.filter.tagMatchAny", "Any tag")}</option>
-                <option value="all">{t("admin.orders.filter.tagMatchAll", "All tags")}</option>
-              </select>
-            </label>
-            {facets && facets.tags.length > 0 ? (
-              <div
-                aria-label={t("admin.orders.filter.tagSuggestions", "Common tags")}
-                className="flex min-w-0 flex-wrap items-center gap-1.5"
-                role="group"
-              >
-                {facets.tags.slice(0, 8).map((bucket) => {
-                  const selected = tagFilter.includes(bucket.tag);
-                  return (
-                    <button
-                      aria-pressed={selected}
-                      className={
-                        selected
-                          ? "rounded-full border border-[var(--sdk-color-brand-primary)] bg-[var(--sdk-color-brand-primary-soft)] px-2.5 py-1 text-xs font-medium text-[var(--sdk-color-brand-primary)]"
-                          : "rounded-full border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 py-1 text-xs font-medium text-[var(--sdk-color-text-secondary)] transition-colors hover:border-[var(--sdk-color-border-focus)]"
-                      }
-                      key={bucket.tag}
-                      title={t("admin.orders.filter.tagSuggestionCount", "{{tag}} ({{count}})", { tag: bucket.tag, count: bucket.count })}
-                      type="button"
-                      onClick={() => toggleTagFacet(bucket.tag)}
-                    >
-                      {bucket.tag}
-                      <span className="ml-1 tabular-nums text-[var(--sdk-color-text-muted)]">{bucket.count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </FilterBarSection>
-          <FilterBarActions>
-            <Button aria-label={t("admin.orders.export", "Export")} disabled={loading} size="icon" title={t("admin.orders.export", "Export")} type="button" variant="outline" onClick={handleExport}>
+    <div aria-label={t("admin.orders.title", "Order supervision")} className="flex min-h-0 flex-1 flex-col gap-3">
+      <AdminPageHeader
+        actions={(
+          <>
+            <Button aria-label={t("admin.orders.export", "Export")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.orders.export", "Export")} type="button" variant="outline" onClick={handleExport}>
               <Download aria-hidden="true" className="h-4 w-4" />
             </Button>
-            <Button aria-label={t("admin.orders.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.orders.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+            <Button aria-label={t("admin.orders.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.orders.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
               <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
-            <Button disabled={loading} type="button" variant="outline" onClick={resetFilters}>
-              <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.orders.filter.reset", "Reset")}
-            </Button>
-            <Button disabled={loading} type="submit">
-              <Search aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.orders.filter.query", "Query")}
-            </Button>
-          </FilterBarActions>
-        </FilterBar>
+          </>
+        )}
+        description={t("admin.orders.description", "Inspect and operate on platform orders across every commerce channel.")}
+        icon={<ShoppingCart aria-hidden="true" className="h-5 w-5" />}
+        meta={t("admin.orders.table.total", "{{total}} orders", { total: totalItems.toLocaleString() })}
+        title={t("admin.orders.title", "Order supervision")}
+      />
+      <form onSubmit={applyFilters}>
+        <AdminFilterPanel
+          actions={(
+            <div className="flex items-center gap-2">
+              <Button className="h-9 px-3" disabled={loading} type="button" variant="outline" onClick={resetFilters}>
+                <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
+                {t("admin.orders.filter.reset", "Reset")}
+              </Button>
+              <Button className="h-9 px-3" disabled={loading} type="submit">
+                <Search aria-hidden="true" className="mr-2 h-4 w-4" />
+                {t("admin.orders.filter.query", "Query")}
+              </Button>
+            </div>
+          )}
+          advanced={(
+            <div className="space-y-3">
+              <AdminFilterGrid columns={4}>
+                <AdminFilterField label={t("admin.orders.filter.orderNo", "Order no.")}>
+                  <Input
+                    aria-label={t("admin.orders.filter.orderNo", "Order no.")}
+                    className="h-9 shadow-none"
+                    placeholder={t("admin.orders.filter.orderNoPlaceholder", "Exact order number")}
+                    value={draftOrderNo}
+                    onChange={(event) => setDraftOrderNo(event.target.value)}
+                  />
+                </AdminFilterField>
+                <AdminFilterField label={t("admin.orders.filter.scene", "Scene")}>
+                  <select
+                    aria-label={t("admin.orders.filter.scene", "Scene")}
+                    className={filterControlClassName}
+                    value={draftScene}
+                    onChange={(event) => setDraftScene(event.target.value as SdkworkOrderScene | "")}
+                  >
+                    <option value="">{t("admin.orders.filter.sceneAll", "All scenes")}</option>
+                    {SCENE_FILTER_OPTIONS.map((option) => {
+                      // Bucket counts come from the facet endpoint; an absent bucket
+                      // means zero orders in that scene for the current scope.
+                      const bucket = facets?.scenes.find((item) => item.scene === option.value);
+                      return (
+                        <option key={option.value} value={option.value}>
+                          {t(option.labelKey, option.value)}
+                          {bucket ? ` (${bucket.count})` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </AdminFilterField>
+                <AdminFilterField label={t("admin.orders.filter.tags", "Tags")}>
+                  <Input
+                    aria-label={t("admin.orders.filter.tags", "Tags")}
+                    className="h-9 shadow-none"
+                    placeholder={t("admin.orders.filter.tagsPlaceholder", "Enter tags, comma separated")}
+                    value={draftTags}
+                    onChange={(event) => setDraftTags(event.target.value)}
+                  />
+                </AdminFilterField>
+                <AdminFilterField label={t("admin.orders.filter.tagMatch", "Tag match")}>
+                  <select
+                    aria-label={t("admin.orders.filter.tagMatch", "Tag match")}
+                    className={filterControlClassName}
+                    value={draftTagMatch}
+                    onChange={(event) => setDraftTagMatch(event.target.value === "all" ? "all" : "any")}
+                  >
+                    <option value="any">{t("admin.orders.filter.tagMatchAny", "Any tag")}</option>
+                    <option value="all">{t("admin.orders.filter.tagMatchAll", "All tags")}</option>
+                  </select>
+                </AdminFilterField>
+                <AdminFilterField className="sm:col-span-2" label={t("admin.orders.filter.createdAt", "Created at")}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      aria-label={t("admin.orders.filter.createdFrom", "Created from")}
+                      className={`${filterControlClassName} min-w-[8.5rem] flex-1`}
+                      max={draftCreatedTo || undefined}
+                      type="date"
+                      value={draftCreatedFrom}
+                      onChange={(event) => setDraftCreatedFrom(event.target.value)}
+                    />
+                    <span className="whitespace-nowrap text-xs text-[var(--sdk-color-text-muted)]">{t("admin.orders.filter.rangeTo", "to")}</span>
+                    <input
+                      aria-label={t("admin.orders.filter.createdTo", "Created to")}
+                      className={`${filterControlClassName} min-w-[8.5rem] flex-1`}
+                      min={draftCreatedFrom || undefined}
+                      type="date"
+                      value={draftCreatedTo}
+                      onChange={(event) => setDraftCreatedTo(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      className="whitespace-nowrap text-xs font-medium text-[var(--sdk-color-brand-primary)] transition-colors hover:underline"
+                      type="button"
+                      onClick={() => applyQuickRange(7)}
+                    >
+                      {t("admin.orders.filter.last7Days", "Last 7 days")}
+                    </button>
+                    <button
+                      className="whitespace-nowrap text-xs font-medium text-[var(--sdk-color-brand-primary)] transition-colors hover:underline"
+                      type="button"
+                      onClick={() => applyQuickRange(30)}
+                    >
+                      {t("admin.orders.filter.last30Days", "Last 30 days")}
+                    </button>
+                  </div>
+                </AdminFilterField>
+              </AdminFilterGrid>
+              {/* Scene / tag facets: the same two dimensions every order-centre
+                  surface filters on (PC admin, PC buyer, H5, Flutter, mini
+                  program), so operators and buyers share one vocabulary. */}
+              {facets && facets.tags.length > 0 ? (
+                <div
+                  aria-label={t("admin.orders.filter.tagSuggestions", "Common tags")}
+                  className="flex w-full min-w-0 flex-wrap items-center gap-1.5"
+                  role="group"
+                >
+                  <span className="mr-1 whitespace-nowrap text-xs font-medium text-[var(--sdk-color-text-muted)]">
+                    {t("admin.orders.filter.tagSuggestions", "Common tags")}
+                  </span>
+                  {facets.tags.slice(0, 8).map((bucket) => {
+                    const selected = tagFilter.includes(bucket.tag);
+                    return (
+                      <button
+                        aria-pressed={selected}
+                        className={
+                          selected
+                            ? "rounded-full border border-[var(--sdk-color-brand-primary)] bg-[var(--sdk-color-brand-primary-soft)] px-2.5 py-1 text-xs font-medium text-[var(--sdk-color-brand-primary)]"
+                            : "rounded-full border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2.5 py-1 text-xs font-medium text-[var(--sdk-color-text-secondary)] transition-colors hover:border-[var(--sdk-color-border-focus)] hover:text-[var(--sdk-color-text-primary)]"
+                        }
+                        key={bucket.tag}
+                        title={t("admin.orders.filter.tagSuggestionCount", "{{tag}} ({{count}})", { tag: bucket.tag, count: bucket.count })}
+                        type="button"
+                        onClick={() => toggleTagFacet(bucket.tag)}
+                      >
+                        {bucket.tag}
+                        <span className="ml-1 tabular-nums text-[var(--sdk-color-text-muted)]">{bucket.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          )}
+          advancedCount={advancedFilterCount}
+          advancedLabel={t("admin.orders.filter.more", "More filters")}
+          collapsedLabel={t("admin.orders.filter.less", "Fewer filters")}
+        >
+          <select
+            aria-label={t("admin.orders.filter.status", "Status")}
+            className={`${filterControlClassName} w-full sm:w-40`}
+            value={draftStatus}
+            onChange={(event) => setDraftStatus(event.target.value)}
+          >
+            <option value="">{t("admin.orders.filter.statusAll", "All statuses")}</option>
+            {STATUS_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{t(option.labelKey, option.value)}</option>
+            ))}
+          </select>
+          <div className="relative w-full sm:w-80">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 inset-y-0 my-auto h-4 w-4 text-[var(--sdk-color-text-muted)]" />
+            <Input
+              aria-label={t("admin.orders.filter.search", "Search")}
+              className="h-9 pl-9 shadow-none"
+              placeholder={t("admin.orders.filter.searchPlaceholder", "Order no., subject or reference")}
+              value={draftQuery}
+              onChange={(event) => setDraftQuery(event.target.value)}
+            />
+          </div>
+        </AdminFilterPanel>
       </form>
 
       {listError ? <StatusNotice tone="danger">{listError}</StatusNotice> : null}
@@ -1006,92 +1014,26 @@ function AdminOrdersPageInner({
         emptyDescription={activeFilterCount ? t("admin.orders.table.filteredEmptyDescription", "No orders match. Adjust the filters and retry.") : t("admin.orders.table.emptyDescription", "Platform orders will be listed here.")}
         emptyTitle={t("admin.orders.table.emptyTitle", "No orders")}
         footer={(
-          <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-between gap-3">
-            <span className="min-w-0 flex-1 truncate text-sm tabular-nums text-[var(--sdk-color-text-secondary)]">
-              {t("admin.orders.table.pageRange", "{{from}}-{{to}} of {{total}} orders", { from: totalItems === 0 ? 0 : (page - 1) * pageSize + 1, to: Math.min(page * pageSize, totalItems), total: totalItems })}
-            </span>
-            <div className="flex shrink-0 flex-nowrap items-center gap-2">
-              <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--sdk-color-text-secondary)]">
-                <span className="whitespace-nowrap">{t("admin.orders.table.pageSizeLabel", "Rows per page")}</span>
-                <select
-                  aria-label={t("admin.orders.table.pageSizeLabel", "Rows per page")}
-                  className="h-9 w-16 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                  value={pageSize}
-                  onChange={(event) => changePageSize(Number(event.target.value))}
-                >
-                  {[10, 20, 50, 100].map((option) => (
-                    <option key={option} value={option}>{option}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="grid shrink-0 grid-cols-[2.25rem_2.25rem_minmax(4.5rem,auto)_2.25rem_2.25rem] items-center gap-1">
-                <Button
-                  aria-label={t("admin.orders.table.firstPage", "First page")}
-                  className="h-9 w-9 p-0"
-                  disabled={page <= 1 || loading}
-                  size="icon"
-                  title={t("admin.orders.table.firstPage", "First page")}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPage(1)}
-                >
-                  <ChevronsLeft aria-hidden="true" className="h-4 w-4" />
-                </Button>
-                <Button
-                  aria-label={t("admin.orders.table.prevPage", "Previous page")}
-                  className="h-9 w-9 p-0"
-                  disabled={page <= 1 || loading}
-                  size="icon"
-                  title={t("admin.orders.table.prevPage", "Previous page")}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPage((value) => value - 1)}
-                >
-                  <ChevronLeft aria-hidden="true" className="h-4 w-4" />
-                </Button>
-                <input
-                  aria-label={t("admin.orders.gotoPage", "Go to page")}
-                  className="h-9 w-12 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] text-center text-sm tabular-nums text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-                  inputMode="numeric"
-                  value={pageInput}
-                  onBlur={commitPageJump}
-                  onChange={(event) => setPageInput(event.target.value.replace(/\D/g, ""))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      commitPageJump();
-                    }
-                  }}
-                />
-                <span aria-hidden="true" className="whitespace-nowrap text-sm text-[var(--sdk-color-text-muted)]">
-                  / {totalPages}
-                </span>
-                <Button
-                  aria-label={t("admin.orders.table.nextPage", "Next page")}
-                  className="h-9 w-9 p-0"
-                  disabled={page >= totalPages || loading}
-                  size="icon"
-                  title={t("admin.orders.table.nextPage", "Next page")}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPage((value) => value + 1)}
-                >
-                  <ChevronRight aria-hidden="true" className="h-4 w-4" />
-                </Button>
-                <Button
-                  aria-label={t("admin.orders.table.lastPage", "Last page")}
-                  className="h-9 w-9 p-0"
-                  disabled={page >= totalPages || loading}
-                  size="icon"
-                  title={t("admin.orders.table.lastPage", "Last page")}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setPage(totalPages)}
-                >
-                  <ChevronsRight aria-hidden="true" className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
+          <AdminListPagination
+            labels={{
+              firstPage: t("admin.orders.table.firstPage", "First page"),
+              goToPage: t("admin.orders.gotoPage", "Go to page"),
+              lastPage: t("admin.orders.table.lastPage", "Last page"),
+              navigationLabel: t("admin.orders.table.navigationLabel", "Pagination"),
+              nextPage: t("admin.orders.table.nextPage", "Next page"),
+              pageRange: (from, to, total) =>
+                t("admin.orders.table.pageRange", "{{from}}-{{to}} of {{total}} orders", { from, to, total }),
+              previousPage: t("admin.orders.table.prevPage", "Previous page"),
+              rowsPerPage: t("admin.orders.table.pageSizeLabel", "Rows per page"),
+            }}
+            loading={loading}
+            onPageChange={setPage}
+            onPageSizeChange={changePageSize}
+            page={page}
+            pageSize={pageSize}
+            totalItems={totalItems}
+            totalPages={totalPages}
+          />
         )}
         getRowId={(order) => order.orderId}
         loading={loading && orders.length === 0}

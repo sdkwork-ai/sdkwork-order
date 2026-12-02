@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { PackagePlus, Pencil, RefreshCw, RotateCcw, Search , Download} from "lucide-react";
+import { Download, Layers, PackagePlus, Pencil, RefreshCw } from "lucide-react";
 import {
   TradeAdminIntlProvider,
   useTradeAdminI18n,
@@ -10,9 +10,6 @@ import {
   ConfirmDialog,
   DataTable,
   type DataTableColumn,
-  FilterBar,
-  FilterBarActions,
-  FilterBarSection,
   Input,
   Modal,
   ModalBody,
@@ -23,6 +20,7 @@ import {
   ModalTitle,
   StatusNotice,
 } from "@sdkwork/ui-pc-react";
+import { AdminPageHeader } from "@sdkwork/order-pc-admin-orders";
 import type {
   TokenBankPlanResponse,
   TokenBankPlanWriteCommand,
@@ -37,6 +35,7 @@ import {
   formatAmount,
   resolveTradeStatusLabel,
   tradeCsvFilename,
+  TradeFilterPanel,
   TradeListPagination,
   TradeStatusBadge,
   TradeStatusSelect,
@@ -325,7 +324,7 @@ function TokenBankPlansPageInner({
       header: t("admin.trade.tokenBankPlans.grantAmount", "Grant amount"),
       width: "16%",
       cell: (item) => (
-        <span className="font-mono text-sm tabular-nums text-[var(--sdk-color-text-secondary)]">
+        <span className="whitespace-nowrap font-mono text-sm tabular-nums text-[var(--sdk-color-text-secondary)]">
           {formatAmount(item.grantAmount, locale)}
           {item.bonusAmount ? ` + ${formatAmount(item.bonusAmount, locale)}` : ""}
         </span>
@@ -352,45 +351,40 @@ function TokenBankPlansPageInner({
   const activeFilterCount = Number(Boolean(statusFilter));
 
   return (
-    <div aria-label={t("admin.trade.tokenBankPlans.title", "Token Bank plans")} className="flex min-h-0 flex-1 flex-col">
-      <form onSubmit={applyFilters}>
-        <FilterBar>
-          <FilterBarSection wrap={false}>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.status", "Status")}</span>
-              <TradeStatusSelect
-                ariaLabel={t("admin.trade.filter.status", "Status")}
-                className="w-36"
-                options={PLAN_STATUS_OPTIONS}
-                placeholder={t("admin.trade.filter.statusAll", "All statuses")}
-                value={draftStatus}
-                onChange={setDraftStatus}
-              />
-            </label>
-          </FilterBarSection>
-          <FilterBarActions>
+    <div aria-label={t("admin.trade.tokenBankPlans.title", "Token Bank plans")} className="flex min-h-0 flex-1 flex-col gap-3">
+      <AdminPageHeader
+        actions={(
+          <>
             {canManage ? (
-              <Button aria-label={t("admin.trade.tokenBankPlans.add", "Add plan")} disabled={busy} size="sm" type="button" variant="outline" onClick={openCreate}>
+              <Button aria-label={t("admin.trade.tokenBankPlans.add", "Add plan")} className="h-9" disabled={busy} title={t("admin.trade.tokenBankPlans.add", "Add plan")} type="button" onClick={openCreate}>
                 <PackagePlus aria-hidden="true" className="mr-1.5 h-4 w-4" />
                 {t("admin.trade.tokenBankPlans.add", "Add plan")}
               </Button>
             ) : null}
-            <Button aria-label={t("admin.trade.list.export", "Export")} disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
+            <Button aria-label={t("admin.trade.list.export", "Export")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
               <Download aria-hidden="true" className="h-4 w-4" />
             </Button>
-            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
               <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
-            <Button disabled={loading} type="button" variant="outline" onClick={resetFilters}>
-              <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.reset", "Reset")}
-            </Button>
-            <Button disabled={loading} type="submit">
-              <Search aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.search", "Search")}
-            </Button>
-          </FilterBarActions>
-        </FilterBar>
+          </>
+        )}
+        description={t("admin.trade.tokenBankPlans.description", "Maintain Token Bank subscription plan configurations.")}
+        icon={<Layers aria-hidden="true" className="h-5 w-5" />}
+        meta={t("admin.trade.list.total", "{{total}} records", { total: totalItems.toLocaleString() })}
+        title={t("admin.trade.tokenBankPlans.title", "Token Bank plans")}
+      />
+      <form onSubmit={applyFilters}>
+        <TradeFilterPanel loading={loading} onReset={resetFilters}>
+          <TradeStatusSelect
+            ariaLabel={t("admin.trade.filter.status", "Status")}
+            className="w-full sm:w-40"
+            options={PLAN_STATUS_OPTIONS}
+            placeholder={t("admin.trade.filter.statusAll", "All statuses")}
+            value={draftStatus}
+            onChange={setDraftStatus}
+          />
+        </TradeFilterPanel>
       </form>
 
       {listError ? <StatusNotice tone="danger">{listError}</StatusNotice> : null}
@@ -404,12 +398,8 @@ function TokenBankPlansPageInner({
         emptyTitle={t("admin.trade.list.emptyTitle", "No records")}
         footer={<TradeListPagination
           loading={loading}
-          onFirst={() => setPage(1)}
           onJump={(next) => setPage(next)}
-          onLast={() => setPage(totalPages)}
-          onNext={() => setPage((value) => value + 1)}
           onPageSizeChange={changePageSize}
-          onPrev={() => setPage((value) => value - 1)}
           page={page}
           pageSize={pageSize}
           totalItems={totalItems}

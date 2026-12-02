@@ -1,15 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-} from "lucide-react";
+import type { ReactNode } from "react";
+import { RotateCcw, Search } from "lucide-react";
 import {
   Button,
   StatusBadge,
   type StatusBadgeVariant,
 } from "@sdkwork/ui-pc-react";
+import { AdminFilterPanel, AdminListPagination } from "@sdkwork/order-pc-admin-orders";
 import { useTradeAdminI18n } from "../i18n/intl";
 
 export function formatTimestamp(value?: string, locale?: string): string {
@@ -121,6 +117,7 @@ export function TradeStatusBadge({ domain, status, label }: { domain?: string; s
   const resolved = resolveTradeStatusLabel(status, t, domain);
   return (
     <StatusBadge
+      className="whitespace-nowrap"
       label={resolved !== status ? resolved : label ?? status}
       showIcon
       status={status}
@@ -129,133 +126,126 @@ export function TradeStatusBadge({ domain, status, label }: { domain?: string; s
   );
 }
 
-export function TradeListPagination({
+/**
+ * Apply/reset controls for the trading center filter card.
+ *
+ * Rendered in the `FilterBar` header slot so the fields keep the full card
+ * width and the buttons never sit alone on a trailing row.
+ */
+export function TradeFilterActions({
   loading,
-  onFirst,
-  onJump,
-  onLast,
-  onNext,
-  onPageSizeChange,
-  onPrev,
-  page,
-  pageSize,
-  pageSizeOptions = [10, 20, 50, 100],
-  totalItems,
-  totalPages,
+  onReset,
 }: {
   loading: boolean;
-  onFirst: () => void;
+  onReset: () => void;
+}) {
+  const { t } = useTradeAdminI18n();
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        className="h-9 px-3"
+        disabled={loading}
+        type="button"
+        variant="outline"
+        onClick={onReset}
+      >
+        <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
+        {t("admin.trade.list.reset", "Reset")}
+      </Button>
+      <Button className="h-9 px-3" disabled={loading} type="submit">
+        <Search aria-hidden="true" className="mr-2 h-4 w-4" />
+        {t("admin.trade.list.search", "Search")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Collapsible filter card for trading center lists.
+ *
+ * Keeps the primary controls in one row and reveals the secondary
+ * conditions only when the operator asks for them, so the table keeps the
+ * screen space that used to be spent on a permanent filter grid.
+ */
+export function TradeFilterPanel({
+  advanced,
+  advancedCount = 0,
+  children,
+  loading,
+  onReset,
+}: {
+  advanced?: ReactNode;
+  advancedCount?: number;
+  children: ReactNode;
+  loading: boolean;
+  onReset: () => void;
+}) {
+  const { t } = useTradeAdminI18n();
+  return (
+    <AdminFilterPanel
+      actions={<TradeFilterActions loading={loading} onReset={onReset} />}
+      advanced={advanced}
+      advancedCount={advancedCount}
+      advancedLabel={t("admin.trade.filter.more", "More filters")}
+      collapsedLabel={t("admin.trade.filter.less", "Fewer filters")}
+    >
+      {children}
+    </AdminFilterPanel>
+  );
+}
+
+export interface TradeListPaginationProps {
+  loading: boolean;
   onJump: (page: number) => void;
-  onLast: () => void;
-  onNext: () => void;
   onPageSizeChange: (pageSize: number) => void;
-  onPrev: () => void;
   page: number;
   pageSize: number;
   pageSizeOptions?: number[];
   totalItems: number;
   totalPages: number;
-}) {
+}
+
+/**
+ * Trading center table footer pagination.
+ *
+ * Wraps the shared order admin pager so every trading list resolves its
+ * copy through the trading center locale bundle. The layout is owned by
+ * `AdminListPagination`: one unbroken control group, so the first/last
+ * buttons can never wrap onto a second row.
+ */
+export function TradeListPagination({
+  loading,
+  onJump,
+  onPageSizeChange,
+  page,
+  pageSize,
+  pageSizeOptions,
+  totalItems,
+  totalPages,
+}: TradeListPaginationProps) {
   const { t } = useTradeAdminI18n();
-  const [pageInput, setPageInput] = useState(String(page));
-  useEffect(() => setPageInput(String(page)), [page]);
-  const commitPage = () => {
-    const next = Number(pageInput);
-    if (Number.isInteger(next) && next >= 1 && next <= totalPages) {
-      onJump(next);
-    } else {
-      setPageInput(String(page));
-    }
-  };
-  const from = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(page * pageSize, totalItems);
   return (
-    <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-between gap-3">
-      <span className="min-w-0 flex-1 truncate text-sm tabular-nums text-[var(--sdk-color-text-secondary)]">
-        {t("admin.trade.list.pageRange", "{{from}}-{{to}} of {{total}} records", { from, to, total: totalItems })}
-      </span>
-      <div className="flex shrink-0 flex-nowrap items-center gap-2">
-        <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--sdk-color-text-secondary)]">
-          <span className="whitespace-nowrap">{t("admin.trade.list.pageSizeLabel", "Rows per page")}</span>
-          <select
-            aria-label={t("admin.trade.list.pageSizeLabel", "Rows per page")}
-            className="h-9 w-16 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-2 text-sm text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-            value={pageSize}
-            onChange={(event) => onPageSizeChange(Number(event.target.value))}
-          >
-            {pageSizeOptions.map((option) => (
-              <option key={option} value={option}>{option}</option>
-            ))}
-          </select>
-        </label>
-        <div className="grid shrink-0 grid-cols-[2.25rem_2.25rem_minmax(4.5rem,auto)_2.25rem_2.25rem] items-center gap-1">
-          <Button
-            aria-label={t("admin.trade.list.firstPage", "First page")}
-            className="h-9 w-9 p-0"
-            disabled={page <= 1 || loading}
-            size="icon"
-            title={t("admin.trade.list.firstPage", "First page")}
-            type="button"
-            variant="outline"
-            onClick={onFirst}
-          >
-            <ChevronsLeft aria-hidden="true" className="h-4 w-4" />
-          </Button>
-          <Button
-            aria-label={t("admin.trade.list.prevPage", "Previous page")}
-            className="h-9 w-9 p-0"
-            disabled={page <= 1 || loading}
-            size="icon"
-            title={t("admin.trade.list.prevPage", "Previous page")}
-            type="button"
-            variant="outline"
-            onClick={onPrev}
-          >
-            <ChevronLeft aria-hidden="true" className="h-4 w-4" />
-          </Button>
-          <input
-            aria-label={t("admin.trade.list.gotoPage", "Go to page")}
-            className="h-9 w-12 rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] text-center text-sm tabular-nums text-[var(--sdk-color-text-primary)] outline-none transition-colors focus-visible:border-[var(--sdk-color-brand-primary)]"
-            inputMode="numeric"
-            value={pageInput}
-            onBlur={commitPage}
-            onChange={(event) => setPageInput(event.target.value.replace(/\D/g, ""))}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                commitPage();
-              }
-            }}
-          />
-          <span aria-hidden="true" className="whitespace-nowrap text-sm text-[var(--sdk-color-text-muted)]">
-            / {totalPages}
-          </span>
-          <Button
-            aria-label={t("admin.trade.list.nextPage", "Next page")}
-            className="h-9 w-9 p-0"
-            disabled={page >= totalPages || loading}
-            size="icon"
-            title={t("admin.trade.list.nextPage", "Next page")}
-            type="button"
-            variant="outline"
-            onClick={onNext}
-          >
-            <ChevronRight aria-hidden="true" className="h-4 w-4" />
-          </Button>
-          <Button
-            aria-label={t("admin.trade.list.lastPage", "Last page")}
-            className="h-9 w-9 p-0"
-            disabled={page >= totalPages || loading}
-            size="icon"
-            title={t("admin.trade.list.lastPage", "Last page")}
-            type="button"
-            variant="outline"
-            onClick={onLast}
-          >
-            <ChevronsRight aria-hidden="true" className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
-    </div>
+    <AdminListPagination
+      labels={{
+        firstPage: t("admin.trade.list.firstPage", "First page"),
+        goToPage: t("admin.trade.list.gotoPage", "Go to page"),
+        lastPage: t("admin.trade.list.lastPage", "Last page"),
+        navigationLabel: t("admin.trade.list.pagination", "Pagination"),
+        nextPage: t("admin.trade.list.nextPage", "Next page"),
+        pageRange: (from, to, total) =>
+          t("admin.trade.list.pageRange", "{{from}}-{{to}} of {{total}} records", { from, to, total }),
+        previousPage: t("admin.trade.list.prevPage", "Previous page"),
+        rowsPerPage: t("admin.trade.list.pageSizeLabel", "Rows per page"),
+      }}
+      loading={loading}
+      onPageChange={(next) => onJump(next)}
+      onPageSizeChange={onPageSizeChange}
+      page={page}
+      pageSize={pageSize}
+      pageSizeOptions={pageSizeOptions}
+      totalItems={totalItems}
+      totalPages={totalPages}
+    />
   );
 }
 

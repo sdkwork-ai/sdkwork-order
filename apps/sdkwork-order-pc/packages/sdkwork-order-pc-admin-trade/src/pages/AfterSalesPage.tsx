@@ -1,6 +1,6 @@
 import { useTradeAdminLink } from "../navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Eye, RefreshCw, RotateCcw, Search, ShieldCheck , Download} from "lucide-react";
+import { ClipboardCheck, Download, Eye, RefreshCw, ShieldCheck } from "lucide-react";
 import { uuid } from "@sdkwork/utils/id";
 import {
   TradeAdminIntlProvider,
@@ -18,13 +18,15 @@ import {
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
-  FilterBar,
-  FilterBarActions,
-  FilterBarSection,
   Input,
   LoadingBlock,
   StatusNotice,
 } from "@sdkwork/ui-pc-react";
+import {
+  AdminFilterField,
+  AdminFilterGrid,
+  AdminPageHeader,
+} from "@sdkwork/order-pc-admin-orders";
 import type { AfterSalesRequestSummary } from "@sdkwork/order-pc-admin-core";
 import { getSdkworkOrderBackendSdkClient } from "@sdkwork/order-pc-admin-core";
 import {
@@ -40,6 +42,7 @@ import {
   formatAmount,
   formatTimestamp,
   resolveTradeStatusLabel,
+  TradeFilterPanel,
   TradeListPagination,
   TradeStatusBadge,
   TradeStatusSelect,
@@ -313,59 +316,60 @@ function AfterSalesPageInner({
   const activeFilterCount = Number(Boolean(statusFilter)) + Number(Boolean(typeFilter)) + Number(Boolean(orderIdFilter));
 
   return (
-    <div aria-label={t("admin.trade.afterSales.title", "After-sales requests")} className="flex min-h-0 flex-1 flex-col">
+    <div aria-label={t("admin.trade.afterSales.title", "After-sales requests")} className="flex min-h-0 flex-1 flex-col gap-3">
+      <AdminPageHeader
+        actions={(
+          <>
+            <Button aria-label={t("admin.trade.list.export", "Export")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
+              <Download aria-hidden="true" className="h-4 w-4" />
+            </Button>
+            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </Button>
+          </>
+        )}
+        description={t("admin.trade.afterSales.description", "Review after-sales requests from buyers.")}
+        icon={<ClipboardCheck aria-hidden="true" className="h-5 w-5" />}
+        meta={t("admin.trade.list.total", "{{total}} records", { total: totalItems.toLocaleString() })}
+        title={t("admin.trade.afterSales.title", "After-sales requests")}
+      />
       <form onSubmit={applyFilters}>
-        <FilterBar>
-          <FilterBarSection wrap={false}>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.status", "Status")}</span>
-              <TradeStatusSelect
-                ariaLabel={t("admin.trade.filter.status", "Status")}
-                className="w-36"
-                options={AFTER_SALES_STATUS_OPTIONS}
-                placeholder={t("admin.trade.filter.statusAll", "All statuses")}
-                value={draftStatus}
-                onChange={setDraftStatus}
-              />
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.afterSalesType", "After-sales type")}</span>
-              <div className="w-36">
+        <TradeFilterPanel
+          advanced={(
+            <AdminFilterGrid columns={4}>
+              <AdminFilterField label={t("admin.trade.filter.afterSalesType", "After-sales type")}>
                 <Input
+                  aria-label={t("admin.trade.filter.afterSalesType", "After-sales type")}
+                  className="h-9 shadow-none"
                   placeholder={t("admin.trade.filter.afterSalesTypePlaceholder", "e.g. refund")}
                   value={draftType}
                   onChange={(event) => setDraftType(event.target.value)}
                 />
-              </div>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.orderId", "Order ID")}</span>
-              <div className="w-44">
-                <Input
-                  placeholder={t("admin.trade.filter.orderIdPlaceholder", "Order ID or order number")}
-                  value={draftOrderId}
-                  onChange={(event) => setDraftOrderId(event.target.value)}
-                />
-              </div>
-            </label>
-          </FilterBarSection>
-          <FilterBarActions>
-            <Button aria-label={t("admin.trade.list.export", "Export")} disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
-              <Download aria-hidden="true" className="h-4 w-4" />
-            </Button>
-            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
-              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </Button>
-            <Button disabled={loading} type="button" variant="outline" onClick={resetFilters}>
-              <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.reset", "Reset")}
-            </Button>
-            <Button disabled={loading} type="submit">
-              <Search aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.search", "Search")}
-            </Button>
-          </FilterBarActions>
-        </FilterBar>
+              </AdminFilterField>
+            </AdminFilterGrid>
+          )}
+          advancedCount={Number(Boolean(typeFilter))}
+          loading={loading}
+          onReset={resetFilters}
+        >
+          <TradeStatusSelect
+            ariaLabel={t("admin.trade.filter.status", "Status")}
+            className="w-full sm:w-40"
+            options={AFTER_SALES_STATUS_OPTIONS}
+            placeholder={t("admin.trade.filter.statusAll", "All statuses")}
+            value={draftStatus}
+            onChange={setDraftStatus}
+          />
+          <div className="w-full sm:w-64">
+            <Input
+              aria-label={t("admin.trade.filter.orderId", "Order ID")}
+              className="h-9 shadow-none"
+              placeholder={t("admin.trade.filter.orderIdPlaceholder", "Order ID or order number")}
+              value={draftOrderId}
+              onChange={(event) => setDraftOrderId(event.target.value)}
+            />
+          </div>
+        </TradeFilterPanel>
       </form>
 
       {listError ? <StatusNotice tone="danger">{listError}</StatusNotice> : null}
@@ -379,12 +383,8 @@ function AfterSalesPageInner({
         emptyTitle={t("admin.trade.list.emptyTitle", "No records")}
         footer={<TradeListPagination
           loading={loading}
-          onFirst={() => setPage(1)}
           onJump={(next) => setPage(next)}
-          onLast={() => setPage(totalPages)}
-          onNext={() => setPage((value) => value + 1)}
           onPageSizeChange={changePageSize}
-          onPrev={() => setPage((value) => value - 1)}
           page={page}
           pageSize={pageSize}
           totalItems={totalItems}

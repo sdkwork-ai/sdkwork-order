@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { Undo2 } from "lucide-react";
 import { getSdkworkOrderBackendSdkClient } from "@sdkwork/order-pc-admin-core";
 import type { TradeAdminIntlProps } from "../i18n/intl";
 import {
@@ -31,6 +32,7 @@ export function SdkworkOrderRefundsPage({
     actionRetry: "admin.trade.refunds.action.retry",
     amount: "admin.trade.refunds.amount",
     createdAt: "admin.trade.refunds.createdAt",
+    description: "admin.trade.refunds.description",
     detailTitle: "admin.trade.refunds.detailTitle",
     no: "admin.trade.refunds.no",
     originalOrder: "admin.trade.refunds.originalOrder",
@@ -50,6 +52,7 @@ export function SdkworkOrderRefundsPage({
     <AccountValueRequestListPage
       canManage={canManage}
       copy={copy}
+      icon={<Undo2 aria-hidden="true" className="h-5 w-5" />}
       listKind="refunds"
       locale={locale}
       messages={messages}

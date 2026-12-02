@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createSdkworkIdempotencyParams } from "@sdkwork/order-service";
-import { Eye, PackagePlus, Pencil, RefreshCw, RotateCcw, Search , Download} from "lucide-react";
+import { Download, Eye, PackagePlus, Pencil, RefreshCw, Truck } from "lucide-react";
 import {
   TradeAdminIntlProvider,
   useTradeAdminI18n,
@@ -17,9 +17,6 @@ import {
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
-  FilterBar,
-  FilterBarActions,
-  FilterBarSection,
   Input,
   LoadingBlock,
   StatusNotice,
@@ -31,6 +28,11 @@ import {
   ModalHeader,
   ModalTitle,
 } from "@sdkwork/ui-pc-react";
+import {
+  AdminFilterField,
+  AdminFilterGrid,
+  AdminPageHeader,
+} from "@sdkwork/order-pc-admin-orders";
 import type {
   CreateShipmentPackageRequest,
   ShipmentPackageSummary,
@@ -50,6 +52,7 @@ import {
   readTradeUrlStatusFilter,
   formatTimestamp,
   resolveTradeStatusLabel,
+  TradeFilterPanel,
   TradeListPagination,
   TradeStatusBadge,
   TradeStatusSelect,
@@ -386,59 +389,60 @@ function ShipmentsPageInner({
   const activeFilterCount = Number(Boolean(statusFilter)) + Number(Boolean(orderIdFilter)) + Number(Boolean(fulfillmentIdFilter));
 
   return (
-    <div aria-label={t("admin.trade.shipments.title", "Shipment management")} className="flex min-h-0 flex-1 flex-col">
+    <div aria-label={t("admin.trade.shipments.title", "Shipment management")} className="flex min-h-0 flex-1 flex-col gap-3">
+      <AdminPageHeader
+        actions={(
+          <>
+            <Button aria-label={t("admin.trade.list.export", "Export")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
+              <Download aria-hidden="true" className="h-4 w-4" />
+            </Button>
+            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </Button>
+          </>
+        )}
+        description={t("admin.trade.shipments.description", "Track shipments and maintain package tracking numbers.")}
+        icon={<Truck aria-hidden="true" className="h-5 w-5" />}
+        meta={t("admin.trade.list.total", "{{total}} records", { total: totalItems.toLocaleString() })}
+        title={t("admin.trade.shipments.title", "Shipment management")}
+      />
       <form onSubmit={applyFilters}>
-        <FilterBar>
-          <FilterBarSection wrap={false}>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.filter.status", "Status")}</span>
-              <TradeStatusSelect
-                ariaLabel={t("admin.trade.filter.status", "Status")}
-                className="w-36"
-                options={SHIPMENT_STATUS_OPTIONS}
-                placeholder={t("admin.trade.filter.statusAll", "All statuses")}
-                value={draftStatus}
-                onChange={setDraftStatus}
-              />
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.shipments.orderId", "Order ID")}</span>
-              <div className="w-44">
+        <TradeFilterPanel
+          advanced={(
+            <AdminFilterGrid columns={4}>
+              <AdminFilterField label={t("admin.trade.shipments.fulfillmentId", "Fulfillment")}>
                 <Input
-                  placeholder={t("admin.trade.filter.orderIdPlaceholder", "Order ID or order number")}
-                  value={draftOrderId}
-                  onChange={(event) => setDraftOrderId(event.target.value)}
-                />
-              </div>
-            </label>
-            <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--sdk-color-text-secondary)]">
-              <span className="whitespace-nowrap">{t("admin.trade.shipments.fulfillmentId", "Fulfillment")}</span>
-              <div className="w-44">
-                <Input
+                  aria-label={t("admin.trade.shipments.fulfillmentId", "Fulfillment")}
+                  className="h-9 shadow-none"
                   placeholder={t("admin.trade.filter.fulfillmentIdPlaceholder", "Fulfillment ID")}
                   value={draftFulfillmentId}
                   onChange={(event) => setDraftFulfillmentId(event.target.value)}
                 />
-              </div>
-            </label>
-          </FilterBarSection>
-          <FilterBarActions>
-            <Button aria-label={t("admin.trade.list.export", "Export")} disabled={loading} size="icon" title={t("admin.trade.list.export", "Export")} type="button" variant="outline" onClick={handleExport}>
-              <Download aria-hidden="true" className="h-4 w-4" />
-            </Button>
-            <Button aria-label={t("admin.trade.list.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
-              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </Button>
-            <Button disabled={loading} type="button" variant="outline" onClick={resetFilters}>
-              <RotateCcw aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.reset", "Reset")}
-            </Button>
-            <Button disabled={loading} type="submit">
-              <Search aria-hidden="true" className="mr-2 h-4 w-4" />
-              {t("admin.trade.list.search", "Search")}
-            </Button>
-          </FilterBarActions>
-        </FilterBar>
+              </AdminFilterField>
+            </AdminFilterGrid>
+          )}
+          advancedCount={Number(Boolean(fulfillmentIdFilter))}
+          loading={loading}
+          onReset={resetFilters}
+        >
+          <TradeStatusSelect
+            ariaLabel={t("admin.trade.filter.status", "Status")}
+            className="w-full sm:w-40"
+            options={SHIPMENT_STATUS_OPTIONS}
+            placeholder={t("admin.trade.filter.statusAll", "All statuses")}
+            value={draftStatus}
+            onChange={setDraftStatus}
+          />
+          <div className="w-full sm:w-64">
+            <Input
+              aria-label={t("admin.trade.shipments.orderId", "Order ID")}
+              className="h-9 shadow-none"
+              placeholder={t("admin.trade.filter.orderIdPlaceholder", "Order ID or order number")}
+              value={draftOrderId}
+              onChange={(event) => setDraftOrderId(event.target.value)}
+            />
+          </div>
+        </TradeFilterPanel>
       </form>
 
       {listError ? <StatusNotice tone="danger">{listError}</StatusNotice> : null}
@@ -452,12 +456,8 @@ function ShipmentsPageInner({
         emptyTitle={t("admin.trade.list.emptyTitle", "No records")}
         footer={<TradeListPagination
           loading={loading}
-          onFirst={() => setPage(1)}
           onJump={(next) => setPage(next)}
-          onLast={() => setPage(totalPages)}
-          onNext={() => setPage((value) => value + 1)}
           onPageSizeChange={changePageSize}
-          onPrev={() => setPage((value) => value - 1)}
           page={page}
           pageSize={pageSize}
           totalItems={totalItems}

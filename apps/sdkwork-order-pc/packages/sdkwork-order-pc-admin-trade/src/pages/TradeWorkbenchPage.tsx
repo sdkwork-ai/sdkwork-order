@@ -4,6 +4,7 @@ import {
   Ban,
   ClipboardCheck,
   Coins,
+  LayoutDashboard,
   Layers,
   RefreshCw,
   ShoppingCart,
@@ -11,6 +12,7 @@ import {
   Undo2,
   WalletCards,
 } from "lucide-react";
+import { AdminPageHeader } from "@sdkwork/order-pc-admin-orders";
 import {
   TradeAdminIntlProvider,
   useTradeAdminI18n,
@@ -71,17 +73,20 @@ function PendingStatCard({
     <Link
       aria-label={label}
       href={href}
-      className="group flex items-start justify-between gap-3 rounded-xl border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] p-4 transition-colors hover:border-[var(--sdk-color-border-focus)]"
+      className="group flex flex-col gap-3 rounded-xl border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] p-4 transition-colors hover:border-[var(--sdk-color-border-focus)] hover:bg-[var(--sdk-color-surface-panel-muted)]"
     >
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-[var(--sdk-color-text-muted)]">{label}</p>
-        <p className="mt-2 text-3xl font-bold tabular-nums text-[var(--sdk-color-text-primary)]">
-          {count.toLocaleString()}
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 text-xs font-medium leading-5 text-[var(--sdk-color-text-muted)]">{label}</p>
+        <span
+          aria-hidden="true"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--sdk-color-brand-primary-soft)] text-[var(--sdk-color-brand-primary)] transition-colors group-hover:bg-[var(--sdk-color-brand-primary)] group-hover:text-[var(--sdk-color-text-inverse)]"
+        >
+          {icon}
+        </span>
       </div>
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--sdk-color-brand-primary-soft)] text-[var(--sdk-color-brand-primary)] transition-colors group-hover:bg-[var(--sdk-color-brand-primary)] group-hover:text-white">
-        {icon}
-      </div>
+      <p className="text-3xl font-bold tabular-nums text-[var(--sdk-color-text-primary)]">
+        {count.toLocaleString()}
+      </p>
     </Link>
   );
 }
@@ -127,19 +132,16 @@ function TradeWorkbenchPageInner({ service: injectedService }: { service?: Trade
 
   return (
     <div aria-label={t("admin.trade.workbench.title", "Trading Center Workbench")} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-lg font-bold text-[var(--sdk-color-text-primary)]">
-            {t("admin.trade.workbench.title", "Trading Center Workbench")}
-          </h2>
-          <p className="mt-0.5 text-sm text-[var(--sdk-color-text-muted)]">
-            {t("admin.trade.workbench.description", "Pending review, fulfillment, and fund operations across the order capability.")}
-          </p>
-        </div>
-        <Button aria-label={t("admin.trade.list.refresh", "Refresh")} disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
-          <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <AdminPageHeader
+        actions={(
+          <Button aria-label={t("admin.trade.list.refresh", "Refresh")} className="h-9 w-9" disabled={loading} size="icon" title={t("admin.trade.list.refresh", "Refresh")} type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+        )}
+        description={t("admin.trade.workbench.description", "Pending review, fulfillment, and fund operations across the order capability.")}
+        icon={<LayoutDashboard aria-hidden="true" className="h-5 w-5" />}
+        title={t("admin.trade.workbench.title", "Trading Center Workbench")}
+      />
 
       {error ? <StatusNotice tone="danger">{error}</StatusNotice> : null}
 
@@ -155,7 +157,7 @@ function TradeWorkbenchPageInner({ service: injectedService }: { service?: Trade
         <h3 className="text-sm font-semibold text-[var(--sdk-color-text-primary)]">
           {t("admin.trade.workbench.quickEntries", "Quick entries")}
         </h3>
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-8">
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {QUICK_ENTRIES.map((entry) => {
             const Icon = entry.icon;
             return (

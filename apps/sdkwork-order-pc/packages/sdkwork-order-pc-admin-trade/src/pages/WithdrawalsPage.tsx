@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { WalletCards } from "lucide-react";
 import { getSdkworkOrderBackendSdkClient } from "@sdkwork/order-pc-admin-core";
 import type { TradeAdminIntlProps } from "../i18n/intl";
 import {
@@ -31,6 +32,7 @@ export function SdkworkOrderWithdrawalsPage({
     actionRetry: "admin.trade.withdrawals.action.retry",
     amount: "admin.trade.withdrawals.amount",
     createdAt: "admin.trade.withdrawals.createdAt",
+    description: "admin.trade.withdrawals.description",
     detailTitle: "admin.trade.withdrawals.detailTitle",
     no: "admin.trade.withdrawals.no",
     originalOrder: "admin.trade.withdrawals.originalOrder",
@@ -50,6 +52,7 @@ export function SdkworkOrderWithdrawalsPage({
     <AccountValueRequestListPage
       canManage={canManage}
       copy={copy}
+      icon={<WalletCards aria-hidden="true" className="h-5 w-5" />}
       listKind="withdrawals"
       locale={locale}
       messages={messages}
