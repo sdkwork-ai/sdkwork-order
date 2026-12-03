@@ -11,7 +11,8 @@ use sdkwork_iam_web_adapter::{
     build_web_framework_builder, iam_web_request_context_resolver_from_env,
 };
 use sdkwork_web_bootstrap::{infra_public_path_prefixes, ApiModuleRegistry};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -44,7 +45,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(std::io::Error::other)?
         .into_hosted(framework)
         .router
-        .layer(TraceLayer::new_for_http());
+        // Probe/scrape paths (`/healthz`, `/readyz`, `/livez`, `/metrics`) are
+        // hit on short fixed intervals and must not reach the request log.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|_request: &axum::http::Request<_>| {
+                    tracing::span!(Level::INFO, "request")
+                })
+                .on_request(DefaultOnRequest::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO))
+                .on_failure(tower_http::trace::DefaultOnFailure::new().level(Level::ERROR)),
+        );
 
     let addr = std::env::var("ORDER_API_BIND").unwrap_or_else(|_| "0.0.0.0:18093".to_owned());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
