@@ -58,7 +58,8 @@ async fn seed_late_payment(pool: &PgPool, order_id: &str, amount: Option<i64>) {
             INSERT INTO commerce_order_amount_breakdown
                 (id, tenant_id, organization_id, order_id, allocation_type, original_amount,
                  discount_amount, payable_amount, currency_code, created_at)
-            VALUES ($1, $2, $3, $4, 'order_total', $5, '0', $5, 'CNY', NOW())
+            VALUES ($1, $2, $3, $4, 'order_total',
+                    CAST($5 AS NUMERIC), CAST(0 AS NUMERIC), CAST($5 AS NUMERIC), 'CNY', NOW())
             "#,
         )
         .bind(format!("{order_id}-amount"))
