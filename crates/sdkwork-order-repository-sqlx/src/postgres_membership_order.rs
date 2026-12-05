@@ -1,6 +1,7 @@
 use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_order_service::{
-    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, MAX_MEMBERSHIP_ORDER_QUANTITY,
+    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, OrderScene,
+    MAX_MEMBERSHIP_ORDER_QUANTITY,
 };
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -677,6 +678,10 @@ async fn insert_membership_order(
         "order_no": command.order_no,
         "order_type": "membership",
         "subject": "membership",
+        // `jsonb_populate_record` writes NULL for every absent key, which
+        // overrides the column default. `scene_code` is NOT NULL, so an absent
+        // key fails the insert outright; state the scene this order belongs to.
+        "scene_code": OrderScene::Membership.as_str(),
         "status": "pending_payment",
         "pay_status": "pending",
         "payment_status": "pending",
@@ -1025,6 +1030,22 @@ mod tests {
         assert!(source.contains("to_jsonb(oi) ->> 'item_title'"));
         assert!(source.contains("AND o.expired_at > $9::timestamptz"));
         assert!(source.contains("AND expired_at <= $6::timestamptz"));
+    }
+
+    #[test]
+    fn membership_order_payload_states_the_not_null_scene_code() {
+        // `jsonb_populate_record` writes NULL for every absent key, and that
+        // NULL overrides the column default. `commerce_order.scene_code` is
+        // NOT NULL, so omitting it failed every membership checkout with
+        // "null value in column \"scene_code\" ... violates not-null
+        // constraint" (HTTP 50001). The key must be stated explicitly and must
+        // name a canonical scene the order-centre filters can show.
+        let source = include_str!("postgres_membership_order.rs");
+        assert!(source.contains(r#""scene_code": OrderScene::Membership.as_str(),"#));
+        assert_eq!(
+            OrderScene::parse(OrderScene::Membership.as_str()),
+            Ok(OrderScene::Membership)
+        );
     }
 
     #[test]

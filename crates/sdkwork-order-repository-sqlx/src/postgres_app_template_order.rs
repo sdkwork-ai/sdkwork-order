@@ -16,7 +16,7 @@ use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_order_service::{
     app_template_order_status_label, AppTemplateOrderListQuery, AppTemplateOrderPage,
     AppTemplateOrderSummary, CreateAppTemplateOrderCommand, CreateAppTemplateOrderOutcome,
-    APP_TEMPLATE_ORDER_SUBJECT,
+    OrderScene, APP_TEMPLATE_ORDER_SUBJECT,
 };
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -618,6 +618,10 @@ async fn insert_order(
         "owner_user_id": command.owner_user_id,
         "order_no": command.order_no,
         "subject": APP_TEMPLATE_ORDER_SUBJECT,
+        // `jsonb_populate_record` writes NULL for every absent key, which
+        // overrides the column default. `scene_code` is NOT NULL, so an absent
+        // key fails the insert outright; state the scene this order belongs to.
+        "scene_code": OrderScene::Platform.as_str(),
         // A free listing has nothing to collect: it is created settled.
         "status": if is_free { "paid" } else { "pending_payment" },
         "payment_status": if is_free { "success" } else { "pending" },
@@ -1035,5 +1039,18 @@ mod tests {
         assert_eq!(normalize_organization_scope(None), "0");
         assert_eq!(normalize_organization_scope(Some("  ")), "0");
         assert_eq!(normalize_organization_scope(Some("12")), "12");
+    }
+
+    #[test]
+    fn app_template_order_payload_states_the_not_null_scene_code() {
+        // `jsonb_populate_record` writes NULL for every absent key, and that
+        // NULL overrides the column default. `commerce_order.scene_code` is
+        // NOT NULL, so omitting it fails the insert that creates the order.
+        let source = include_str!("postgres_app_template_order.rs");
+        assert!(source.contains(r#""scene_code": OrderScene::Platform.as_str(),"#));
+        assert_eq!(
+            OrderScene::parse(OrderScene::Platform.as_str()),
+            Ok(OrderScene::Platform)
+        );
     }
 }
