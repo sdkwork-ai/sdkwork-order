@@ -3,10 +3,16 @@
 //! A payment confirmed after its order reached a negative terminal state is
 //! money already collected. These tests pin the queue behaviour that keeps that
 //! money inside a reconciliation loop: claim, lease, release, and terminal
-//! resolution. Skipped unless `SDKWORK_DATABASE_TEST_POSTGRES_URL` is set.
+//! resolution.
+//!
+//! The pool is taken from the fail-closed helper, never the `_from_env`
+//! variant: that one converts a missing URL *and* a broken migration into
+//! `None`, so a test that returns early on `None` passes green while asserting
+//! nothing. A contract test that can silently assert nothing is worse than no
+//! test at all.
 
 use sdkwork_order_repository_sqlx::order_payment_settlement::LatePaymentDispositionTask;
-use sdkwork_order_repository_sqlx::order_points_recharge_e2e_postgres_pool_from_env;
+use sdkwork_order_repository_sqlx::order_points_recharge_e2e_postgres_pool_required_from_env;
 use sdkwork_order_repository_sqlx::PostgresCommerceOrderStore;
 use sqlx::PgPool;
 
@@ -116,9 +122,9 @@ fn task_for(order_id: &str) -> LatePaymentDispositionTask {
 
 #[tokio::test]
 async fn late_payment_is_queued_leased_once_and_resolved_with_evidence() {
-    let Some(pool) = order_points_recharge_e2e_postgres_pool_from_env().await else {
-        return;
-    };
+    let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
+        .await
+        .expect("PostgreSQL contract test database");
     let store = PostgresCommerceOrderStore::new(pool.clone());
     let order_id = "late-payment-contract-1";
     seed_late_payment(&pool, order_id, Some(9900)).await;
@@ -185,9 +191,9 @@ async fn late_payment_is_queued_leased_once_and_resolved_with_evidence() {
 
 #[tokio::test]
 async fn late_payment_without_a_captured_total_is_queued_as_unresolved() {
-    let Some(pool) = order_points_recharge_e2e_postgres_pool_from_env().await else {
-        return;
-    };
+    let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
+        .await
+        .expect("PostgreSQL contract test database");
     let store = PostgresCommerceOrderStore::new(pool.clone());
     let order_id = "late-payment-contract-unresolved";
     seed_late_payment(&pool, order_id, None).await;

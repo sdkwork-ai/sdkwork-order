@@ -34,6 +34,7 @@ mod membership_order_postgres_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use test_postgres_pool::order_points_recharge_e2e_postgres_pool_from_env;
+pub use test_postgres_pool::order_points_recharge_e2e_postgres_pool_required_from_env;
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_postgres_pool;
