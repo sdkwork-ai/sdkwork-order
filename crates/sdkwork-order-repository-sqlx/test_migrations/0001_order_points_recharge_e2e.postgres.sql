@@ -47,9 +47,19 @@ ALTER TABLE commerce_order
     ADD COLUMN IF NOT EXISTS fulfillment_credit_request_no TEXT,
     ADD COLUMN IF NOT EXISTS fulfillment_credit_idempotency_key TEXT,
     ADD COLUMN IF NOT EXISTS fulfillment_recovery_fencing_key TEXT,
-    ADD COLUMN IF NOT EXISTS scene_code TEXT,
-    ADD COLUMN IF NOT EXISTS tags TEXT,
+    ADD COLUMN IF NOT EXISTS scene_code TEXT NOT NULL DEFAULT 'default',
+    ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb,
     ADD COLUMN IF NOT EXISTS remark TEXT;
+
+-- Mirror production: `tags` must be a JSON array, not an arbitrary TEXT value.
+-- The fixture previously declared `scene_code`/`tags` nullable, so inserts that
+-- omitted them passed here and failed only in production.
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_tags_json;
+
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_tags_json
+    CHECK (jsonb_typeof(tags) = 'array');
 
 CREATE INDEX IF NOT EXISTS idx_order_stale_account_value_credit
     ON commerce_order (updated_at, id)
