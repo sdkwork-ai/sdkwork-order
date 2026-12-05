@@ -205,6 +205,7 @@ async fn run_compensation_pass(
     }
     recover_account_value_credit_intents(&recharge, account_value_ledger_port.as_ref()).await?;
     run_promotion_discount_retries(&orders, promotion_discount_port.as_ref()).await?;
+    sweep_late_payment_dispositions(&orders).await?;
     tracing::info!(
         target = "order.payment_compensation",
         claimed_payment_attempts = summary.claimed_payment_attempts,
@@ -334,6 +335,71 @@ async fn run_promotion_discount_retries(
                     format!("failed to complete promotion settlement retry: {error:?}")
                 })?;
         }
+    }
+    Ok(())
+}
+
+/// Escalates late payments that no automatic path can settle.
+///
+/// A late payment is money collected on an order that already reached a
+/// negative terminal state. The order keeps that status and fulfillment stays
+/// suppressed, so the only correct outcomes are a refund or an explicit
+/// fulfillment decision by an operator. Neither is safe to automate here:
+/// issuing a refund is a provider money movement owned by the refund service,
+/// and reversing a negative terminal order into fulfillment would overturn the
+/// inventory and entitlement decisions already made.
+///
+/// What this sweep guarantees is that such a row can never sit unnoticed. It
+/// claims each disposition under a lease (so a crashed pass cannot strand it)
+/// and always writes back: progress is recorded, and once the attempt budget is
+/// spent the row is parked as `abandoned` with the reason preserved. Every pass
+/// logs at `error` level, because every late payment is a reconciliation
+/// incident operations must acknowledge.
+async fn sweep_late_payment_dispositions(
+    orders: &PostgresCommerceOrderStore,
+) -> Result<(), String> {
+    const MAX_ATTEMPTS: i32 = 12;
+    let now = sdkwork_utils_rust::datetime::now();
+    let lease_until = sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() + 600);
+    let tasks = orders
+        .claim_late_payment_dispositions(
+            &sdkwork_utils_rust::datetime::format_datetime(now, None),
+            &lease_until,
+            100,
+        )
+        .await
+        .map_err(|error| format!("failed to claim late payment dispositions: {error:?}"))?;
+    for task in tasks {
+        let exhausted = task.attempts >= MAX_ATTEMPTS;
+        // Bounded exponential backoff keeps a persistently failing row out of a
+        // hot loop while still re-surfacing it within the hour.
+        let delay = 300_i64
+            .saturating_mul(1_i64 << task.attempts.clamp(0, 6))
+            .min(3600);
+        let reason = if task.collected_amount.is_none() {
+            "late payment collected amount is unresolved; reconcile the payment attempt"
+        } else {
+            "late payment requires an operator refund or fulfillment decision"
+        };
+        orders
+            .release_late_payment_disposition(
+                &task,
+                &sdkwork_utils_rust::datetime::format_unix_timestamp(now.timestamp() + delay),
+                reason,
+                exhausted,
+            )
+            .await
+            .map_err(|error| format!("failed to release late payment disposition: {error:?}"))?;
+        tracing::error!(
+            target = "order.payment_compensation",
+            order_id = %task.order_id,
+            tenant_id = %task.tenant_id,
+            order_status = %task.order_status,
+            collected_amount = ?task.collected_amount,
+            attempts = task.attempts,
+            exhausted,
+            "late payment collected on a terminal order needs reconciliation"
+        );
     }
     Ok(())
 }

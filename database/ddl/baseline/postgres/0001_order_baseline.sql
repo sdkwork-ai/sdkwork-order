@@ -3095,7 +3095,9 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS commerce_order_event (
     id TEXT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
-    organization_id TEXT,
+    -- Organization scope is the platform sentinel when absent (DATABASE_SPEC
+    -- DB089); migration 0026 applied exactly this shape to deployed databases.
+    organization_id TEXT NOT NULL DEFAULT '0',
     event_no TEXT NOT NULL,
     order_id TEXT NOT NULL,
     event_type TEXT NOT NULL,

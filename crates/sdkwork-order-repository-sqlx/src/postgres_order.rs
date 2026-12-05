@@ -1148,7 +1148,11 @@ impl PostgresCommerceOrderStore {
               AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
               AND owner_user_id = CAST($5 AS TEXT)
               AND id = CAST($6 AS TEXT)
-              AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid')
+              -- `pending_inventory` is only waiting for its inventory
+              -- reservation to report back. When that never happens the buyer
+              -- must still be able to abandon the order instead of holding an
+              -- order they can neither pay for nor cancel.
+              AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid', 'pending_inventory')
             "#,
         )
         .bind(&now)

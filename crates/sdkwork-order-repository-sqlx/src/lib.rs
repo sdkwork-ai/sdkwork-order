@@ -38,6 +38,7 @@ pub use test_postgres_pool::order_points_recharge_e2e_postgres_pool_from_env;
 #[cfg(any(test, feature = "test-support"))]
 mod test_postgres_pool;
 
+pub use order_payment_settlement::LatePaymentDispositionTask;
 pub use order_settlement_context::OrderPaymentSettlementContext;
 pub use postgres_app_template_order::PostgresCommerceAppTemplateOrderStore;
 pub use postgres_cart::PostgresCartStore;

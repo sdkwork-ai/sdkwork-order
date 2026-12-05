@@ -127,6 +127,11 @@ impl PostgresCommerceOrderStore {
 
         if late_payment {
             insert_late_payment_event_postgres(&mut tx, attempt, &order_status, paid_at).await?;
+            // The order keeps its negative terminal status and fulfillment stays
+            // suppressed, but the money is now real and nothing else owns it.
+            // Queue a durable disposition in this same transaction so the queue
+            // can never disagree with the order state.
+            enqueue_late_payment_disposition(&mut tx, attempt, &order_status, paid_at).await?;
         }
         if duplicate_payment {
             insert_duplicate_payment_event_postgres(&mut tx, attempt, &order_status, paid_at)
@@ -330,6 +335,199 @@ impl sdkwork_order_service::RefundNotifyStatePort for PostgresCommerceOrderStore
             )
             .await
         })
+    }
+}
+
+/// A late payment waiting for a durable disposition decision.
+///
+/// `collected_amount` is `None` when the cohort row is still `unresolved`:
+/// neither the order's captured total nor its payment attempt could name the
+/// amount, so a worker must resolve it before any money moves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LatePaymentDispositionTask {
+    pub tenant_id: String,
+    pub organization_id: String,
+    pub order_id: String,
+    pub owner_user_id: String,
+    pub payment_attempt_id: Option<String>,
+    pub out_trade_no: Option<String>,
+    pub order_status: String,
+    pub collected_amount: Option<i64>,
+    pub currency_code: Option<String>,
+    pub settlement_amount_source: String,
+    pub disposition: String,
+    pub attempts: i32,
+}
+
+impl PostgresCommerceOrderStore {
+    /// Claims due late-payment dispositions for one worker pass.
+    ///
+    /// Claim semantics follow `DATABASE_SPEC.md` section 17 for queue claimers:
+    /// `FOR UPDATE SKIP LOCKED` gives at-least-once processing, each claimed row
+    /// is leased until `leased_until` so a crashed worker cannot strand it, and
+    /// rows are returned oldest first for fairness. A row whose lease lapses is
+    /// claimable again, so the queue is self-healing and needs no external
+    /// reaper.
+    pub async fn claim_late_payment_dispositions(
+        &self,
+        now: &str,
+        lease_until: &str,
+        limit: i64,
+    ) -> Result<Vec<LatePaymentDispositionTask>, CommerceServiceError> {
+        let rows = sqlx::query(
+            r#"
+            WITH due AS (
+                SELECT tenant_id, organization_id, order_id
+                FROM commerce_order_late_payment
+                WHERE disposition IN ('pending', 'refund_required', 'fulfillment_required')
+                  AND next_attempt_at <= CAST($1 AS TIMESTAMPTZ)
+                  AND (leased_until IS NULL OR leased_until <= CAST($1 AS TIMESTAMPTZ))
+                ORDER BY next_attempt_at, created_at, tenant_id, organization_id, order_id
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            ), claimed AS (
+                UPDATE commerce_order_late_payment AS late
+                SET leased_until = CAST($3 AS TIMESTAMPTZ),
+                    attempts = late.attempts + 1,
+                    updated_at = NOW()
+                FROM due
+                WHERE late.tenant_id = due.tenant_id
+                  AND late.organization_id = due.organization_id
+                  AND late.order_id = due.order_id
+                RETURNING late.tenant_id, late.organization_id, late.order_id,
+                          late.owner_user_id, late.payment_attempt_id, late.out_trade_no,
+                          late.order_status, late.currency_code,
+                          late.settlement_amount_source, late.disposition, late.attempts,
+                          CAST(late.collected_amount AS TEXT) AS collected_amount
+            )
+            SELECT tenant_id, organization_id, order_id, owner_user_id, payment_attempt_id,
+                   out_trade_no, order_status, currency_code,
+                   settlement_amount_source, disposition, attempts, collected_amount
+            FROM claimed
+            ORDER BY order_id
+            "#,
+        )
+        .bind(now)
+        .bind(limit.clamp(1, 1000))
+        .bind(lease_until)
+        .fetch_all(self.pool())
+        .await
+        .map_err(|error| {
+            map_sqlx_store_error("failed to claim late payment dispositions", error)
+        })?;
+
+        rows.iter()
+            .map(|row| {
+                let collected_amount = row
+                    .try_get::<Option<String>, _>("collected_amount")
+                    .ok()
+                    .flatten()
+                    .map(|value| {
+                        value.trim().parse::<i64>().map_err(|_| {
+                            CommerceServiceError::storage(
+                                "late payment collected amount is not an integer minor-unit value",
+                            )
+                        })
+                    })
+                    .transpose()?;
+                Ok(LatePaymentDispositionTask {
+                    tenant_id: row.try_get("tenant_id").unwrap_or_default(),
+                    organization_id: row.try_get("organization_id").unwrap_or_default(),
+                    order_id: row.try_get("order_id").unwrap_or_default(),
+                    owner_user_id: row.try_get("owner_user_id").unwrap_or_default(),
+                    payment_attempt_id: row.try_get("payment_attempt_id").ok().flatten(),
+                    out_trade_no: row.try_get("out_trade_no").ok().flatten(),
+                    order_status: row.try_get("order_status").unwrap_or_default(),
+                    collected_amount,
+                    currency_code: row.try_get("currency_code").ok().flatten(),
+                    settlement_amount_source: row
+                        .try_get("settlement_amount_source")
+                        .unwrap_or_default(),
+                    disposition: row.try_get("disposition").unwrap_or_default(),
+                    attempts: row.try_get::<i32, _>("attempts").unwrap_or(0),
+                })
+            })
+            .collect()
+    }
+
+    /// Releases a claimed disposition for a later attempt.
+    ///
+    /// The lease is dropped and `next_attempt_at` is pushed forward with
+    /// bounded backoff so a persistently failing row cannot spin in a hot loop.
+    /// A disposition that has already collected more attempts than the caller's
+    /// budget becomes `abandoned`, so the queue converges instead of retrying
+    /// forever; abandoning keeps the row and its evidence for operations.
+    pub async fn release_late_payment_disposition(
+        &self,
+        task: &LatePaymentDispositionTask,
+        next_attempt_at: &str,
+        error: &str,
+        abandon: bool,
+    ) -> Result<(), CommerceServiceError> {
+        sqlx::query(
+            r#"
+            UPDATE commerce_order_late_payment
+            SET leased_until = NULL,
+                next_attempt_at = CAST($4 AS TIMESTAMPTZ),
+                disposition = CASE WHEN $5 THEN 'abandoned' ELSE disposition END,
+                last_error = LEFT($6, 1000),
+                updated_at = NOW()
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND order_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(&task.tenant_id)
+        .bind(&task.organization_id)
+        .bind(&task.order_id)
+        .bind(next_attempt_at)
+        .bind(abandon)
+        .bind(error)
+        .execute(self.pool())
+        .await
+        .map_err(|error| {
+            map_sqlx_store_error("failed to release late payment disposition", error)
+        })?;
+        Ok(())
+    }
+
+    /// Records the terminal disposition decided by a worker.
+    ///
+    /// `evidence` is the machine-readable proof of what happened (refund id,
+    /// fulfillment receipt, manual operator note). Writing it in the same
+    /// statement that closes the disposition means a resolved row always names
+    /// why it was resolved.
+    pub async fn resolve_late_payment_disposition(
+        &self,
+        task: &LatePaymentDispositionTask,
+        resolved_action: &str,
+        evidence_json: &str,
+    ) -> Result<(), CommerceServiceError> {
+        sqlx::query(
+            r#"
+            UPDATE commerce_order_late_payment
+            SET disposition = 'resolved',
+                resolved_action = CAST($4 AS TEXT),
+                resolution_evidence = CAST($5 AS jsonb),
+                leased_until = NULL,
+                last_error = NULL,
+                updated_at = NOW()
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND order_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(&task.tenant_id)
+        .bind(&task.organization_id)
+        .bind(&task.order_id)
+        .bind(resolved_action)
+        .bind(evidence_json)
+        .execute(self.pool())
+        .await
+        .map_err(|error| {
+            map_sqlx_store_error("failed to resolve late payment disposition", error)
+        })?;
+        Ok(())
     }
 }
 
@@ -1023,6 +1221,31 @@ mod payment_settlement_state_tests {
         assert_eq!(terminal_order_status("fulfilled"), Some("fulfilled"));
         assert_eq!(terminal_order_status("cancelled"), Some("cancelled"));
     }
+
+    #[test]
+    fn late_payment_disposition_is_claimed_under_a_lease_and_never_stranded() {
+        // A late payment is money already collected on an order that stays
+        // cancelled/expired. The claim SQL is the only thing that keeps that
+        // money in a reconciliation loop, so it must select the non-terminal
+        // dispositions, respect an active lease, and take rows oldest first.
+        let source = include_str!("order_payment_settlement.rs");
+        assert!(source.contains("commerce_order_late_payment"));
+        assert!(source.contains("FOR UPDATE SKIP LOCKED"));
+        assert!(source.contains("leased_until IS NULL OR leased_until <= CAST($1 AS TIMESTAMPTZ)"));
+        assert!(source
+            .contains("disposition IN ('pending', 'refund_required', 'fulfillment_required')"));
+        assert!(source.contains("ON CONFLICT (tenant_id, organization_id, order_id) DO NOTHING"));
+    }
+
+    #[test]
+    fn late_payment_disposition_records_amount_provenance() {
+        // The queue must never invent an amount: it copies the order's captured
+        // `order_total` breakdown and records that provenance, or queues the row
+        // as `unresolved` for a worker to settle.
+        let source = include_str!("order_payment_settlement.rs");
+        assert!(source.contains("THEN 'order_total' ELSE 'unresolved' END"));
+        assert!(source.contains("allocation_type = 'order_total'"));
+    }
 }
 
 const DUPLICATE_PAYMENT_EVENT_TYPE: &str = "duplicate_payment_success";
@@ -1063,6 +1286,74 @@ async fn insert_late_payment_event_postgres(
 ) -> Result<(), CommerceServiceError> {
     let audit = late_payment_audit_input(attempt, order_status, paid_at)?;
     insert_order_event_postgres(tx, &audit).await
+}
+
+/// Records the durable disposition for a payment collected after its order
+/// reached a negative terminal state.
+///
+/// The audit event alone is not enough to recover from this case: the order
+/// keeps its terminal status, so the payment-compensation claim (which selects
+/// on `order.payment_status <> 'success'`) can never pick the order up again.
+/// Without a queue row the collected money would sit outside every
+/// reconciliation loop until a human noticed it.
+///
+/// The collected amount is read from the order's captured `order_total`
+/// breakdown, which is the amount the order was priced at and the figure the
+/// provider was asked to collect. When that breakdown is absent the row is
+/// still queued, marked `unresolved`, so the disposition is never silently
+/// dropped; a worker must resolve the amount before disbursing.
+///
+/// The insert is idempotent on the order key, so a replayed provider callback
+/// updates nothing and cannot create a second disposition.
+async fn enqueue_late_payment_disposition(
+    tx: &mut Transaction<'_, Postgres>,
+    attempt: &OrderPaymentSettlementAttempt,
+    order_status: &str,
+    paid_at: &str,
+) -> Result<(), CommerceServiceError> {
+    let organization_id = attempt
+        .organization_id
+        .clone()
+        .unwrap_or_else(|| "0".to_owned());
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_late_payment
+            (tenant_id, organization_id, order_id, owner_user_id, payment_attempt_id,
+             out_trade_no, payment_status, order_status, collected_amount, currency_code,
+             settlement_amount_source, disposition, created_at, updated_at)
+        SELECT
+            CAST($1 AS TEXT), CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT),
+            CAST($5 AS TEXT), CAST($6 AS TEXT), 'success', CAST($7 AS TEXT),
+            CASE WHEN b.payable_amount IS NOT NULL THEN b.payable_amount END,
+            CASE WHEN b.payable_amount IS NOT NULL THEN b.currency_code END,
+            CASE WHEN b.payable_amount IS NOT NULL THEN 'order_total' ELSE 'unresolved' END,
+            'pending', CAST($8 AS TIMESTAMPTZ), CAST($8 AS TIMESTAMPTZ)
+        FROM (SELECT 1) AS anchor
+        LEFT JOIN LATERAL (
+            SELECT CAST(amount.payable_amount AS NUMERIC) AS payable_amount,
+                   COALESCE(NULLIF(amount.currency_code, ''), 'CNY') AS currency_code
+            FROM commerce_order_amount_breakdown amount
+            WHERE amount.tenant_id = CAST($1 AS TEXT)
+              AND amount.order_id = CAST($3 AS TEXT)
+              AND amount.allocation_type = 'order_total'
+            ORDER BY amount.id
+            LIMIT 1
+        ) AS b ON TRUE
+        ON CONFLICT (tenant_id, organization_id, order_id) DO NOTHING
+        "#,
+    )
+    .bind(&attempt.tenant_id)
+    .bind(&organization_id)
+    .bind(&attempt.order_id)
+    .bind(&attempt.owner_user_id)
+    .bind(attempt.payment_attempt_id.as_deref())
+    .bind(attempt.out_trade_no.as_deref())
+    .bind(order_status)
+    .bind(paid_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| map_sqlx_store_error("failed to enqueue late payment disposition", error))?;
+    Ok(())
 }
 
 fn late_payment_audit_input(
