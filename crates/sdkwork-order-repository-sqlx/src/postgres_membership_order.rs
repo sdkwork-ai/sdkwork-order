@@ -682,6 +682,11 @@ async fn insert_membership_order(
         // overrides the column default. `scene_code` is NOT NULL, so an absent
         // key fails the insert outright; state the scene this order belongs to.
         "scene_code": OrderScene::Membership.as_str(),
+        // Same contract for `tags`, which is NOT NULL with a JSONB array check
+        // constraint. The value must be a real JSON array: binding the string
+        // "[]" would populate the column with a JSON *string* and trip
+        // `ck_commerce_order_tags_json`.
+        "tags": Vec::<String>::new(),
         "status": "pending_payment",
         "pay_status": "pending",
         "payment_status": "pending",
@@ -1033,15 +1038,17 @@ mod tests {
     }
 
     #[test]
-    fn membership_order_payload_states_the_not_null_scene_code() {
+    fn membership_order_payload_states_every_not_null_column_added_by_migrations() {
         // `jsonb_populate_record` writes NULL for every absent key, and that
-        // NULL overrides the column default. `commerce_order.scene_code` is
-        // NOT NULL, so omitting it failed every membership checkout with
+        // NULL overrides the column default. So every NOT NULL column whose
+        // default was added by a migration must be named explicitly in the
+        // payload. Omitting `scene_code` failed every membership checkout with
         // "null value in column \"scene_code\" ... violates not-null
-        // constraint" (HTTP 50001). The key must be stated explicitly and must
-        // name a canonical scene the order-centre filters can show.
+        // constraint" (HTTP 50001); `tags` is the same trap one column over.
         let source = include_str!("postgres_membership_order.rs");
         assert!(source.contains(r#""scene_code": OrderScene::Membership.as_str(),"#));
+        assert!(source.contains(r#""tags": Vec::<String>::new(),"#));
+        // The stated scene must be canonical and reachable from the filters.
         assert_eq!(
             OrderScene::parse(OrderScene::Membership.as_str()),
             Ok(OrderScene::Membership)

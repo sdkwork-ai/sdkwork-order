@@ -622,6 +622,11 @@ async fn insert_order(
         // overrides the column default. `scene_code` is NOT NULL, so an absent
         // key fails the insert outright; state the scene this order belongs to.
         "scene_code": OrderScene::Platform.as_str(),
+        // Same contract for `tags`, which is NOT NULL with a JSONB array check
+        // constraint. The value must be a real JSON array: binding the string
+        // "[]" would populate the column with a JSON *string* and trip
+        // `ck_commerce_order_tags_json`.
+        "tags": Vec::<String>::new(),
         // A free listing has nothing to collect: it is created settled.
         "status": if is_free { "paid" } else { "pending_payment" },
         "payment_status": if is_free { "success" } else { "pending" },
@@ -1042,12 +1047,14 @@ mod tests {
     }
 
     #[test]
-    fn app_template_order_payload_states_the_not_null_scene_code() {
+    fn app_template_order_payload_states_every_not_null_column_added_by_migrations() {
         // `jsonb_populate_record` writes NULL for every absent key, and that
-        // NULL overrides the column default. `commerce_order.scene_code` is
-        // NOT NULL, so omitting it fails the insert that creates the order.
+        // NULL overrides the column default. So every NOT NULL column whose
+        // default was added by a migration must be named explicitly in the
+        // payload, or the insert that creates the order fails.
         let source = include_str!("postgres_app_template_order.rs");
         assert!(source.contains(r#""scene_code": OrderScene::Platform.as_str(),"#));
+        assert!(source.contains(r#""tags": Vec::<String>::new(),"#));
         assert_eq!(
             OrderScene::parse(OrderScene::Platform.as_str()),
             Ok(OrderScene::Platform)
