@@ -1687,4 +1687,49 @@ mod tests {
 
         assert_eq!(statistics.total_amount.as_str(), "0");
     }
+
+    #[test]
+    fn status_columns_are_bounded_by_the_lifecycle_enum() {
+        // `status` is free-form TEXT in the baseline, and the expiry sweep and
+        // the cancellation guard each match an explicit list. A status outside
+        // every list can be neither expired nor cancelled, so an order carrying
+        // it hangs forever. Migration 0034 bounds the column so an unknown
+        // value is rejected at write time instead of becoming an invisible
+        // stuck order.
+        let migration = include_str!(
+            "../../../database/migrations/postgres/0034_order_status_enum_constraints.up.sql"
+        );
+        for constraint in [
+            "ck_commerce_order_status",
+            "ck_commerce_order_payment_status",
+            "ck_commerce_order_fulfillment_status",
+            "ck_commerce_order_refund_status",
+        ] {
+            assert!(
+                migration.contains(&format!("ADD CONSTRAINT {constraint}")),
+                "{constraint} must bound the column"
+            );
+            assert!(
+                migration.contains(&format!("VALIDATE CONSTRAINT {constraint}")),
+                "{constraint} must be validated, not left NOT VALID"
+            );
+        }
+        // The states this repository writes must all be inside the bound set.
+        for status in [
+            "pending_inventory",
+            "inventory_failed",
+            "inventory_reserved",
+            "pending_payment",
+            "paid",
+            "completed",
+            "cancelled",
+            "closed",
+            "expired",
+        ] {
+            assert!(
+                migration.contains(&format!("'{status}'")),
+                "{status} must be allowed"
+            );
+        }
+    }
 }
