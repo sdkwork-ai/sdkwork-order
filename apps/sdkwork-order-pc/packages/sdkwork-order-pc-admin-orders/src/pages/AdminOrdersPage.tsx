@@ -89,6 +89,15 @@ const REFUND_REASON_OPTIONS = [
   { labelKey: "admin.orders.refund.quick.system_error", value: "system_error" },
 ];
 
+const REFUND_TARGET_OPTIONS = [
+  { labelKey: "admin.orders.refund.target.cash", value: "cash" },
+  { labelKey: "admin.orders.refund.target.token_bank", value: "token_bank" },
+  { labelKey: "admin.orders.refund.target.points", value: "points" },
+  { labelKey: "admin.orders.refund.target.subscription", value: "subscription" },
+] as const;
+
+type RefundTargetAsset = (typeof REFUND_TARGET_OPTIONS)[number]["value"];
+
 const QUICK_MUTATION_REASONS: Record<"cancel" | "close", { labelKey: string; value: string }[]> = {
   cancel: [
     { labelKey: "admin.orders.mutation.quick.user_request", value: "user_request" },
@@ -296,6 +305,7 @@ function AdminOrdersPageInner({
   const [refundTarget, setRefundTarget] = useState<{ orderId: string; orderLabel: string; paidAmount?: string } | null>(null);
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [refundTargetAsset, setRefundTargetAsset] = useState<RefundTargetAsset | "">("");
   const [refundDetail, setRefundDetail] = useState("");
   // One idempotency key per refund intent: reused across retries of the same
   // submission so a double click can never create two refund requests.
@@ -505,12 +515,13 @@ function AdminOrdersPageInner({
     setRefundTarget(target);
     setRefundAmount(target.paidAmount ?? "");
     setRefundReason("");
+    setRefundTargetAsset("");
     setRefundDetail("");
     setRefundIdempotencyKey(uuid());
   };
 
   async function submitRefund() {
-    if (!refundTarget) return;
+    if (!refundTarget || !refundTargetAsset) return;
     const target = refundTarget;
     setBusyId(target.orderId);
     setMessage(null);
@@ -520,6 +531,7 @@ function AdminOrdersPageInner({
         target.orderId,
         {
           amount: refundAmount,
+          targetAsset: refundTargetAsset,
           ...(refundReason ? { reasonCode: refundReason } : {}),
           ...(refundDetail.trim() ? { reasonMessage: refundDetail.trim() } : {}),
         },
@@ -529,6 +541,7 @@ function AdminOrdersPageInner({
       setRefundTarget(null);
       setRefundAmount("");
       setRefundReason("");
+      setRefundTargetAsset("");
       setRefundDetail("");
       setRefundIdempotencyKey("");
       setRefreshKey((current) => current + 1);
@@ -1472,6 +1485,30 @@ function AdminOrdersPageInner({
                   </p>
                 </label>
                 <fieldset>
+                  <legend className="text-xs font-medium text-[var(--sdk-color-text-secondary)]">
+                    {t("admin.orders.refund.target", "Refund target")}
+                  </legend>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {REFUND_TARGET_OPTIONS.map((option) => (
+                      <button
+                        className={
+                          option.value === refundTargetAsset
+                            ? "rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-brand-primary)] bg-[var(--sdk-color-brand-primary-soft)] px-3 py-1.5 text-xs font-medium text-[var(--sdk-color-brand-primary)]"
+                            : "rounded-[var(--sdk-radius-field)] border border-[var(--sdk-color-border-default)] bg-[var(--sdk-color-surface-panel)] px-3 py-1.5 text-xs font-medium text-[var(--sdk-color-text-secondary)] transition-colors hover:border-[var(--sdk-color-border-focus)]"
+                        }
+                        key={option.value}
+                        type="button"
+                        onClick={() => setRefundTargetAsset(option.value)}
+                      >
+                        {t(option.labelKey, option.value)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-[var(--sdk-color-text-muted)]">
+                    {t("admin.orders.refund.targetHint", "Selects the reversal path; it must match the asset this order captured.")}
+                  </p>
+                </fieldset>
+                <fieldset>
                   <legend className="text-xs font-medium text-[var(--sdk-color-text-secondary)]">{t("admin.orders.refund.reason", "Refund reason")}</legend>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {REFUND_REASON_OPTIONS.map((option) => (
@@ -1503,7 +1540,7 @@ function AdminOrdersPageInner({
               <Button disabled={busyId !== null} type="button" variant="secondary" onClick={() => { setRefundTarget(null); setRefundIdempotencyKey(""); }}>
                 {t("admin.orders.detail.close", "Close")}
               </Button>
-              <Button disabled={busyId !== null} loading={busyId !== null} type="submit">
+              <Button disabled={busyId !== null || !refundTargetAsset} loading={busyId !== null} type="submit">
                 {t("admin.orders.refund.title", "Create refund")}
               </Button>
             </ModalFooter>

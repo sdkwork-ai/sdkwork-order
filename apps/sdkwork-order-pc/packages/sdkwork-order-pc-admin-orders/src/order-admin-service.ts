@@ -205,6 +205,7 @@ export function createOrderAdminService(
         orderId,
         {
           amount: input.amount.trim(),
+          targetAsset: input.targetAsset,
           ...(input.currencyCode ? { currencyCode: input.currencyCode } : {}),
           ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
           ...(input.reasonMessage ? { reasonMessage: input.reasonMessage } : {}),
