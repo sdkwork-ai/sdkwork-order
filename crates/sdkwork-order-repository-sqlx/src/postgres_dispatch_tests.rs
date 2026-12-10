@@ -24,9 +24,20 @@ const MIGRATION_0036: &str = include_str!("../../../database/migrations/postgres
 const TENANT: &str = "100001";
 
 async fn dispatch_pool() -> sqlx::PgPool {
-    let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
+    // Apply the shared e2e fixture first (its own advisory-locked bootstrap),
+    // then switch to a dedicated pool: the default 10-connection pool starves
+    // when eight dispatch tests (one spawning 20 concurrent grabs) run in
+    // parallel against the same database.
+    let _fixture_pool = order_points_recharge_e2e_postgres_pool_required_from_env()
         .await
         .expect("PostgreSQL contract test database");
+    let url = std::env::var("SDKWORK_DATABASE_TEST_POSTGRES_URL")
+        .expect("SDKWORK_DATABASE_TEST_POSTGRES_URL is required for PostgreSQL contract tests");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(50)
+        .connect(&url)
+        .await
+        .expect("connect dedicated dispatch test pool");
     // Parallel tests in this binary each bootstrap; serialize the DDL
     // application behind a session advisory lock so concurrent migration
     // application cannot deadlock on catalog locks.
@@ -369,6 +380,16 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     let no_cred = "dispatch-nocred-1";
     approve_worker(&repo, lawyer, &["company_registration"], &["310000"]).await;
     approve_worker(&repo, no_cred, &["company_registration"], &["310000"]).await;
+    // Shared test database: clear any active tasks a previous interrupted
+    // run left on this worker so capacity checks start from zero.
+    sqlx::query(
+        "DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND assigned_worker_id IN (SELECT id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND user_id = $2)",
+    )
+    .bind(TENANT)
+    .bind(lawyer)
+    .execute(&pool)
+    .await
+    .expect("clear lawyer's prior tasks");
 
     // Policy requiring a business credential for company_registration.
     repo.upsert_policy(
