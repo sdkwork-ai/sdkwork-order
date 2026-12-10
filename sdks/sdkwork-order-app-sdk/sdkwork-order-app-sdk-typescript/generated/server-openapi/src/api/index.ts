@@ -13,3 +13,7 @@ export { OrderAppTemplatesApi, createOrderAppTemplatesApi } from './order-app-te
 export { OrderDemandClaimsApi, createOrderDemandClaimsApi } from './order-demand-claims';
 export { OrderCashierApi, createOrderCashierApi } from './order-cashier';
 export { OrderCartApi, createOrderCartApi } from './order-cart';
+export { OrderDispatchTasksApi, createOrderDispatchTasksApi } from './order-dispatch-tasks';
+export { OrderDispatchHallApi, createOrderDispatchHallApi } from './order-dispatch-hall';
+export { OrderDispatchWorkersApi, createOrderDispatchWorkersApi } from './order-dispatch-workers';
+export { OrderDispatchEarningsApi, createOrderDispatchEarningsApi } from './order-dispatch-earnings';

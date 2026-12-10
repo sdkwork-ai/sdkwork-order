@@ -71,6 +71,10 @@ const client = new SdkworkAppClient({
 - `client.orderDemandClaims` - order_demand_claims API
 - `client.orderCashier` - order_cashier API
 - `client.orderCart` - order_cart API
+- `client.orderDispatchTasks` - order_dispatch_tasks API
+- `client.orderDispatchHall` - order_dispatch_hall API
+- `client.orderDispatchWorkers` - order_dispatch_workers API
+- `client.orderDispatchEarnings` - order_dispatch_earnings API
 
 ## Usage Examples
 
@@ -206,6 +210,37 @@ const result = await client.orderCashier.cashier.links.create(body);
 ```typescript
 // Current cart retrieve.
 const result = await client.orderCart.cart.current.retrieve();
+```
+
+### order_dispatch_tasks
+
+```typescript
+// Dispatch task tab counts
+const params = {
+  role: 'requester',
+};
+const result = await client.orderDispatchTasks.dispatchTasks.statistics.retrieve(params);
+```
+
+### order_dispatch_hall
+
+```typescript
+// Grab hall counts
+const result = await client.orderDispatchHall.dispatchHall.statistics.retrieve();
+```
+
+### order_dispatch_workers
+
+```typescript
+// Retrieve my worker profile
+const result = await client.orderDispatchWorkers.dispatchWorkers.me.retrieve();
+```
+
+### order_dispatch_earnings
+
+```typescript
+// List my dispatch earnings
+const result = await client.orderDispatchEarnings.dispatchEarnings.list();
 ```
 
 ## Error Handling

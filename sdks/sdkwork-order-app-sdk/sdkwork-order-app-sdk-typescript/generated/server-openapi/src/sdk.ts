@@ -15,6 +15,10 @@ import { OrderAppTemplatesApi, createOrderAppTemplatesApi } from './api/order-ap
 import { OrderDemandClaimsApi, createOrderDemandClaimsApi } from './api/order-demand-claims';
 import { OrderCashierApi, createOrderCashierApi } from './api/order-cashier';
 import { OrderCartApi, createOrderCartApi } from './api/order-cart';
+import { OrderDispatchTasksApi, createOrderDispatchTasksApi } from './api/order-dispatch-tasks';
+import { OrderDispatchHallApi, createOrderDispatchHallApi } from './api/order-dispatch-hall';
+import { OrderDispatchWorkersApi, createOrderDispatchWorkersApi } from './api/order-dispatch-workers';
+import { OrderDispatchEarningsApi, createOrderDispatchEarningsApi } from './api/order-dispatch-earnings';
 
 export class SdkworkAppClient {
   private httpClient: HttpClient;
@@ -32,6 +36,10 @@ export class SdkworkAppClient {
   public readonly orderDemandClaims: OrderDemandClaimsApi;
   public readonly orderCashier: OrderCashierApi;
   public readonly orderCart: OrderCartApi;
+  public readonly orderDispatchTasks: OrderDispatchTasksApi;
+  public readonly orderDispatchHall: OrderDispatchHallApi;
+  public readonly orderDispatchWorkers: OrderDispatchWorkersApi;
+  public readonly orderDispatchEarnings: OrderDispatchEarningsApi;
 
   constructor(config: SdkworkAppConfig) {
     this.httpClient = createHttpClient(config);
@@ -60,6 +68,14 @@ export class SdkworkAppClient {
     this.orderCashier = createOrderCashierApi(this.httpClient);
 
     this.orderCart = createOrderCartApi(this.httpClient);
+
+    this.orderDispatchTasks = createOrderDispatchTasksApi(this.httpClient);
+
+    this.orderDispatchHall = createOrderDispatchHallApi(this.httpClient);
+
+    this.orderDispatchWorkers = createOrderDispatchWorkersApi(this.httpClient);
+
+    this.orderDispatchEarnings = createOrderDispatchEarningsApi(this.httpClient);
   }
   setAuthToken(token: string): this {
     this.httpClient.setAuthToken(token);
