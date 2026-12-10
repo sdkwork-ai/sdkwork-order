@@ -9,6 +9,7 @@ import type {
   DispatchMaterialReviewCommand,
   DispatchOffer,
   DispatchStage,
+  DispatchStageRejectCommand,
   DispatchStageSubmitCommand,
   DispatchTask,
   DispatchTaskActionCommand,
@@ -47,8 +48,14 @@ export interface DispatchAppService {
   startTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
   deliverTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
   releaseTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
+  completeTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
+  reworkTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
+  cancelTask(taskId: string, body?: DispatchTaskActionCommand): Promise<DispatchTask>;
   listStages(taskId: string): Promise<DispatchStage[]>;
   submitStage(taskId: string, stageId: string, body: DispatchStageSubmitCommand): Promise<DispatchStage[]>;
+  confirmStage(taskId: string, stageId: string): Promise<DispatchStage[]>;
+  rejectStage(taskId: string, stageId: string, body: DispatchStageRejectCommand): Promise<DispatchStage[]>;
+  submitMaterial(taskId: string, materialId: string, attachmentUrls: string[]): Promise<DispatchMaterial[]>;
   listMaterials(taskId: string): Promise<DispatchMaterial[]>;
   reviewMaterial(taskId: string, materialId: string, body: DispatchMaterialReviewCommand): Promise<DispatchMaterial[]>;
   listHall(input: {
@@ -122,9 +129,20 @@ export function createDispatchAppService(
     startTask: (taskId, body) => action(() => tasks().start(taskId, body ?? {}, idem())),
     deliverTask: (taskId, body) => action(() => tasks().deliver(taskId, body ?? {}, idem())),
     releaseTask: (taskId, body) => action(() => tasks().release(taskId, body ?? {}, idem())),
+    completeTask: (taskId, body) => action(() => tasks().complete(taskId, body ?? {}, idem())),
+    reworkTask: (taskId, body) => action(() => tasks().rework(taskId, body ?? {}, idem())),
+    cancelTask: (taskId, body) => action(() => tasks().cancel(taskId, body ?? {}, idem())),
     listStages: (taskId) => arrayOf<DispatchStage>(() => tasks().stages.list(taskId)),
     submitStage: (taskId, stageId, body) =>
       arrayOf<DispatchStage>(() => tasks().stages.submit(taskId, stageId, body, idem())),
+    confirmStage: (taskId, stageId) =>
+      arrayOf<DispatchStage>(() => tasks().stages.confirm(taskId, stageId, {}, idem())),
+    rejectStage: (taskId, stageId, body) =>
+      arrayOf<DispatchStage>(() => tasks().stages.reject(taskId, stageId, body, idem())),
+    submitMaterial: (taskId, materialId, attachmentUrls) =>
+      arrayOf<DispatchMaterial>(() =>
+        tasks().materials.submit(taskId, materialId, { attachmentUrls }, idem()),
+      ),
     listMaterials: (taskId) => arrayOf<DispatchMaterial>(() => tasks().materials.list(taskId)),
     reviewMaterial: (taskId, materialId, body) =>
       arrayOf<DispatchMaterial>(() => tasks().materials.review(taskId, materialId, body, idem())),

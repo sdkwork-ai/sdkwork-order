@@ -11,7 +11,10 @@ import {
   SdkworkOrderWithdrawalsPage,
 } from "@sdkwork/order-pc-admin-trade";
 import { SdkworkOrderPage } from "@sdkwork/order-pc-order";
-import { SdkworkOrderPcDispatchPage } from "@sdkwork/order-pc-dispatch";
+import {
+  SdkworkOrderPcDispatchPage,
+  SdkworkOrderPcDispatchRequesterPage,
+} from "@sdkwork/order-pc-dispatch";
 import { SdkworkThemeProvider } from "@sdkwork/ui-pc-react";
 
 function resolveStandaloneSurface(): "app" | "backend-admin" {
@@ -107,6 +110,9 @@ export function OrderAppShell({
     if (!pathname.startsWith("/app/dispatch")) {
       return null;
     }
+    if (pathname.startsWith("/app/dispatch/requester")) {
+      return <SdkworkOrderPcDispatchRequesterPage />;
+    }
     return (
       <SdkworkOrderPcDispatchPage
         initialTab={pathname.startsWith("/app/dispatch/grab") ? "grab" : "accept"}
@@ -158,6 +164,7 @@ export function OrderAppShell({
             <a href="/app/order">买家订单</a>
             <a href="/app/dispatch">接单中心</a>
             <a href="/app/dispatch/grab">抢单中心</a>
+            <a href="/app/dispatch/requester">我的派单</a>
             <a href="/admin/orders">订单监管</a>
             <a href="/admin/trade/overview">交易中心</a>
             <a href="/admin/trade/after-sales">售后单</a>

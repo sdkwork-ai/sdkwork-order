@@ -25,4 +25,16 @@ export const sdkworkOrderPcDispatchRoutes = [
     title: "抢单中心",
     titleKey: "dispatch.routes.grab.title",
   },
+  {
+    auth: "required",
+    capability: "dispatch",
+    domain: "commerce",
+    id: "app.commerce.orders.dispatch.requester",
+    packageName: "@sdkwork/order-pc-dispatch",
+    path: "/app/dispatch/requester",
+    screen: "dispatch-requester",
+    surface: "app",
+    title: "我的派单",
+    titleKey: "dispatch.routes.requester.title",
+  },
 ] as const satisfies readonly SdkworkOrderPcRouteContribution[];

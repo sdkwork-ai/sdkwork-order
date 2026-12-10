@@ -252,7 +252,8 @@ export function SdkworkOrderPcDispatchPage({
           </button>{" "}
           <button type="button" onClick={() => void reload()} aria-label="刷新">
             <RefreshCw aria-hidden size={16} /> 刷新
-          </button>
+          </button>{" "}
+          <a href="/app/dispatch/requester">我的派单</a>
         </div>
       </header>
       {error ? (
