@@ -1341,3 +1341,11 @@ pub trait DispatchSupplyPort: Send + Sync {
 - 构建回归发现生产阻断缺陷并修复：H5 服务者页 JSX 三元嵌套多余分支导致 `build:dev`（tsconfig.app.json）失败（根 typecheck 未覆盖该包故漏检）；修复后 H5/PC `build:dev` 均 PASS。
 - 验证：派单 PG 测试 15/15 双跑稳定；路由 manifest 测试 app 75/backend 19 全过；治理脚本（operation patterns/envelope/pagination/SDK consumer imports/application layering/rust naming+manifest+composition）全过；Flutter core 75 + orders 16 测试全过（analyze 仅本机未来 SDK 对全仓既有屏幕的同类 deprecation info）；小程序 17 测试+typecheck 全过。`pnpm test:vitest` 6 项失败位于 common mobile-react-orders 与 admin-orders（React 19.3/19.2 双版本 `useSyncExternalStore` 环境问题，本轮未触碰相关文件）。
 - 商业交付前置（部署侧，非代码缺陷）：银行提现执行器 `PaymentPayoutExecutorPort` 默认 fail-closed，宿主须接 `sdkwork-payment` 真实执行器后服务者方可真实提现，UI 不得承诺即时到账；小程序 lint 11 项既有 env 配置告警及 workspace 协议/依赖清单两项既有漂移未在本轮触碰。
+
+**商业化回归第二轮（根 verify 链逐项清障）**：
+
+- 根 `pnpm typecheck` 两处既有漂移已修（与派单无关的 `Order.tags` 必填与派单引入的 `SdkworkOrderAppService` mock 缺命名空间）；修复后根类型检查通过，points-recharge 测试 13/13。
+- `check:app-composition`（verify-repo）派单违例已修：PC/H5 功能包不再直引 `@sdkwork/order-app-sdk`/`order-backend-sdk`，DTO 类型改经 `@sdkwork/order-pc-core/sdk`、`@sdkwork/order-pc-admin-core`、H5 core 公开导出转出；剩余两项为既有问题（`sdkwork-order-integration-account` spec 的 `dependencyApiSurfaces` 字符串形态、`pnpm-workspace.yaml` 注册表漂移），未在本轮触碰。
+- OpenAPI 路由挂载测试组合漏并派单路由（生产组合已挂载），app/backend 挂载测试补并后以真实 PG 全过（app 2/2、backend 4/4）。
+- `cargo test --workspace --no-fail-fast` 全绿：唯一失败为既有时间炸弹 `late_payment_disposition_postgres`（种子行 `next_attempt_at` 默认 `NOW()` 与固定逻辑窗口 2026-12-06 脱钩），已将种子时间钉在 fixture 时钟，2/2 通过；全仓退出码 0。
+- `pnpm test:vitest` 剩余 6 项失败经核查与派单无关：common mobile-react-orders 5 项为本机 React 19.3/19.2 双版本 `useSyncExternalStore` 环境问题，admin-orders 1 项为既有退款资产改造（`0e0189e`）后测试未同步。
