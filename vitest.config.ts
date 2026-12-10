@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -72,6 +72,40 @@ function loadLocalReactAliases() {
   ];
 }
 
+function loadReactI18nextAlias() {
+  // Sibling installs bind react-i18next to different react copies (19.2.x
+  // here, 19.3.x via sdkwork-ui's dev tree); the 19.3-bound instance crashes
+  // under the root react-dom 19.2.4 renderer ("useSyncExternalStore of
+  // null"). Pin react-i18next to the instance whose peer react matches the
+  // root react version so hooks share one dispatcher.
+  const rootReactVersion = JSON.parse(
+    readFileSync(path.join(root, "node_modules/react/package.json"), "utf8"),
+  ).version as string;
+  const storeRoot = path.join(root, "node_modules/.pnpm");
+  if (!existsSync(storeRoot)) {
+    return [];
+  }
+  for (const entry of readdirSync(storeRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith("react-i18next@")) {
+      continue;
+    }
+    const peerReact = path.join(storeRoot, entry.name, "node_modules/react/package.json");
+    if (!existsSync(peerReact)) {
+      continue;
+    }
+    const version = JSON.parse(readFileSync(peerReact, "utf8")).version as string;
+    if (version === rootReactVersion) {
+      return [
+        {
+          find: /^react-i18next$/,
+          replacement: path.join(storeRoot, entry.name, "node_modules/react-i18next"),
+        },
+      ];
+    }
+  }
+  return [];
+}
+
 function loadUiRuntimeAliases() {
   return sharedUiRuntimePackages.map((packageName) => ({
     find: packageName,
@@ -140,6 +174,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime", ...sharedUiRuntimePackages],
     alias: [
       ...loadLocalReactAliases(),
+      ...loadReactI18nextAlias(),
       ...loadUiDistAliases(),
       ...loadUiRuntimeAliases(),
       ...loadTsconfigAliases(),
@@ -194,6 +229,8 @@ export default defineConfig({
         inline: [
           /react/,
           /react-dom/,
+          /react-i18next/,
+          /i18next/,
           /@radix-ui\/.*/,
           /@sdkwork\/ui-pc-react/,
           /@sdkwork\/ui-mobile-react/,
