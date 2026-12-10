@@ -10698,7 +10698,7 @@
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "description": "Apply to become a dispatch worker",
             "content": {
               "application/json": {

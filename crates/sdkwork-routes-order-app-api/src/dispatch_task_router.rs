@@ -729,7 +729,7 @@ async fn apply_dispatch_worker(
         )
         .await
     {
-        Ok(worker) => success_created_item(request_context, worker),
+        Ok(worker) => success_item(request_context, worker),
         Err(error) => map_service_error(request_context, error),
     }
 }
