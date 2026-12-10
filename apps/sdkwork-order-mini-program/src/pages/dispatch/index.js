@@ -15,16 +15,46 @@ Page({
     rejectReasons: {},
   },
 
+  _waitTimer: null,
+
   onShow() {
     if (!session.isLoggedIn()) {
       wx.navigateTo({ url: "/pages/login/index" });
       return;
     }
     this.loadTasks();
+    this.stopWaitTimer();
+    // Waiting-room polling: while any task is pending/offering, quietly
+    // refresh every 3s so assignment lands without a manual reload.
+    this._waitTimer = setInterval(() => {
+      const waiting = this.data.tasks.some(
+        (task) => task.status === "pending" || task.status === "offering",
+      );
+      if (waiting && !this.data.busy) {
+        this.loadTasks(true);
+      }
+    }, 3000);
   },
 
-  async loadTasks() {
-    this.setData({ loading: true, error: "" });
+  onHide() {
+    this.stopWaitTimer();
+  },
+
+  onUnload() {
+    this.stopWaitTimer();
+  },
+
+  stopWaitTimer() {
+    if (this._waitTimer) {
+      clearInterval(this._waitTimer);
+      this._waitTimer = null;
+    }
+  },
+
+  async loadTasks(quiet = false) {
+    if (!quiet) {
+      this.setData({ loading: true, error: "" });
+    }
     try {
       const result = await dispatchService.listMyTasks({ role: "requester", page: 1, pageSize: 50 });
       const tasks = result.items;
@@ -38,7 +68,9 @@ Page({
       });
       this.loadDetail(this.data.selectedId);
     } catch (error) {
-      this.setData({ loading: false, error: (error && error.message) || "加载失败" });
+      if (!quiet) {
+        this.setData({ loading: false, error: (error && error.message) || "加载失败" });
+      }
     }
   },
 

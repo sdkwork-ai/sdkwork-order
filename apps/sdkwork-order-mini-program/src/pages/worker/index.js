@@ -17,7 +17,10 @@ Page({
     deliverNote: "",
     deliverUrl: "",
     stageNotes: {},
+    coords: null,
   },
+
+  _heartbeatTimer: null,
 
   onLoad(options) {
     if (options && options.taskId) {
@@ -128,11 +131,40 @@ Page({
     this.runAction(() => dispatchService.setWorkerOnline(online));
   },
 
+  onHide() {
+    this.stopHeartbeat();
+  },
+
+  onUnload() {
+    this.stopHeartbeat();
+  },
+
+  stopHeartbeat() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
+  },
+
+  startHeartbeat(coords) {
+    this.stopHeartbeat();
+    // Heartbeat: refresh the server-side position every minute while this
+    // page is open so auto-dispatch freshness filters keep matching.
+    this._heartbeatTimer = setInterval(() => {
+      if (this.data.worker && this.data.worker.onlineStatus === "online") {
+        dispatchService.updateLocation(coords.lat, coords.lng).catch(() => undefined);
+      }
+    }, 60000);
+  },
+
   shareLocation() {
     wx.getLocation({
       type: "gcj02",
       success: (res) => {
-        this.runAction(() => dispatchService.updateLocation(res.latitude, res.longitude));
+        const coords = { lat: res.latitude, lng: res.longitude };
+        this.setData({ coords });
+        this.startHeartbeat(coords);
+        this.runAction(() => dispatchService.updateLocation(coords.lat, coords.lng));
       },
       fail: () => this.setData({ error: "定位被拒绝，可继续在无位置模式下接单" }),
     });

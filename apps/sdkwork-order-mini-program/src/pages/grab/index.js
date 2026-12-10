@@ -31,6 +31,7 @@ Page({
       return;
     }
     this.loadAll();
+    this.stopTimers();
     this._countdownTimer = setInterval(() => {
       const now = Date.now();
       this.setData({
