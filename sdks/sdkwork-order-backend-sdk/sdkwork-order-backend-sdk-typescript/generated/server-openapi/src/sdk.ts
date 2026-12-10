@@ -6,6 +6,12 @@ import { OrderAdminOrdersApi, createOrderAdminOrdersApi } from './api/order-admi
 import { OrderAdminAfterSalesApi, createOrderAdminAfterSalesApi } from './api/order-admin-after-sales';
 import { OrderAdminShipmentsApi, createOrderAdminShipmentsApi } from './api/order-admin-shipments';
 import { OrderAdminBackendApi, createOrderAdminBackendApi } from './api/order-admin-backend';
+import { OrderDispatchTasksApi, createOrderDispatchTasksApi } from './api/order-dispatch-tasks';
+import { OrderDispatchWorkersApi, createOrderDispatchWorkersApi } from './api/order-dispatch-workers';
+import { OrderDispatchCredentialsApi, createOrderDispatchCredentialsApi } from './api/order-dispatch-credentials';
+import { OrderDispatchPoliciesApi, createOrderDispatchPoliciesApi } from './api/order-dispatch-policies';
+import { OrderDispatchStageTemplatesApi, createOrderDispatchStageTemplatesApi } from './api/order-dispatch-stage-templates';
+import { OrderDispatchEarningsApi, createOrderDispatchEarningsApi } from './api/order-dispatch-earnings';
 
 export class SdkworkOrderBackendClient {
   private httpClient: HttpClient;
@@ -14,6 +20,12 @@ export class SdkworkOrderBackendClient {
   public readonly orderAdminAfterSales: OrderAdminAfterSalesApi;
   public readonly orderAdminShipments: OrderAdminShipmentsApi;
   public readonly orderAdminBackend: OrderAdminBackendApi;
+  public readonly orderDispatchTasks: OrderDispatchTasksApi;
+  public readonly orderDispatchWorkers: OrderDispatchWorkersApi;
+  public readonly orderDispatchCredentials: OrderDispatchCredentialsApi;
+  public readonly orderDispatchPolicies: OrderDispatchPoliciesApi;
+  public readonly orderDispatchStageTemplates: OrderDispatchStageTemplatesApi;
+  public readonly orderDispatchEarnings: OrderDispatchEarningsApi;
 
   constructor(config: SdkworkBackendConfig) {
     this.httpClient = createHttpClient(config);
@@ -24,6 +36,18 @@ export class SdkworkOrderBackendClient {
     this.orderAdminShipments = createOrderAdminShipmentsApi(this.httpClient);
 
     this.orderAdminBackend = createOrderAdminBackendApi(this.httpClient);
+
+    this.orderDispatchTasks = createOrderDispatchTasksApi(this.httpClient);
+
+    this.orderDispatchWorkers = createOrderDispatchWorkersApi(this.httpClient);
+
+    this.orderDispatchCredentials = createOrderDispatchCredentialsApi(this.httpClient);
+
+    this.orderDispatchPolicies = createOrderDispatchPoliciesApi(this.httpClient);
+
+    this.orderDispatchStageTemplates = createOrderDispatchStageTemplatesApi(this.httpClient);
+
+    this.orderDispatchEarnings = createOrderDispatchEarningsApi(this.httpClient);
   }
   setAuthToken(token: string): this {
     this.httpClient.setAuthToken(token);

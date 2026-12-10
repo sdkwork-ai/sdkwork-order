@@ -4,3 +4,9 @@ export { OrderAdminOrdersApi, createOrderAdminOrdersApi } from './order-admin-or
 export { OrderAdminAfterSalesApi, createOrderAdminAfterSalesApi } from './order-admin-after-sales';
 export { OrderAdminShipmentsApi, createOrderAdminShipmentsApi } from './order-admin-shipments';
 export { OrderAdminBackendApi, createOrderAdminBackendApi } from './order-admin-backend';
+export { OrderDispatchTasksApi, createOrderDispatchTasksApi } from './order-dispatch-tasks';
+export { OrderDispatchWorkersApi, createOrderDispatchWorkersApi } from './order-dispatch-workers';
+export { OrderDispatchCredentialsApi, createOrderDispatchCredentialsApi } from './order-dispatch-credentials';
+export { OrderDispatchPoliciesApi, createOrderDispatchPoliciesApi } from './order-dispatch-policies';
+export { OrderDispatchStageTemplatesApi, createOrderDispatchStageTemplatesApi } from './order-dispatch-stage-templates';
+export { OrderDispatchEarningsApi, createOrderDispatchEarningsApi } from './order-dispatch-earnings';

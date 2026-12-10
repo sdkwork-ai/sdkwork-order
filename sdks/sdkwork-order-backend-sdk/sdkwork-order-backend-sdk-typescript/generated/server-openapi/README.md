@@ -28,11 +28,9 @@ client.setAccessToken('your-access-token');
 
 // Use the SDK
 const params = {
-  status: 'status',
-  page: 2,
-  page_size: 3,
+  service_type: 'service_type',
 };
-const result = await client.orderAdminBackend.backend.tokenBankPlans.list(params);
+const result = await client.orderDispatchStageTemplates.backend.dispatchStageTemplates.list(params);
 ```
 
 ## Authentication
@@ -63,6 +61,12 @@ const client = new SdkworkOrderBackendClient({
 - `client.orderAdminAfterSales` - order_admin_after_sales API
 - `client.orderAdminShipments` - order_admin_shipments API
 - `client.orderAdminBackend` - order_admin_backend API
+- `client.orderDispatchTasks` - order_dispatch_tasks API
+- `client.orderDispatchWorkers` - order_dispatch_workers API
+- `client.orderDispatchCredentials` - order_dispatch_credentials API
+- `client.orderDispatchPolicies` - order_dispatch_policies API
+- `client.orderDispatchStageTemplates` - order_dispatch_stage_templates API
+- `client.orderDispatchEarnings` - order_dispatch_earnings API
 
 ## Usage Examples
 
@@ -116,6 +120,78 @@ const params = {
 const result = await client.orderAdminBackend.backend.tokenBankPlans.list(params);
 ```
 
+### order_dispatch_tasks
+
+```typescript
+// List dispatch tasks for operators
+const params = {
+  status: 'pending',
+  profile: 'instant',
+  service_type: 'service_type',
+  order_id: 'order_id',
+  page: 5,
+  page_size: 6,
+};
+const result = await client.orderDispatchTasks.backend.dispatchTasks.list(params);
+```
+
+### order_dispatch_workers
+
+```typescript
+// List dispatch workers
+const params = {
+  status: 'pending',
+  page: 2,
+  page_size: 3,
+};
+const result = await client.orderDispatchWorkers.backend.dispatchWorkers.list(params);
+```
+
+### order_dispatch_credentials
+
+```typescript
+// List pending credential reviews
+const params = {
+  page: 1,
+  page_size: 2,
+};
+const result = await client.orderDispatchCredentials.backend.dispatchCredentials.list(params);
+```
+
+### order_dispatch_policies
+
+```typescript
+// List dispatch policies
+const params = {
+  profile: 'instant',
+  service_type: 'service_type',
+};
+const result = await client.orderDispatchPolicies.backend.dispatchPolicies.list(params);
+```
+
+### order_dispatch_stage_templates
+
+```typescript
+// List stage templates
+const params = {
+  service_type: 'service_type',
+};
+const result = await client.orderDispatchStageTemplates.backend.dispatchStageTemplates.list(params);
+```
+
+### order_dispatch_earnings
+
+```typescript
+// List dispatch earnings
+const params = {
+  status: 'pending',
+  worker_id: 'worker_id',
+  page: 3,
+  page_size: 4,
+};
+const result = await client.orderDispatchEarnings.backend.dispatchEarnings.list(params);
+```
+
 ## Error Handling
 
 ```typescript
@@ -123,11 +199,9 @@ import { SdkworkOrderBackendClient, NetworkError, TimeoutError, AuthenticationEr
 
 try {
   const params = {
-    status: 'status',
-    page: 2,
-    page_size: 3,
+    service_type: 'service_type',
   };
-  const result = await client.orderAdminBackend.backend.tokenBankPlans.list(params);
+  const result = await client.orderDispatchStageTemplates.backend.dispatchStageTemplates.list(params);
 } catch (error) {
   if (error instanceof AuthenticationError) {
     console.error('Authentication failed:', error.message);
