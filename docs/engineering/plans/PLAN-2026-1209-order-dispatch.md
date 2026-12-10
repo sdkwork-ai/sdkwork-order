@@ -1,6 +1,6 @@
 # 订单派单 / 抢单能力完整设计方案（评审稿）
 
-Status: draft v3（待审核，未实施；双轨版）
+Status: implemented（2026-12-10 按 v3 双轨设计落地，见附录 E 实施记录）
 Owner: SDKWork order capability
 Application: order
 Domain: commerce
@@ -1294,7 +1294,9 @@ pub trait DispatchSupplyPort: Send + Sync {
 | R2 | handler 注册表生产调用点共 4 类：app webhook router（`unwrap_or_else(default)`，payment_webhook_router.rs:164）、service-host compensation（compensation.rs:185）、backend payment_confirmations（routes 传 None）、integration-payment 补偿（payment_compensation.rs:122） | 全部存在直用 default 的路径 | service-host 新增 `order_payment_notify_registry(pool)` 工厂，四处统一替换；启动断言 resolve 双 business_type |
 | R3 | 库存预留排除 | `physical_inventory_lines_postgres`（postgres_order.rs:1602）只认 physical 两值 | 两轨 subject 天然不预留（§5.5 成立） |
 | R4 | 订单状态机与 0034 CHECK | `paid/fulfilled/completed/processing/delivered` 均在 status/fulfillment_status 白名单 | §3.4 双轨投影映射可直接落地，无需改 0034 |
-| R5 | 部分退款 | `PostgresAccountValueStore::create_order_refund_request` 单事务 advisory 锁 + INSERT…SELECT 内联"已支付+累计不超付"谓词，`amount` 为退款金额（部分退款结构支持）；`CreateOrderRefundRequestCommand::new(…target_asset, amount…)` | dispatch 取消复用此入口（幂等键 `dispatch-cancel:{taskId}`），不直插退款表；专业部分退款金额按 §7.2 权重算后传入 |
+| R13 | demand_claim 交接时点（Q13） | 未拍板（推荐 A） | 实施时按 §3.6：`demand_claim` subject 仅识别、不建任务；awarded-claim 关联守卫已上线（claimConflict 事件） |
+| R14 | 收益分账（Q14） | 未拍板（推荐按阶段 tranche） | 实施按 tranche（stage_id 可空、权重快照），终验一次结算仍可由 policy 关闭阶段确认后在 complete 时回填整单 earning |
+| R5 | 部分退款 | `PostgresCommerceRechargeStore::create_order_refund_request`（postgres_account_value.rs）单事务 advisory 锁 + INSERT…SELECT 内联"已支付+累计不超付"谓词，`amount` 为退款金额（部分退款结构支持）；`CreateOrderRefundRequestCommand::new(…target_asset, amount…)` | dispatch 取消复用此入口（幂等键 `dispatch-cancel:{taskId}`），不直插退款表；专业部分退款金额按 §7.2 权重算后传入 |
 | R6 | 收益入账 | `AccountValueLedgerPort::apply_account_value_ledger_command` 通用 Credit/Debit，asset 含 Cash，owner+currency+幂等键齐备 | earning 结算命令形态成立（§7.3）；direction 由 operation 推导（command 含 direction 字段，构造时 Credit→Credit 方向需对齐 account 集成实现，实施时照 coupon CashCredit 先例） |
 | R7 | 路由惯例 | demand_claims_router 薄层模式：仓储具体类型直连、subject 从 IAM 扩展解析、guard 在 SQL `WHERE status=`、事件同事务、信封 helpers（api_response.rs） | dispatch 照抄该模式，仓储放 `postgres_dispatch.rs`，路由不经额外 service 层（与现行 demand_claim 一致） |
 | R8 | ID 与编号 | demand_claim 用 `sdkwork_utils_rust::uuid()` 生成 id、`build_claim_no(now,id)` 生成可读号 | dispatch 同法（uuid + `DP` 号），不引入雪花生成器 |
@@ -1302,3 +1304,26 @@ pub trait DispatchSupplyPort: Send + Sync {
 | R10 | 后端权限 | `require_backend_operator(ctx, iam, "commerce.*")`（backend_acl.rs）+ `resolve_required_backend_write_command_headers` 幂等头助手 | backend dispatch 路由复用；权限码 commerce.dispatch.* |
 | R11 | 迁移发现 | database-host 按 migrations 目录自动发现 `00NN_*.up.sql`（含 header 者无需 metadata.json 条目，0027-0030 为历史补记例外） | 0035/0036 只加 up 文件 + 新表登记 table-registry.json；baseline 0001 为旧基线不回填新表（0034 先例同样未回填） |
 | R12 | 调度接线 | assembly `start_runtime_workers` 集中 spawn（expiration/compensation/course/cart），handles 由 OrderRuntimeWorkers 持有可关停 | dispatch scheduler 在此注册，复用启停模式 |
+
+## 附录 E：实施记录（2026-12-10）
+
+按 v3 双轨设计全量落地，提交序列（main）：
+
+| 阶段 | 内容 |
+|---|---|
+| DB | 迁移 0035/0036、table-registry/schema.yaml、附录 D 回归核对 |
+| 领域 | `domain/dispatch.rs`（双轨状态机/视图/geohash/金额切分）、`OrderSubjectKind::{LocalService,ProfessionalService,DemandClaim}`、`DispatchNotifyHandler`、composed registry 工厂 |
+| 仓储 | `postgres_dispatch.rs`：建单（模板快照/阶段实例化/材料种子）、grab/accept 单赢家仲裁、decline 降级、生命周期、取消/运营取消（含部分退款）、大厅、worker/证件/策略/模板、阶段/材料、收益与调度 tick（过期重派/发布/期限/auto-confirm/自动验收/证件过期/收益激活结算） |
+| 路由 | app `dispatch_task_router` + backend `backend_dispatch_router`、双 manifest、service contract 操作注册；webhook/compensation/payment_confirmations 四处注册表统一 composed |
+| 契约 | 双 OpenAPI 权威新增 31+21 路径与全套 schema；`check-api-operation-patterns` 驱动 `dispatchWorkers.apply` 改命令口径 200 |
+| SDK | 双 SDK 重新生成并通过 publish check/build（backend 生成目录遇 Windows 长路径，已用 Node 清理生成目录后走官方 ps1 流程；一次恢复操作误回退 backend openapi 副本，已重新同步再生成并单独提交修复） |
+| 客户端 | PC `/admin/dispatch` 运营台（任务/服务者/证件/模板/策略/收益）、H5 `/dispatch`+`/dispatch/worker`、Flutter service+双屏（transport seam）、小程序下单方页面 |
+
+验证证据：
+
+- PG 集成测试 5 项全绿（20 并发抢单单赢家、指派拒单降级、专业全流程三 tranche 180/270/450、取消全额退款、两轮过期+退款单）。
+- `cargo test --workspace` 全绿（排除 2 项既有环境问题：`late_payment_disposition_postgres` 在临时集群缺 0033 表且用例窗口为固定历史日期，属既有时间炸弹，与本次无关；补齐 0033 后 `order_lifecycle_state_machine` 全绿）。
+- 治理脚本全过：operation patterns、response envelope、pagination、SDK consumer imports、rust naming/manifest/backend-composition、SDK generation standard。
+- H5 typecheck 通过；Flutter core analyze 干净且 75 测试全过（orders 包 analyze 的报错为本机未来版 Flutter SDK 对全仓既有屏幕的 TextEditingController API 破坏，与本次无关）；小程序 17 测试全过（lint 的 11 项为既有 env 配置 secret-shaped key 告警，未触碰）。
+
+未决项（不阻塞双轨标品单）：Q13 demand_claim 交接时点（当前仅识别+守卫）、Q14 分账已按 tranche 落地、Q15 模板归属按平台维护（表结构保留租户维度）、auto 模式权重调度与实时通道为二期。

@@ -209,6 +209,38 @@ Order detail projections cap line items at 500 rows per request (`MAX_ORDER_LINE
 
 List/search endpoints reject invalid `page` or `page_size` with HTTP 400 (`ProblemDetail`) instead of silently clamping. Validation is centralized in `sdkwork-utils-rust::validated_offset_list_params` and `sdkwork-order-service::validation::offset_list_params`.
 
+### 7.1 Dual-track dispatch (Phase 12)
+
+Paid `local_service` (instant) and `professional_service` (enterprise)
+orders are assigned by the dispatch sub-domain (`specs/DISPATCH_SPEC.md`):
+payment-success settlement dispatches through the **composed** notify
+registry (`composed_payment_notify_registry_with_dispatch`, wired at the
+webhook intake, the payment-compensation worker, and backend
+`payment_confirmations` — never the default registry, which would defer
+dispatch subjects to unknown-subject fulfillment). Task creation is
+idempotent by `(tenant_id, order_id)`; the scheduler compensation sweep
+recreates missing tasks for paid orders.
+
+Grabs and offer accepts arbitrate on a single guarded task-row UPDATE
+(`status='offering' AND assigned_worker_id IS NULL`, plus the partial
+unique index on accepted offers). The professional track snapshots a
+versioned stage template into stage instances at creation (missing
+template → task stays `pending` with a `dispatch.template_missing`
+event), gates submission on required materials, and settles earnings per
+confirmed stage tranche into the worker's cash account
+(`AccountValueLedgerPort` Credit, asset `cash`); bank payout stays behind
+`PaymentPayoutExecutorPort` (fail-closed).
+
+Tables (migrations 0035/0036): `commerce_dispatch_task/offer/event/worker/
+policy/earning`, `commerce_dispatch_stage_template(+item)`,
+`commerce_dispatch_task_stage`, `commerce_dispatch_material`,
+`commerce_dispatch_worker_credential`, plus the read-only
+`commerce_order.dispatch_status` projection. The in-process scheduler
+(`SDKWORK_ORDER_DISPATCH_SCHEDULER_*`, default enabled, 10s tick) owns
+round expiry/redispatch, scheduled publish, release republish, stage
+due/overdue events, stage auto-confirm, credential expiry, instant
+24h auto-acceptance, and earning activation + ledger settlement.
+
 ## 8. PC Surface
 
 | Path | Package | SDK |
