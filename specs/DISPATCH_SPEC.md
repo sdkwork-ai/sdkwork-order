@@ -152,6 +152,18 @@ All responses use the `SdkWorkApiResponse` envelope; writes are
 idempotent (state-guard replay + `Idempotency-Key` on command endpoints);
 lists are SQL-paginated (`page`/`page_size`, max 200).
 
+### Client entrances (acceptance + grab centers)
+
+- PC app: `/app/dispatch` （接单中心） and `/app/dispatch/grab` （抢单中心） in
+  `@sdkwork/order-pc-dispatch`, linked from the PC shell navigation.
+- H5: bottom-tab「派单」→ `/dispatch/worker` (segmented 接单中心/抢单中心）,
+  `/dispatch` is the requester tracking page; both pages cross-link.
+- Flutter: profile services card entries「我的派单」(`/dispatch`) and
+ 「接单/抢单中心」(`/dispatch/worker`, segmented tabs).
+- Mini-program: profile menu entries 我的派单 / 抢单中心 / 接单中心
+  (`pages/dispatch`, `pages/grab`, `pages/worker`).
+- Operator console remains PC backend-admin `/admin/dispatch`.
+
 ## 7. Known boundaries
 
 - `demand_claim` handoff (`subject='demand_claim'`, DEMAND_CLAIM_SPEC §9)
