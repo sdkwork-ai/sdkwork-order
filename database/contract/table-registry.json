@@ -187,6 +187,72 @@
       "owner": "sdkwork-order",
       "compliance_level": "L2",
       "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_task",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_offer",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_event",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_worker",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_policy",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_earning",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_stage_template",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_stage_template_item",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_task_stage",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_material",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
+    },
+    {
+      "table_name": "commerce_dispatch_worker_credential",
+      "owner": "sdkwork-order",
+      "compliance_level": "L2",
+      "lifecycle_status": "active"
     }
   ]
 }

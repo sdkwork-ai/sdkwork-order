@@ -1285,3 +1285,20 @@ pub trait DispatchSupplyPort: Send + Sync {
 ---
 
 **审核建议**：Q1 已拍板双轨；先确认 Q2~Q5（定价/支付/供给/数据归属，决定数据模型是否要改）与 Q13~Q15（交接时点/分账/模板归属），再确认第 4 节表结构和第 8 节路由命名；这两块冻结后，Phase 1 的迁移、领域和契约可以并行开工。Q6~Q12 可以在 Phase 1 实施期间再定，不阻塞建表和双轨主链路；唯 Q13 未定前 `demand_claim` 交接建单逻辑不启动（§3.6），不影响两轨标品单。
+
+## 附录 D：实施前回归核对（2026-12-10v3批准后补查，全部已核实）
+
+| # | 核对项 | 结论 | 对设计的影响 |
+|---|---|---|---|
+| R1 | `OrderSubjectKind`/`business_type()`/`is_fulfillment_implemented()` 三处一致扩展 | 已定位三处行号（order_payment_settlement.rs:19/77/95）；`dispatch_payment_notify_handler` 按 business_type 查表，未注册兜底 unknown | 新增 LocalService/ProfessionalService 照此改；DemandClaim 只登记解析、不进 implemented |
+| R2 | handler 注册表生产调用点共 4 类：app webhook router（`unwrap_or_else(default)`，payment_webhook_router.rs:164）、service-host compensation（compensation.rs:185）、backend payment_confirmations（routes 传 None）、integration-payment 补偿（payment_compensation.rs:122） | 全部存在直用 default 的路径 | service-host 新增 `order_payment_notify_registry(pool)` 工厂，四处统一替换；启动断言 resolve 双 business_type |
+| R3 | 库存预留排除 | `physical_inventory_lines_postgres`（postgres_order.rs:1602）只认 physical 两值 | 两轨 subject 天然不预留（§5.5 成立） |
+| R4 | 订单状态机与 0034 CHECK | `paid/fulfilled/completed/processing/delivered` 均在 status/fulfillment_status 白名单 | §3.4 双轨投影映射可直接落地，无需改 0034 |
+| R5 | 部分退款 | `PostgresAccountValueStore::create_order_refund_request` 单事务 advisory 锁 + INSERT…SELECT 内联"已支付+累计不超付"谓词，`amount` 为退款金额（部分退款结构支持）；`CreateOrderRefundRequestCommand::new(…target_asset, amount…)` | dispatch 取消复用此入口（幂等键 `dispatch-cancel:{taskId}`），不直插退款表；专业部分退款金额按 §7.2 权重算后传入 |
+| R6 | 收益入账 | `AccountValueLedgerPort::apply_account_value_ledger_command` 通用 Credit/Debit，asset 含 Cash，owner+currency+幂等键齐备 | earning 结算命令形态成立（§7.3）；direction 由 operation 推导（command 含 direction 字段，构造时 Credit→Credit 方向需对齐 account 集成实现，实施时照 coupon CashCredit 先例） |
+| R7 | 路由惯例 | demand_claims_router 薄层模式：仓储具体类型直连、subject 从 IAM 扩展解析、guard 在 SQL `WHERE status=`、事件同事务、信封 helpers（api_response.rs） | dispatch 照抄该模式，仓储放 `postgres_dispatch.rs`，路由不经额外 service 层（与现行 demand_claim 一致） |
+| R8 | ID 与编号 | demand_claim 用 `sdkwork_utils_rust::uuid()` 生成 id、`build_claim_no(now,id)` 生成可读号 | dispatch 同法（uuid + `DP` 号），不引入雪花生成器 |
+| R9 | 时间/金额线格式 | TIMESTAMPTZ 写入 CAST、读取 TO_CHAR（store_clock 注释）；金额 NUMERIC(20,0) minor、wire major 字符串（quote_major/minor_to_major 复用） | 新表与视图照此 |
+| R10 | 后端权限 | `require_backend_operator(ctx, iam, "commerce.*")`（backend_acl.rs）+ `resolve_required_backend_write_command_headers` 幂等头助手 | backend dispatch 路由复用；权限码 commerce.dispatch.* |
+| R11 | 迁移发现 | database-host 按 migrations 目录自动发现 `00NN_*.up.sql`（含 header 者无需 metadata.json 条目，0027-0030 为历史补记例外） | 0035/0036 只加 up 文件 + 新表登记 table-registry.json；baseline 0001 为旧基线不回填新表（0034 先例同样未回填） |
+| R12 | 调度接线 | assembly `start_runtime_workers` 集中 spawn（expiration/compensation/course/cart），handles 由 OrderRuntimeWorkers 持有可关停 | dispatch scheduler 在此注册，复用启停模式 |

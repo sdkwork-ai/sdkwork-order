@@ -102,3 +102,36 @@ tables:
   - name: commerce_order_promotion_settlement_retry
     lifecycle_status: active
     owner: sdkwork-order
+  - name: commerce_dispatch_task
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_offer
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_event
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_worker
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_policy
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_earning
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_stage_template
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_stage_template_item
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_task_stage
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_material
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_dispatch_worker_credential
+    lifecycle_status: active
+    owner: sdkwork-order
