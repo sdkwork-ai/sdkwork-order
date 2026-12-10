@@ -9,4 +9,5 @@ export interface DispatchStageTemplateItemCommand {
   autoConfirmDays?: number;
   earningWeightBp?: number;
   requiredMaterialCodes?: string[];
+  durationIsBusinessDays?: boolean;
 }
