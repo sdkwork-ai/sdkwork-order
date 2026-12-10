@@ -111,6 +111,15 @@ refund center); professional tasks never auto-refund.
   `AccountValueLedgerPort` (`Credit`, asset `cash`, idempotency key
   `dispatch-earning:{earning_id}`), or `frozen`/`reversed` on dispute.
 
+- **Eligibility & state guards**: grab/accept/assign require an `active`
+  worker matching service type, credit floor, org restriction, required
+  credentials and capacity; a requester can never take or be assigned
+  their own task. Suspended workers keep read access but write actions
+  (milestones, stage/material writes) fail closed. Stage/material writes
+  are rejected unless the task is `assigned`/`in_service`. Single-winner
+  arbitration is a guarded task-row update plus a partial unique index
+  on accepted offers; losers receive `409` and refresh.
+
 ## 5. Money rules
 
 - Amounts are snapshotted at task creation (minor units in DB, major-unit
@@ -154,8 +163,9 @@ lists are SQL-paginated (`page`/`page_size`, max 200).
 
 ### Client entrances (acceptance + grab centers)
 
-- PC app: `/app/dispatch` （接单中心） and `/app/dispatch/grab` （抢单中心） in
-  `@sdkwork/order-pc-dispatch`, linked from the PC shell navigation.
+- PC app: `/app/dispatch` （接单中心）, `/app/dispatch/grab` （抢单中心） and
+  `/app/dispatch/requester` （我的派单） in `@sdkwork/order-pc-dispatch`,
+  linked from the PC shell navigation; centers cross-link to 我的派单.
 - H5: bottom-tab「派单」→ `/dispatch/worker` (segmented 接单中心/抢单中心）,
   `/dispatch` is the requester tracking page; both pages cross-link.
 - Flutter: profile services card entries「我的派单」(`/dispatch`) and
@@ -167,14 +177,21 @@ lists are SQL-paginated (`page`/`page_size`, max 200).
 ## 7. Known boundaries
 
 - `demand_claim` handoff (`subject='demand_claim'`, DEMAND_CLAIM_SPEC §9)
-  is implemented as Q13-A: payment success creates a **record task**
-  mirroring the claim (`source='demand_claim'`, no duplicated stages);
-  a completed claim mints the worker earning. Missing/premature claim
-  links stay `pending` with `claim_missing`/`claim_conflict` events.
+  is implemented as Q13-A with two steps: the backend operation
+  `POST /backend/v3/api/orders/dispatch_claim_handoffs`
+  (`backend.dispatchTasks.claimHandoffs.create`, idempotent by claim)
+  creates the `pending_payment` handoff order (item + amount breakdown
+  from the awarded quote) and links `commerce_demand_claim.order_id`;
+  payment success then creates a **record task** mirroring the claim
+  (`source='demand_claim'`, no duplicated stages); a completed claim
+  mints the worker earning. Missing/premature claim links stay
+  `pending` with `claim_missing`/`claim_conflict` events.
   Awarded-claim orders under other subjects remain blocked from task
   creation (fail-closed `claimConflict` event).
-- Professional auto-dispatch (`mode='auto'` weighted rounds), SSE/WebSocket
-  realtime, and virtual phone numbers are Phase 2+; MVP uses polling.
+- Auto dispatch (`mode='auto'`, weighted scoring rounds) is implemented
+  for both tracks. SSE/WebSocket realtime and virtual phone numbers are
+  Phase 2+; MVP uses polling (hall 5s, requester waiting-room 3s,
+  location heartbeat 60s while a worker surface is open).
 - Worker offer inbox: `GET /orders/dispatch_workers/me/offers` lists
   outstanding push offers (accept/decline by task id). Earnings list is
   server-paginated (`page`/`page_size`).

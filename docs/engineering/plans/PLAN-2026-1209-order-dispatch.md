@@ -1331,3 +1331,13 @@ pub trait DispatchSupplyPort: Send + Sync {
 **追加迭代（2026-12-10v3批准后续）**：Q13 按推荐 A 落地（记录型任务，含 claim 缺失/未授予的 pending 守卫）；新增服务者邀约收件箱 `GET dispatch_workers/me/offers`（H5/Flutter 工作台接入，替代手填任务 ID）；收益列表改为服务端分页。PG 测试扩至 8 项全绿；app SDK 已再生成并验证。
 
 **二期迭代（2026-12-10）**：auto 加权自动派单（在线+心跳新鲜度硬过滤、双轨权重评分、offer.score 落盘、拒单/过期自动换人、即时无候选降级 grab）；工作日历期限（迁移 0037，模板项 `durationIsBusinessDays`，节假日走 `SDKWORK_ORDER_DISPATCH_HOLIDAYS`）。PG 测试扩至 10 项全绿；backend SDK 已再生成并验证；PC 模板表单支持 `biz` 标记。实时通道（SSE/WS）与虚拟号仍依赖平台能力单独立项。
+
+**商业化回归迭代（2026-12-10，目标：可商业交付）**：
+
+- 安全/逻辑：停用服务者写操作 fail-closed（里程碑/阶段/材料）、终态任务禁写阶段与材料、自指派拦截（grab/指派/优先候选）、运营取消放行 `in_service` 以支持专业轨部分退款、release 后视图按任意角色返回；回归发现并修复 release 视图丢失、运营取消误拒两处缺陷。资格门禁复核：active+品类+信用+机构限制+证件+容量。
+- Q13 交接闭环：后端新增幂等端点 `POST /backend/v3/api/orders/dispatch_claim_handoffs`（按 claim 建 `pending_payment` 订单并回链），支付后记录型任务镜像；端到端 PG 测试覆盖建单→回链→重放复用→付款→记录任务。
+- 收益结算：host 层端口测试证明 scheduler 通过 `AccountValueLedgerPort` 以 `dispatch-earning:{id}` 幂等键向服务者现金账户 Credit 并标记 settled（恰一次）。
+- 客户端一致性：四端接单/抢单中心与下单方页齐备（PC 新增 `/app/dispatch/requester`）；防重复提交（busy 守卫+按钮禁用）、位置心跳 60s、等待室轮询 3s、大厅 5s 静默刷新+1s 倒计时全端对齐；小程序下单方页补齐取消/确认/返工操作区。
+- 构建回归发现生产阻断缺陷并修复：H5 服务者页 JSX 三元嵌套多余分支导致 `build:dev`（tsconfig.app.json）失败（根 typecheck 未覆盖该包故漏检）；修复后 H5/PC `build:dev` 均 PASS。
+- 验证：派单 PG 测试 15/15 双跑稳定；路由 manifest 测试 app 75/backend 19 全过；治理脚本（operation patterns/envelope/pagination/SDK consumer imports/application layering/rust naming+manifest+composition）全过；Flutter core 75 + orders 16 测试全过（analyze 仅本机未来 SDK 对全仓既有屏幕的同类 deprecation info）；小程序 17 测试+typecheck 全过。`pnpm test:vitest` 6 项失败位于 common mobile-react-orders 与 admin-orders（React 19.3/19.2 双版本 `useSyncExternalStore` 环境问题，本轮未触碰相关文件）。
+- 商业交付前置（部署侧，非代码缺陷）：银行提现执行器 `PaymentPayoutExecutorPort` 默认 fail-closed，宿主须接 `sdkwork-payment` 真实执行器后服务者方可真实提现，UI 不得承诺即时到账；小程序 lint 11 项既有 env 配置告警及 workspace 协议/依赖清单两项既有漂移未在本轮触碰。
