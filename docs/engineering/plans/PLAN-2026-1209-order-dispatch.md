@@ -1329,3 +1329,5 @@ pub trait DispatchSupplyPort: Send + Sync {
 未决项（不阻塞双轨标品单）：Q13 demand_claim 交接时点（当前仅识别+守卫）、Q14 分账已按 tranche 落地、Q15 模板归属按平台维护（表结构保留租户维度）、auto 模式权重调度与实时通道为二期。
 
 **追加迭代（2026-12-10v3批准后续）**：Q13 按推荐 A 落地（记录型任务，含 claim 缺失/未授予的 pending 守卫）；新增服务者邀约收件箱 `GET dispatch_workers/me/offers`（H5/Flutter 工作台接入，替代手填任务 ID）；收益列表改为服务端分页。PG 测试扩至 8 项全绿；app SDK 已再生成并验证。
+
+**二期迭代（2026-12-10）**：auto 加权自动派单（在线+心跳新鲜度硬过滤、双轨权重评分、offer.score 落盘、拒单/过期自动换人、即时无候选降级 grab）；工作日历期限（迁移 0037，模板项 `durationIsBusinessDays`，节假日走 `SDKWORK_ORDER_DISPATCH_HOLIDAYS`）。PG 测试扩至 10 项全绿；backend SDK 已再生成并验证；PC 模板表单支持 `biz` 标记。实时通道（SSE/WS）与虚拟号仍依赖平台能力单独立项。

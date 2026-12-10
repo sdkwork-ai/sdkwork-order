@@ -67,7 +67,7 @@ pending ──► offering ──► assigned ──► arrived ──► in_ser
 |---|---|
 | `grab` | Open hall; first eligible worker to grab wins (task-row conditional UPDATE arbitration + partial unique index on accepted offers). |
 | `assign` | Push offer to one worker (preferred worker from order snapshot, professional candidate pick, or operator assignment). Instant decline/timeout downgrades to `grab`; professional rounds repick candidates. |
-| `auto` | Reserved for the weighted auto-dispatch phase; creation may store it, the scheduler treats it like assign candidate rounds. |
+| `auto` | Weighted automatic dispatch: online workers with a fresh heartbeat are scored (instant: distance 40% / acceptance 20% / on-time 20% / rating 10% / load 10%; professional: acceptance 25% / on-time 30% / rating 20% / load 25% with credential + region hard filters) and the top candidate receives a push offer with the score breakdown persisted on the offer row. Decline or round expiry repicks the next candidate excluding everyone already offered on the task. Instant tasks with no candidate downgrade to `grab`. |
 
 ### 3.2 Rounds and expiry
 
@@ -95,7 +95,10 @@ refund center); professional tasks never auto-refund.
   (`source=requester|worker`) with states
   `pending → submitted → accepted|rejected|waived`. Required materials
   gate stage submission. Attachments are external URLs only.
-- **Deadlines**: `due_at` is an internal SLA. The scheduler emits
+- **Deadlines**: `due_at` is an internal SLA computed from the template
+  snapshot at creation; a stage item may count business days
+  (`durationIsBusinessDays`, migration 0037; Mon–Fri minus
+  `SDKWORK_ORDER_DISPATCH_HOLIDAYS`) instead of calendar days. The scheduler emits
   `dispatch.stage.due_soon` / `dispatch.stage.overdue` events into the
   operator queue; overdue never auto-cancels or auto-refunds (government
   review cycles are not platform-controllable).

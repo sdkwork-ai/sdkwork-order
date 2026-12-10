@@ -118,13 +118,14 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
       .map((line) => line.trim())
       .filter(Boolean)
       .map((line, index) => {
-        const [stageCode = "", name = "", seqText = "", daysText = "", weightText = ""] =
+        const [stageCode = "", name = "", seqText = "", daysText = "", weightText = "", bizText = ""] =
           line.split("|").map((part) => part.trim());
         return {
           stageCode,
           name: name || stageCode,
           seq: Number(seqText) || index + 1,
           defaultDurationDays: Number(daysText) || 1,
+          durationIsBusinessDays: bizText.toLowerCase() === "biz" || bizText.toLowerCase() === "true",
           deliverableRequired: true,
           clientConfirmRequired: true,
           earningWeightBp: Number(weightText) || 0,
@@ -410,7 +411,7 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
             />
           </label>
           <div>
-            <label htmlFor="dispatch-template-lines">阶段行（每行：代码|名称|序号|工期天数|收益权重基点）</label>
+            <label htmlFor="dispatch-template-lines">阶段行（每行：代码|名称|序号|工期天数|收益权重基点|可选 biz=按工作日）</label>
             <textarea
               id="dispatch-template-lines"
               required
