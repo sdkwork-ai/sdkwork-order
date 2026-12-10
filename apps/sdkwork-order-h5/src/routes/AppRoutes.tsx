@@ -47,6 +47,14 @@ const WithdrawPage = lazy(async () => {
   const module = await import("@sdkwork/order-h5-withdraw");
   return { default: module.WithdrawPage };
 });
+const DispatchRequesterPage = lazy(async () => {
+  const module = await import("@sdkwork/order-h5-dispatch");
+  return { default: module.DispatchRequesterPage };
+});
+const DispatchWorkerPage = lazy(async () => {
+  const module = await import("@sdkwork/order-h5-dispatch");
+  return { default: module.DispatchWorkerPage };
+});
 const ValueHomePage = lazy(async () => {
   const module = await import("@sdkwork/order-h5-shell");
   return { default: module.SdkworkOrderH5ValueHomePage };
@@ -131,6 +139,18 @@ export function AppRoutes({ runtime }: { runtime: SdkworkOrderH5Runtime }) {
             <WithdrawPage service={runtime.orderRuntime.resolveWithdrawalRequestService()} />
           )}
           path={SDKWORK_ORDER_H5_HOST_ROUTES.withdraw.path}
+        />
+        <Route
+          element={(
+            <DispatchRequesterPage service={runtime.orderRuntime.resolveDispatchService()} />
+          )}
+          path={SDKWORK_ORDER_H5_HOST_ROUTES.dispatch.path}
+        />
+        <Route
+          element={(
+            <DispatchWorkerPage service={runtime.orderRuntime.resolveDispatchService()} />
+          )}
+          path={SDKWORK_ORDER_H5_HOST_ROUTES.dispatchWorker.path}
         />
         <Route element={<NotFoundPage />} path="*" />
       </Routes>

@@ -10,6 +10,10 @@ import {
   createWithdrawalRequestService,
   type WithdrawalRequestPort,
 } from "@sdkwork/order-h5-withdraw";
+import {
+  createDispatchService,
+  type DispatchPort,
+} from "@sdkwork/order-h5-dispatch";
 
 import type { SdkworkOrderH5RuntimeConfig } from "./environment";
 import type { SdkworkOrderH5SdkClientInventory } from "./sdkClients";
@@ -40,6 +44,8 @@ export interface SdkworkOrderH5OrderRuntime {
   resolveSubscriptionPurchaseService(): SubscriptionPurchasePort;
   /** Lazily resolves the withdraw request service. */
   resolveWithdrawalRequestService(): WithdrawalRequestPort;
+  /** Lazily resolves the dual-track dispatch service (requester + worker). */
+  resolveDispatchService(): DispatchPort;
 }
 
 export function configureSdkworkOrderH5OrderRuntime(input: {
@@ -64,6 +70,10 @@ export function configureSdkworkOrderH5OrderRuntime(input: {
       }),
     resolveWithdrawalRequestService: () =>
       createWithdrawalRequestService({
+        orderAppSdkClient: input.sdkClients.orderAppClient,
+      }),
+    resolveDispatchService: () =>
+      createDispatchService({
         orderAppSdkClient: input.sdkClients.orderAppClient,
       }),
   };

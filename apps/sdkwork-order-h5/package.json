@@ -29,6 +29,7 @@
     "@sdkwork/iam-credential-entry": "workspace:*",
     "@sdkwork/iam-runtime": "workspace:*",
     "@sdkwork/order-app-sdk": "workspace:*",
+    "@sdkwork/order-h5-dispatch": "workspace:*",
     "@sdkwork/order-h5-shell": "workspace:*",
     "@sdkwork/order-h5-subscription": "workspace:*",
     "@sdkwork/order-h5-withdraw": "workspace:*",

@@ -42,6 +42,18 @@ export const SDKWORK_ORDER_H5_HOST_ROUTES = {
     screen: "withdraw",
     titleKey: "orders.withdraw_title",
   },
+  dispatch: {
+    id: "app.commerce.orders.dispatch",
+    path: "/dispatch",
+    screen: "dispatch",
+    titleKey: "orders.dispatch_title",
+  },
+  dispatchWorker: {
+    id: "app.commerce.orders.dispatch.worker",
+    path: "/dispatch/worker",
+    screen: "dispatch-worker",
+    titleKey: "orders.dispatch_worker_title",
+  },
 } as const;
 
 /** Authenticated landing route (order center). */

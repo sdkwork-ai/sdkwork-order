@@ -890,6 +890,9 @@ importers:
       '@sdkwork/order-app-sdk':
         specifier: workspace:*
         version: link:../../sdks/sdkwork-order-app-sdk/sdkwork-order-app-sdk-typescript
+      '@sdkwork/order-h5-dispatch':
+        specifier: workspace:*
+        version: link:packages/sdkwork-order-h5-dispatch
       '@sdkwork/order-h5-shell':
         specifier: workspace:*
         version: link:packages/sdkwork-order-h5-shell
@@ -963,6 +966,37 @@ importers:
       '@sdkwork/utils':
         specifier: workspace:*
         version: link:../../../../../sdkwork-utils/packages/sdkwork-utils-typescript
+
+  apps/sdkwork-order-h5/packages/sdkwork-order-h5-dispatch:
+    dependencies:
+      '@sdkwork/order-app-sdk':
+        specifier: workspace:*
+        version: link:../../../../sdks/sdkwork-order-app-sdk/sdkwork-order-app-sdk-typescript
+      '@sdkwork/order-h5-core':
+        specifier: workspace:*
+        version: link:../sdkwork-order-h5-core
+      '@sdkwork/order-service':
+        specifier: workspace:*
+        version: link:../../../sdkwork-order-common/packages/sdkwork-order-service
+      '@sdkwork/ui-mobile-react':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-ui/sdkwork-ui-mobile-react
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.49.0(@types/react@19.2.14)(react@19.3.0)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-i18next:
+        specifier: 'catalog:'
+        version: 17.0.15(i18next@26.5.4(typescript@6.0.3))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
+      react-router:
+        specifier: '>=7.0.0'
+        version: 7.18.2(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+    devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.14
 
   apps/sdkwork-order-h5/packages/sdkwork-order-h5-shell:
     dependencies:
