@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:sdkwork_order_flutter_mobile_core/sdkwork_order_flutter_mobile_core.dart';
@@ -24,9 +26,11 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
   String? _failure;
   bool _loading = true;
   bool _busy = false;
+  Timer? _waitTimer;
 
   @override
   void dispose() {
+    _waitTimer?.cancel();
     for (final controller in _materialUrls.values) {
       controller.dispose();
     }
@@ -36,11 +40,13 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _failure = null;
-    });
+  Future<void> _load([bool quiet = false]) async {
+    if (!quiet) {
+      setState(() {
+        _loading = true;
+        _failure = null;
+      });
+    }
     try {
       final tasks = await widget.dispatchService.listMyTasks(role: 'requester');
       if (!mounted) {
@@ -56,7 +62,7 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
       });
       await _loadDetail();
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || quiet) {
         return;
       }
       setState(() {
@@ -118,6 +124,19 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
   void initState() {
     super.initState();
     _load();
+    // Waiting-room polling: while any task is pending/offering, quietly
+    // refresh every 3s so assignment lands without a manual reload.
+    _waitTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || _busy || _loading) {
+        return;
+      }
+      final waiting = _tasks.any(
+        (task) => task.status == 'pending' || task.status == 'offering',
+      );
+      if (waiting) {
+        _load(true);
+      }
+    });
   }
 
   @override

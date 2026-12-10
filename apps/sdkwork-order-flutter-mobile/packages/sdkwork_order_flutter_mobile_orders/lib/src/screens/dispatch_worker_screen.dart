@@ -43,10 +43,12 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   int _tab = 0; // 0 = 接单中心, 1 = 抢单中心
   int _nowMs = DateTime.now().millisecondsSinceEpoch;
   Timer? _countdownTimer;
+  Timer? _hallRefreshTimer;
 
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _hallRefreshTimer?.cancel();
     _applyTypes.dispose();
     _offerTaskId.dispose();
     _deliverNote.dispose();
@@ -171,12 +173,28 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   void _setTab(int tab) {
     setState(() => _tab = tab);
     _countdownTimer?.cancel();
+    _hallRefreshTimer?.cancel();
     if (tab == 1) {
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) {
           setState(() => _nowMs = DateTime.now().millisecondsSinceEpoch);
         }
       });
+      // Silent hall refresh every 5s while the grab tab is open (matches
+      // H5/PC); manual refresh button remains available.
+      _hallRefreshTimer =
+          Timer.periodic(const Duration(seconds: 5), (_) => _refreshHall());
+    }
+  }
+
+  Future<void> _refreshHall() async {
+    try {
+      final hall = await widget.dispatchService.listHall(pageSize: 50);
+      if (mounted) {
+        setState(() => _hall = hall);
+      }
+    } catch (_) {
+      // Silent refresh: keep the last hall snapshot on transient failures.
     }
   }
 
