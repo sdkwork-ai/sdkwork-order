@@ -10276,7 +10276,8 @@
           "deliverableRequired",
           "clientConfirmRequired",
           "earningWeightBp",
-          "requiredMaterialCodes"
+          "requiredMaterialCodes",
+          "durationIsBusinessDays"
         ],
         "properties": {
           "id": {
@@ -10311,6 +10312,10 @@
           },
           "requiredMaterialCodes": {
             "type": "string"
+          },
+          "durationIsBusinessDays": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -10408,6 +10413,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "durationIsBusinessDays": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
