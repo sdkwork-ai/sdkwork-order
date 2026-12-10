@@ -24,6 +24,19 @@ import type {
   DispatchWorkerUpdateCommand,
 } from "@sdkwork/order-app-sdk";
 import type { SdkworkAppClient as SdkworkOrderAppClient } from "@sdkwork/order-app-sdk";
+
+// DTO types re-exported for feature pages, which must not import the
+// generated SDK module directly (app-composition rule).
+export type {
+  DispatchCredential,
+  DispatchEarningSummary,
+  DispatchHallItem,
+  DispatchMaterial,
+  DispatchOffer,
+  DispatchStage,
+  DispatchTask,
+  DispatchWorker,
+} from "@sdkwork/order-app-sdk";
 import {
   createSdkworkIdempotencyParams,
   unwrapSdkworkOrderListPage,

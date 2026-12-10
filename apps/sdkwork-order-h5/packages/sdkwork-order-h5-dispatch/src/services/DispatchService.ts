@@ -9,8 +9,16 @@
 export { createDispatchService } from "@sdkwork/order-h5-core/sdk";
 export type {
   CreateDispatchServiceOptions,
+  DispatchCredential,
+  DispatchEarningSummary,
   DispatchHallInput,
+  DispatchHallItem,
+  DispatchMaterial,
+  DispatchOffer,
   DispatchPageResult,
   DispatchPort,
+  DispatchStage,
+  DispatchTask,
   DispatchTaskListInput,
+  DispatchWorker,
 } from "@sdkwork/order-h5-core/sdk";

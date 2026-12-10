@@ -3,20 +3,17 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { HardHat, MapPin, RefreshCw } from "lucide-react";
 import { PageLayout } from "@sdkwork/ui-mobile-react";
-import type {
-  DispatchCredential,
-  DispatchEarningSummary,
-  DispatchHallItem,
-  DispatchMaterial,
-  DispatchOffer,
-  DispatchStage,
-  DispatchTask,
-  DispatchWorker,
-} from "@sdkwork/order-app-sdk";
-
 import {
   createDispatchService,
+  type DispatchCredential,
+  type DispatchEarningSummary,
+  type DispatchHallItem,
+  type DispatchMaterial,
+  type DispatchOffer,
   type DispatchPort,
+  type DispatchStage,
+  type DispatchTask,
+  type DispatchWorker,
 } from "../services/DispatchService";
 
 export interface DispatchWorkerPageProps {

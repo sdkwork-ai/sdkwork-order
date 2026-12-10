@@ -3,15 +3,12 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { ClipboardList, RefreshCw } from "lucide-react";
 import { PageLayout } from "@sdkwork/ui-mobile-react";
-import type {
-  DispatchMaterial,
-  DispatchStage,
-  DispatchTask,
-} from "@sdkwork/order-app-sdk";
-
 import {
   createDispatchService,
+  type DispatchMaterial,
   type DispatchPort,
+  type DispatchStage,
+  type DispatchTask,
 } from "../services/DispatchService";
 
 export interface DispatchRequesterPageProps {

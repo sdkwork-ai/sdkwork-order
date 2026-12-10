@@ -4,7 +4,7 @@ import type {
   DispatchMaterial,
   DispatchStage,
   DispatchTask,
-} from "@sdkwork/order-app-sdk";
+} from "@sdkwork/order-pc-core/sdk";
 
 import {
   createDispatchAppService,

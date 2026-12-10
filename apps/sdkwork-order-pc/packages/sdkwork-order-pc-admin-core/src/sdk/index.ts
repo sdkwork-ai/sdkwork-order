@@ -25,6 +25,17 @@ import type {
   TokenBankPlanResponse,
   TokenBankPlanWriteCommand,
   UpdateShipmentPackageRequest,
+  BackendDispatchAssignCommand,
+  BackendDispatchCancelCommand,
+  BackendDispatchRejectCommand,
+  DispatchCredential,
+  DispatchEarning,
+  DispatchPolicy,
+  DispatchPolicyUpsertCommand,
+  DispatchStageTemplate,
+  DispatchStageTemplateCreateCommand,
+  DispatchTask,
+  DispatchWorker,
 } from "@sdkwork/order-backend-sdk";
 
 export {
@@ -54,4 +65,15 @@ export {
   type TokenBankPlanResponse,
   type TokenBankPlanWriteCommand,
   type UpdateShipmentPackageRequest,
+  type BackendDispatchAssignCommand,
+  type BackendDispatchCancelCommand,
+  type BackendDispatchRejectCommand,
+  type DispatchCredential,
+  type DispatchEarning,
+  type DispatchPolicy,
+  type DispatchPolicyUpsertCommand,
+  type DispatchStageTemplate,
+  type DispatchStageTemplateCreateCommand,
+  type DispatchTask,
+  type DispatchWorker,
 };

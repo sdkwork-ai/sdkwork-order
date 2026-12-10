@@ -18,7 +18,7 @@ import type {
   DispatchWorkerApplyCommand,
   DispatchWorkerLocationCommand,
   DispatchWorkerUpdateCommand,
-} from "@sdkwork/order-app-sdk";
+} from "@sdkwork/order-pc-core/sdk";
 import {
   createSdkworkIdempotencyParams,
   getSdkworkOrderService,

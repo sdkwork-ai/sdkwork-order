@@ -10,8 +10,8 @@ import type {
   DispatchStageTemplateCreateCommand,
   DispatchTask,
   DispatchWorker,
-} from "@sdkwork/order-backend-sdk";
-import type { SdkworkOrderBackendClient } from "@sdkwork/order-pc-admin-core";
+  SdkworkOrderBackendClient,
+} from "@sdkwork/order-pc-admin-core";
 import {
   createSdkworkIdempotencyParams,
   resolveSdkworkOffsetPagination,

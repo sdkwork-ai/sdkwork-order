@@ -9,7 +9,7 @@ import type {
   DispatchStage,
   DispatchTask,
   DispatchWorker,
-} from "@sdkwork/order-app-sdk";
+} from "@sdkwork/order-pc-core/sdk";
 
 import {
   createDispatchAppService,
