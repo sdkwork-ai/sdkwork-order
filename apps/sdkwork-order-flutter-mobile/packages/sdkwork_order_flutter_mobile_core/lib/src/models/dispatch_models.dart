@@ -129,6 +129,46 @@ class DispatchHallItem {
       );
 }
 
+/// One outstanding push offer (`DispatchOfferView`).
+class DispatchOffer {
+  const DispatchOffer({
+    required this.id,
+    required this.taskId,
+    required this.dispatchNo,
+    required this.profile,
+    required this.serviceType,
+    required this.amount,
+    required this.workerEarning,
+    required this.currency,
+    this.pickupArea,
+    this.expiresAt,
+  });
+
+  final String id;
+  final String taskId;
+  final String dispatchNo;
+  final String profile;
+  final String serviceType;
+  final String amount;
+  final String workerEarning;
+  final String currency;
+  final String? pickupArea;
+  final String? expiresAt;
+
+  static DispatchOffer fromWire(Map<String, dynamic> wire) => DispatchOffer(
+        id: asString(wire, const ['id']),
+        taskId: asString(wire, const ['taskId']),
+        dispatchNo: asString(wire, const ['dispatchNo']),
+        profile: asString(wire, const ['profile'], fallback: 'instant'),
+        serviceType: asString(wire, const ['serviceType']),
+        amount: asString(wire, const ['amount'], fallback: '0'),
+        workerEarning: asString(wire, const ['workerEarning'], fallback: '0'),
+        currency: asString(wire, const ['currency'], fallback: 'CNY'),
+        pickupArea: _optional(wire, const ['pickupArea']),
+        expiresAt: _optional(wire, const ['expiresAt']),
+      );
+}
+
 /// Professional-track stage instance (`DispatchStageView`).
 class DispatchStage {
   const DispatchStage({

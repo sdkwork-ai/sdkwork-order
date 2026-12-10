@@ -151,15 +151,18 @@ lists are SQL-paginated (`page`/`page_size`, max 200).
 
 ## 7. Known boundaries
 
-- `demand_claim` handoff (`subject='demand_claim'`, DEMAND_CLAIM_SPEC §9):
-  the settlement pipeline recognizes the subject but creates no task
-  until the handoff timing is decided (plan Q13). Awarded-claim orders
-  under other subjects are blocked from task creation (fail-closed
-  `claimConflict` event).
+- `demand_claim` handoff (`subject='demand_claim'`, DEMAND_CLAIM_SPEC §9)
+  is implemented as Q13-A: payment success creates a **record task**
+  mirroring the claim (`source='demand_claim'`, no duplicated stages);
+  a completed claim mints the worker earning. Missing/premature claim
+  links stay `pending` with `claim_missing`/`claim_conflict` events.
+  Awarded-claim orders under other subjects remain blocked from task
+  creation (fail-closed `claimConflict` event).
 - Professional auto-dispatch (`mode='auto'` weighted rounds), SSE/WebSocket
   realtime, and virtual phone numbers are Phase 2+; MVP uses polling.
-- Earnings list returns at most the most recent 200 rows (no offset
-  paging on that endpoint yet).
+- Worker offer inbox: `GET /orders/dispatch_workers/me/offers` lists
+  outstanding push offers (accept/decline by task id). Earnings list is
+  server-paginated (`page`/`page_size`).
 - Worker location reporting is heartbeat-based (no continuous tracking);
   hall geography is bbox + exact distance ordering, with geohash stored
   for coarse filtering.

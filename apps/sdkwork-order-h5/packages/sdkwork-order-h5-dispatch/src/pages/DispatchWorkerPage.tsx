@@ -7,6 +7,7 @@ import type {
   DispatchEarningSummary,
   DispatchHallItem,
   DispatchMaterial,
+  DispatchOffer,
   DispatchStage,
   DispatchTask,
   DispatchWorker,
@@ -39,6 +40,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
   const [credentials, setCredentials] = useState<DispatchCredential[]>([]);
   const [credForm, setCredForm] = useState({ type: "", certNo: "", authority: "", url: "" });
   const [hall, setHall] = useState<DispatchHallItem[]>([]);
+  const [offers, setOffers] = useState<DispatchOffer[]>([]);
   const [tasks, setTasks] = useState<DispatchTask[]>([]);
   const [earningsSummary, setEarningsSummary] = useState<DispatchEarningSummary | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -57,11 +59,13 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
     try {
       const me = await service.myWorker().catch(() => null);
       setWorker(me);
-      const [hallResult, taskResult] = await Promise.all([
+      const [hallResult, taskResult, offerList] = await Promise.all([
         service.listHall({ page: 1, pageSize: 50 }).catch(() => ({ items: [] as DispatchHallItem[] })),
         service.listMyTasks({ role: "worker", page: 1, pageSize: 50 }).catch(() => ({ items: [] as DispatchTask[] })),
+        service.listMyOffers().catch(() => [] as DispatchOffer[]),
       ]);
       setHall(hallResult.items);
+      setOffers(offerList);
       setTasks(taskResult.items);
       setSelectedId((current) => current || taskResult.items[0]?.id || "");
       if (me) {
@@ -276,6 +280,26 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
               </div>
             ))}
           </div>
+          {offers.length > 0 ? (
+            <div className="mt-3 space-y-2" aria-label={t("dispatch.my_offers", "我的邀约")}>
+              {offers.map((offer) => (
+                <div key={offer.id} className="flex items-center justify-between gap-2 rounded-xl border border-border-color bg-chat-other-bg px-3 py-2">
+                  <span className="text-[12px] text-text-main">
+                    {text(offer.serviceType)} · ¥{text(offer.amount)}
+                    {offer.expiresAt ? ` · ${t("dispatch.offer_expires", "有效期")} ${text(offer.expiresAt)}` : ""}
+                  </span>
+                  <span className="flex gap-2">
+                    <button type="button" className="rounded-lg bg-primary-blue px-3 py-1.5 text-white text-[12px]" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""))}>
+                      {t("dispatch.accept_offer", "接受邀约")}
+                    </button>
+                    <button type="button" className="rounded-lg border border-border-color px-3 py-1.5 text-[12px]" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
+                      {t("dispatch.decline_offer", "拒绝")}
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <div className="mt-3 flex gap-2 items-center">
             <input
               aria-label={t("dispatch.offer_task_id", "邀约任务 ID")}

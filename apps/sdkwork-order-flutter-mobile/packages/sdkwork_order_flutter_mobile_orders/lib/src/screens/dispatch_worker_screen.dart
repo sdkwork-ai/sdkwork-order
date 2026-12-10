@@ -19,6 +19,7 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   DispatchEarningSummary? _summary;
   List<DispatchCredential> _credentials = const <DispatchCredential>[];
   List<DispatchHallItem> _hall = const <DispatchHallItem>[];
+  List<DispatchOffer> _offers = const <DispatchOffer>[];
   List<DispatchTask> _tasks = const <DispatchTask>[];
   List<DispatchStage> _stages = const <DispatchStage>[];
   List<DispatchMaterial> _materials = const <DispatchMaterial>[];
@@ -71,8 +72,17 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
       if (!mounted) {
         return;
       }
+      final offers = worker == null
+          ? const <DispatchOffer>[]
+          : await widget.dispatchService.listMyOffers().catchError(
+                (_) => const <DispatchOffer>[],
+              );
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _worker = worker;
+        _offers = offers;
         _hall = hall;
         _tasks = tasks;
         _credentials = credentials;
@@ -287,6 +297,36 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
               ),
             ),
           ),
+          if (_offers.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            const Text('我的邀约', style: TextStyle(fontWeight: FontWeight.bold)),
+            ..._offers.map(
+              (offer) => Card(
+                child: ListTile(
+                  title: Text(offer.serviceType),
+                  subtitle: Text(
+                    '¥${offer.amount} · 预计收益 ¥${offer.workerEarning}'
+                    '${offer.expiresAt == null ? '' : ' · 有效期 ${offer.expiresAt}'}',
+                  ),
+                  trailing: Wrap(
+                    spacing: 8,
+                    children: <Widget>[
+                      FilledButton(
+                        onPressed: () =>
+                            _act(() => widget.dispatchService.acceptTask(offer.taskId)),
+                        child: const Text('接受'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () =>
+                            _act(() => widget.dispatchService.declineTask(offer.taskId)),
+                        child: const Text('拒绝'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Row(
             children: <Widget>[

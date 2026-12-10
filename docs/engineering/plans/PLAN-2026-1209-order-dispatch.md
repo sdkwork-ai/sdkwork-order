@@ -1327,3 +1327,5 @@ pub trait DispatchSupplyPort: Send + Sync {
 - H5 typecheck 通过；Flutter core analyze 干净且 75 测试全过（orders 包 analyze 的报错为本机未来版 Flutter SDK 对全仓既有屏幕的 TextEditingController API 破坏，与本次无关）；小程序 17 测试全过（lint 的 11 项为既有 env 配置 secret-shaped key 告警，未触碰）。
 
 未决项（不阻塞双轨标品单）：Q13 demand_claim 交接时点（当前仅识别+守卫）、Q14 分账已按 tranche 落地、Q15 模板归属按平台维护（表结构保留租户维度）、auto 模式权重调度与实时通道为二期。
+
+**追加迭代（2026-12-10v3批准后续）**：Q13 按推荐 A 落地（记录型任务，含 claim 缺失/未授予的 pending 守卫）；新增服务者邀约收件箱 `GET dispatch_workers/me/offers`（H5/Flutter 工作台接入，替代手填任务 ID）；收益列表改为服务端分页。PG 测试扩至 8 项全绿；app SDK 已再生成并验证。

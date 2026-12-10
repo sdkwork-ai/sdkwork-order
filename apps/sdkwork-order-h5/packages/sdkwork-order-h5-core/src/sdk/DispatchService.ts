@@ -11,6 +11,7 @@ import type {
   DispatchHallStatistics,
   DispatchMaterial,
   DispatchMaterialReviewCommand,
+  DispatchOffer,
   DispatchStage,
   DispatchStageRejectCommand,
   DispatchStageSubmitCommand,
@@ -89,7 +90,8 @@ export interface DispatchPort {
   updateLocation(body: DispatchWorkerLocationCommand): Promise<DispatchWorker>;
   listCredentials(): Promise<DispatchCredential[]>;
   createCredential(body: DispatchCredentialCreateCommand): Promise<DispatchCredential>;
-  listEarnings(): Promise<DispatchEarning[]>;
+  listMyOffers(): Promise<DispatchOffer[]>;
+  listEarnings(input?: { page?: number; pageSize?: number }): Promise<DispatchPageResult<DispatchEarning>>;
   earningSummary(): Promise<DispatchEarningSummary>;
 }
 
@@ -231,11 +233,20 @@ export function createDispatchService(
       unwrapSdkworkOrderResource<DispatchCredential>(
         await client.orderDispatchWorkers.dispatchWorkers.credentials.create(body, idem()),
       ),
-    listEarnings: async () => {
-      const page = unwrapSdkworkOrderListPage<DispatchEarning>(
-        await client.orderDispatchEarnings.dispatchEarnings.list(),
+    listMyOffers: async () => {
+      const page = unwrapSdkworkOrderListPage<DispatchOffer>(
+        await client.orderDispatchWorkers.dispatchWorkers.offers.list(),
       );
       return page.items;
+    },
+    listEarnings: async (input) => {
+      const page = unwrapSdkworkOrderListPage<DispatchEarning>(
+        await client.orderDispatchEarnings.dispatchEarnings.list({
+          page: input?.page,
+          pageSize: input?.pageSize,
+        }),
+      );
+      return { items: page.items, pageInfo: page.pageInfo };
     },
     earningSummary: async () =>
       unwrapSdkworkOrderResource<DispatchEarningSummary>(

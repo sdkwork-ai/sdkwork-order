@@ -311,6 +311,12 @@ class DispatchService {
     return DispatchCredential.fromWire(resourceItem(data));
   }
 
+  /// Outstanding push offers addressed to the signed-in worker.
+  Future<List<DispatchOffer>> listMyOffers() async {
+    final data = await _transport.request('/orders/dispatch_workers/me/offers');
+    return listItems(data).map(DispatchOffer.fromWire).toList();
+  }
+
   Future<DispatchEarningSummary> earningSummary() async {
     final data = await _transport.request('/orders/dispatch_earnings/summary');
     return DispatchEarningSummary.fromWire(resourceItem(data));
