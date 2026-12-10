@@ -85,6 +85,12 @@ struct BackendAssignBody {
     worker_user_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackendClaimHandoffBody {
+    claim_id: String,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BackendCancelBody {
@@ -109,6 +115,10 @@ pub fn backend_dispatch_router_with_postgres_pool(pool: PgPool) -> Router {
         .route(
             "/backend/v3/api/orders/{orderId}/dispatch_tasks",
             post(create_dispatch_task_backend),
+        )
+        .route(
+            "/backend/v3/api/orders/dispatch_claim_handoffs",
+            post(create_claim_handoff),
         )
         .route(
             "/backend/v3/api/orders/dispatch_tasks/{taskId}",
@@ -256,6 +266,31 @@ async fn create_dispatch_task_backend(
         .await
     {
         Ok(task) => success_created_item(ctx, task),
+        Err(error) => map_service_error(ctx, error),
+    }
+}
+
+async fn create_claim_handoff(
+    State(state): State<BackendDispatchState>,
+    Extension(runtime_context): Extension<IamAppContext>,
+    request_context: Extension<WebRequestContext>,
+    Json(body): Json<BackendClaimHandoffBody>,
+) -> Response {
+    let ctx = Some(&request_context.0);
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::TASKS_MANAGE) {
+        Ok(subject) => subject,
+        Err(response) => return *response,
+    };
+    match state
+        .repository
+        .create_order_from_awarded_claim(
+            &subject.tenant_id,
+            &body.claim_id,
+            &format!("claim-handoff:{}", body.claim_id),
+        )
+        .await
+    {
+        Ok(handoff) => success_created_item(ctx, handoff),
         Err(error) => map_service_error(ctx, error),
     }
 }

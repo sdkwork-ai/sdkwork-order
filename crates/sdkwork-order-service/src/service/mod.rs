@@ -141,6 +141,7 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "dispatchWorkers.me.location.update",
             "dispatchWorkers.credentials.create",
             "backend.dispatchTasks.create",
+            "backend.dispatchTasks.claimHandoffs.create",
             "backend.dispatchTasks.assign",
             "backend.dispatchTasks.reassign",
             "backend.dispatchTasks.reopen",

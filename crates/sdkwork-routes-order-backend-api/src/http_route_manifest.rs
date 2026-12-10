@@ -308,6 +308,13 @@ const HTTP_ROUTES: &[HttpRoute] = &[
     )
     .with_idempotent(true),
     HttpRoute::dual_token(
+        HttpMethod::Post,
+        "/backend/v3/api/orders/dispatch_claim_handoffs",
+        "backend.dispatchTasks",
+        "backend.dispatchTasks.claimHandoffs.create",
+    )
+    .with_idempotent(true),
+    HttpRoute::dual_token(
         HttpMethod::Get,
         "/backend/v3/api/orders/dispatch_tasks/{taskId}",
         "backend.dispatchTasks",

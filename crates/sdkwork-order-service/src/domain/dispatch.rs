@@ -427,6 +427,17 @@ pub struct DispatchOfferView {
     pub created_at: String,
 }
 
+/// Result of the demand-claim → order handoff (backend operation).
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchClaimHandoffView {
+    pub order_id: String,
+    pub order_no: String,
+    pub claim_id: String,
+    pub status: String,
+    pub reused: bool,
+}
+
 /// Append-only task timeline row.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
