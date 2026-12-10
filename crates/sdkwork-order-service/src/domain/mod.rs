@@ -42,7 +42,7 @@ pub use dispatch::{
     haversine_meters, professional_refundable_minor, rough_area_label, split_dispatch_amount,
     stage_tranche_amount, validate_stage_template_command, DispatchActorType,
     DispatchCredentialCreateCommand, DispatchCredentialView, DispatchEarningSummaryView,
-    DispatchEarningView,
+    DispatchEarningView, DispatchOfferView,
     DispatchEventView, DispatchHallItemView, DispatchHallStatisticsView, DispatchMaterialReviewCommand,
     DispatchMaterialStatus, DispatchMaterialSubmitCommand, DispatchMaterialView, DispatchOfferStatus,
     DispatchPolicyUpsertCommand, DispatchPolicyView, DispatchProfile, DispatchStageRejectCommand,

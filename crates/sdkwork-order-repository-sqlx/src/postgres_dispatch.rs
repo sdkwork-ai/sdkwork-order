@@ -1517,12 +1517,363 @@ impl PostgresDispatchRepository {
     }
 }
 
+impl PostgresDispatchRepository {
+    /// Q13-A demand-claim handoff: mirror the awarded claim as a record
+    /// task. Delivery already happened on the claim lifecycle, so no stage
+    /// or material rows are created; a completed claim also mints the
+    /// worker earning (settled through the normal scheduler path).
+    pub async fn create_record_task_for_paid_order(
+        &self,
+        context: &DispatchCreateContext,
+    ) -> Result<DispatchCreateOutcome, CommerceServiceError> {
+        if let Some(existing) = self
+            .find_task_id_by_order(&context.tenant_id, &context.order_id)
+            .await?
+        {
+            return Ok(DispatchCreateOutcome {
+                task_id: existing,
+                created: false,
+                replayed: true,
+            });
+        }
+        let order = load_paid_order_facts(&self.pool, context).await?;
+        let snapshot = parse_order_snapshot(&order);
+        let now = now_ts();
+
+        let claim = sqlx::query(
+            r#"
+            SELECT id, bidder_user_id, demand_type, status,
+                   TO_CHAR(accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS accepted_at,
+                   TO_CHAR(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS delivered_at,
+                   TO_CHAR(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS completed_at
+            FROM commerce_demand_claim
+            WHERE tenant_id = $1 AND order_id = $2
+            ORDER BY updated_at DESC, id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(&context.tenant_id)
+        .bind(&context.order_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("load demand claim for record task", e))?;
+
+        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin record task transaction", e))?;
+        let result = create_record_task_within_transaction(
+            &mut transaction, context, &order, &snapshot, claim.as_ref(), &now,
+        )
+        .await;
+        match result {
+            Ok(outcome) => {
+                transaction.commit().await.map_err(|e| map_sqlx_store_error("commit record task", e))?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                let _ = transaction.rollback().await;
+                if let Some(existing) = self
+                    .find_task_id_by_order(&context.tenant_id, &context.order_id)
+                    .await?
+                {
+                    return Ok(DispatchCreateOutcome {
+                        task_id: existing,
+                        created: false,
+                        replayed: true,
+                    });
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Outstanding push offers addressed to one worker (offer inbox).
+    pub async fn list_my_offers(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<sdkwork_order_service::DispatchOfferView>, CommerceServiceError> {
+        let now = now_ts();
+        let rows = sqlx::query(
+            r#"
+            SELECT o.id AS offer_id, o.task_id, o.round_no,
+                   TO_CHAR(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
+                   TO_CHAR(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   t.dispatch_no, t.order_id, t.profile, t.service_type,
+                   CAST(t.amount_minor AS TEXT) AS amount_minor,
+                   CAST(t.worker_earning_minor AS TEXT) AS worker_earning_minor,
+                   t.currency, t.pickup_address, t.service_region_code
+            FROM commerce_dispatch_offer o
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = o.tenant_id AND t.id = o.task_id
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = o.tenant_id AND w.id = o.worker_id
+            WHERE o.tenant_id = $1 AND w.user_id = $2 AND o.status = 'offered'
+              AND t.status = 'offering'
+              AND (o.expires_at IS NULL OR o.expires_at > CAST($3 AS TIMESTAMPTZ))
+            ORDER BY o.created_at ASC, o.id ASC
+            LIMIT 50
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(&now)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list my dispatch offers", e))?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let pickup_area = optional_cell(row, "pickup_address")
+                    .and_then(|address| rough_area_label(&address))
+                    .or_else(|| optional_cell(row, "service_region_code"));
+                sdkwork_order_service::DispatchOfferView {
+                    id: string_cell(row, "offer_id"),
+                    task_id: string_cell(row, "task_id"),
+                    dispatch_no: string_cell(row, "dispatch_no"),
+                    order_id: string_cell(row, "order_id"),
+                    profile: string_cell(row, "profile"),
+                    service_type: string_cell(row, "service_type"),
+                    amount: dispatch_minor_to_major(&string_cell(row, "amount_minor")),
+                    worker_earning: dispatch_minor_to_major(&string_cell(row, "worker_earning_minor")),
+                    currency: string_cell(row, "currency"),
+                    pickup_area,
+                    service_region_code: optional_cell(row, "service_region_code"),
+                    round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
+                    expires_at: optional_cell(row, "expires_at"),
+                    created_at: string_cell(row, "created_at"),
+                }
+            })
+            .collect())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_record_task_within_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    context: &DispatchCreateContext,
+    order: &PaidOrderFacts,
+    snapshot: &OrderSnapshot,
+    claim: Option<&sqlx::postgres::PgRow>,
+    now: &str,
+) -> Result<DispatchCreateOutcome, CommerceServiceError> {
+    let (claim_id, bidder_user_id, claim_status, accepted_at, delivered_at, completed_at) =
+        match claim {
+            Some(row) => (
+                Some(string_cell(row, "id")),
+                Some(string_cell(row, "bidder_user_id")),
+                Some(string_cell(row, "status")),
+                optional_cell(row, "accepted_at"),
+                optional_cell(row, "delivered_at"),
+                optional_cell(row, "completed_at"),
+            ),
+            None => (None, None, None, None, None, None),
+        };
+    let (task_status, blocked_reason): (&str, Option<&str>) = match claim_status.as_deref() {
+        Some("accepted") => ("assigned", None),
+        Some("in_delivery") => ("in_service", None),
+        Some("delivered") => ("delivered", None),
+        Some("completed") => ("completed", None),
+        Some("rejected" | "withdrawn" | "cancelled") => ("cancelled", None),
+        Some(_) => ("pending", Some("claim_conflict")),
+        None => ("pending", Some("claim_missing")),
+    };
+    let service_type = snapshot
+        .service_type
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "professional_service".to_owned());
+    let policy = load_policy_facts(
+        transaction,
+        &context.tenant_id,
+        context.organization_id.as_deref(),
+        &service_type,
+        DispatchProfile::Professional,
+    )
+    .await?;
+    let (platform_fee, worker_earning) = split_dispatch_amount(order.amount_minor, policy.commission_rate_bp);
+
+    // Record tasks mirror the claim assignee when a worker row exists.
+    let worker = match &bidder_user_id {
+        Some(user_id) => {
+            let row = sqlx::query(
+                "SELECT id, organization_id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND user_id = $2",
+            )
+            .bind(&context.tenant_id)
+            .bind(user_id)
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("load claim bidder worker", e))?;
+            row.map(|row| WorkerFacts {
+                id: string_cell(&row, "id"),
+                organization_id: string_cell(&row, "organization_id"),
+            })
+        }
+        None => None,
+    };
+    let assigned_worker_id = worker.as_ref().map(|worker| worker.id.clone());
+    let assigned_worker_org_id = worker.as_ref().map(|worker| worker.organization_id.clone());
+
+    let task_id = sdkwork_utils_rust::uuid();
+    let dispatch_no = build_dispatch_no(now, &task_id);
+    let snapshot_json = policy_snapshot_json(
+        &policy,
+        order.merchant_organization_id.as_deref(),
+        &[
+            ("recordTask", true),
+            ("claimMissing", blocked_reason == Some("claim_missing")),
+            ("claimConflict", blocked_reason == Some("claim_conflict")),
+        ],
+        0,
+    );
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_dispatch_task (
+            id, tenant_id, organization_id, dispatch_no, order_id, order_no, source,
+            profile, service_type, mode, status, requester_user_id, requester_org_id,
+            claim_id, service_region_code, goods_note, amount_minor, currency,
+            platform_fee_minor, worker_earning_minor, commission_rate_bp,
+            policy_snapshot_json, assigned_worker_id, assigned_worker_org_id,
+            accepted_at, delivered_at, completed_at,
+            cancelled_at, cancel_reason,
+            version, request_no, idempotency_key, created_at, updated_at)
+        VALUES (
+            $1, $2, $3, $4, $5, $6, 'demand_claim', 'professional', $7, 'assign', $8,
+            $9, $10, $11, $12, $13, CAST($14 AS NUMERIC), $15,
+            CAST($16 AS NUMERIC), CAST($17 AS NUMERIC), $18, $19, $20, $21,
+            CAST($22 AS TIMESTAMPTZ), CAST($23 AS TIMESTAMPTZ),
+            CAST($24 AS TIMESTAMPTZ),
+            CASE WHEN $8 = 'cancelled' THEN CAST($25 AS TIMESTAMPTZ) END,
+            CASE WHEN $8 = 'cancelled' THEN $26 END,
+            1, $27, $28, CAST($25 AS TIMESTAMPTZ), CAST($25 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(&task_id)
+    .bind(&context.tenant_id)
+    .bind(context.organization_id.as_deref().unwrap_or("0"))
+    .bind(&dispatch_no)
+    .bind(&context.order_id)
+    .bind(order.order_no.as_deref())
+    .bind(&service_type)
+    .bind(task_status)
+    .bind(&context.owner_user_id)
+    .bind(context.organization_id.as_deref())
+    .bind(claim_id.as_deref())
+    .bind(snapshot.service_region_code.as_deref())
+    .bind(snapshot.goods_note.as_deref())
+    .bind(order.amount_minor.to_string())
+    .bind(&order.currency_code)
+    .bind(platform_fee.to_string())
+    .bind(worker_earning.to_string())
+    .bind(policy.commission_rate_bp)
+    .bind(serde_json::to_string(&snapshot_json).unwrap_or_else(|_| "{}".to_owned()))
+    .bind(assigned_worker_id.as_deref())
+    .bind(assigned_worker_org_id.as_deref())
+    .bind(accepted_at.as_deref())
+    .bind(delivered_at.as_deref())
+    .bind(completed_at.as_deref())
+    .bind(now)
+    .bind(match blocked_reason {
+        Some("claim_missing") => Some("demand claim handoff link missing"),
+        Some("claim_conflict") => Some("demand claim is not awarded yet"),
+        _ => None,
+    })
+    .bind(&context.request_no)
+    .bind(&context.idempotency_key)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|e| map_sqlx_store_error("insert record dispatch task", e))?;
+
+    insert_event_tx(
+        transaction,
+        &context.tenant_id,
+        &task_id,
+        "dispatch.created",
+        None,
+        task_status,
+        DispatchActorType::System,
+        None,
+        blocked_reason.map(|_| "demand claim handoff recorded as pending"),
+        serde_json::json!({
+            "source": "demand_claim",
+            "claimId": claim_id,
+            "claimStatus": claim_status,
+        }),
+        &format!("{task_id}:created"),
+        now,
+    )
+    .await?;
+
+    if task_status == "completed" {
+        if let Some(worker_facts) = &worker {
+            let base = completed_at.as_deref().unwrap_or(now);
+            let available_at = timestamps_after_seconds(base, 7 * 86_400);
+            sqlx::query(
+                r#"
+                INSERT INTO commerce_dispatch_earning (
+                    id, tenant_id, task_id, order_id, worker_id, worker_org_id,
+                    gross_amount_minor, platform_fee_minor, net_amount_minor, currency,
+                    status, available_at, dispute_deadline_at, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, CAST($7 AS NUMERIC), CAST($8 AS NUMERIC),
+                        CAST($9 AS NUMERIC), $10, 'pending', CAST($11 AS TIMESTAMPTZ),
+                        CAST($12 AS TIMESTAMPTZ), CAST($13 AS TIMESTAMPTZ), CAST($13 AS TIMESTAMPTZ))
+                ON CONFLICT (tenant_id, task_id, COALESCE(stage_id, '')) DO NOTHING
+                "#,
+            )
+            .bind(sdkwork_utils_rust::uuid())
+            .bind(&context.tenant_id)
+            .bind(&task_id)
+            .bind(&context.order_id)
+            .bind(&worker_facts.id)
+            .bind(&worker_facts.organization_id)
+            .bind(order.amount_minor.to_string())
+            .bind(platform_fee.to_string())
+            .bind(worker_earning.to_string())
+            .bind(&order.currency_code)
+            .bind(&available_at)
+            .bind(&available_at)
+            .bind(now)
+            .execute(&mut **transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("insert record task earning", e))?;
+        }
+    }
+
+    let (order_status, fulfillment_status) = if task_status == "completed" {
+        (Some("completed"), Some("fulfilled"))
+    } else if task_status == "cancelled" {
+        (None, None)
+    } else {
+        (None, Some("processing"))
+    };
+    update_order_projection_tx(
+        transaction,
+        &context.tenant_id,
+        &context.order_id,
+        task_status,
+        order_status,
+        fulfillment_status,
+        now,
+    )
+    .await?;
+    Ok(DispatchCreateOutcome {
+        task_id,
+        created: true,
+        replayed: false,
+    })
+}
+
 impl DispatchTaskStore for PostgresDispatchRepository {
     fn create_task_for_paid_order<'a>(
         &'a self,
         context: DispatchCreateContext,
     ) -> sdkwork_order_service::DispatchCreateFuture<'a> {
         Box::pin(async move { PostgresDispatchRepository::create_task_for_paid_order(self, &context).await })
+    }
+
+    fn create_record_task_for_paid_order<'a>(
+        &'a self,
+        context: DispatchCreateContext,
+    ) -> sdkwork_order_service::DispatchCreateFuture<'a> {
+        Box::pin(async move { PostgresDispatchRepository::create_record_task_for_paid_order(self, &context).await })
     }
 }
 
@@ -4709,17 +5060,31 @@ impl PostgresDispatchRepository {
         &self,
         tenant_id: &str,
         user_id: &str,
-    ) -> Result<Vec<DispatchEarningView>, CommerceServiceError> {
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchEarningView>, i64), CommerceServiceError> {
         let Some(worker) = self.load_worker_any(tenant_id, user_id).await? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         };
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
         let rows = sqlx::query(EARNING_SELECT_BY_WORKER)
             .bind(tenant_id)
             .bind(&worker.id)
+            .bind(page_size)
+            .bind(offset)
             .fetch_all(&self.pool)
             .await
             .map_err(|e| map_sqlx_store_error("list dispatch earnings", e))?;
-        Ok(rows.iter().map(map_earning_view).collect())
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM commerce_dispatch_earning WHERE tenant_id = $1 AND worker_id = $2",
+        )
+        .bind(tenant_id)
+        .bind(&worker.id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("count dispatch earnings", e))?;
+        Ok((rows.iter().map(map_earning_view).collect(), total))
     }
 
     pub async fn earning_summary(
@@ -6100,7 +6465,7 @@ const EARNING_SELECT_BY_WORKER: &str = concat!(
     "TO_CHAR(settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS settled_at, ",
     "TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, ",
     "TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at ",
-    "FROM commerce_dispatch_earning WHERE tenant_id = $1 AND worker_id = $2 ORDER BY created_at DESC, id DESC LIMIT 200"
+    "FROM commerce_dispatch_earning WHERE tenant_id = $1 AND worker_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"
 );
 
 const EARNING_SELECT_BACKEND: &str = concat!(

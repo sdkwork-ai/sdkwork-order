@@ -43,6 +43,14 @@ pub trait DispatchTaskStore: Send + Sync {
         &'a self,
         context: DispatchCreateContext,
     ) -> DispatchCreateFuture<'a>;
+
+    /// Q13-A handoff: create the record-type task mirroring an awarded
+    /// demand claim whose delivery already happened on the claim itself
+    /// (no stage duplication). Idempotent by order, like task creation.
+    fn create_record_task_for_paid_order<'a>(
+        &'a self,
+        context: DispatchCreateContext,
+    ) -> DispatchCreateFuture<'a>;
 }
 
 pub const DISPATCH_TASK_STORE_PORT: &str = "commerce.dispatch_task_store";

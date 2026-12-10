@@ -407,6 +407,26 @@ pub struct DispatchHallItemView {
     pub created_at: String,
 }
 
+/// One outstanding push offer visible to its worker (offer inbox).
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchOfferView {
+    pub id: String,
+    pub task_id: String,
+    pub dispatch_no: String,
+    pub order_id: String,
+    pub profile: String,
+    pub service_type: String,
+    pub amount: String,
+    pub worker_earning: String,
+    pub currency: String,
+    pub pickup_area: Option<String>,
+    pub service_region_code: Option<String>,
+    pub round_no: i32,
+    pub expires_at: Option<String>,
+    pub created_at: String,
+}
+
 /// Append-only task timeline row.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -119,6 +119,10 @@ pub fn app_dispatch_task_router_with_postgres_pool(pool: PgPool) -> Router {
             get(list_my_credentials).post(create_my_credential),
         )
         .route("/app/v3/api/orders/dispatch_earnings", get(list_my_earnings))
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me/offers",
+            get(list_my_offers),
+        )
         .route("/app/v3/api/orders/dispatch_earnings/summary", get(dispatch_earning_summary))
         .with_state(state)
 }
@@ -881,6 +885,31 @@ async fn list_my_earnings(
     State(state): State<DispatchState>,
     context: Option<Extension<WebRequestContext>>,
     iam: Option<Extension<IamAppContext>>,
+    Query(params): Query<DispatchTasksQuery>,
+) -> Response {
+    let request_context = context.as_ref().map(|Extension(value)| value);
+    let subject = match subject_from(iam.as_ref(), request_context) {
+        Ok(subject) => subject,
+        Err(error) => return map_service_error(request_context, error),
+    };
+    let page_params = match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    match state
+        .repository
+        .list_my_earnings(&subject.tenant_id, &subject.user_id, page_params.page, page_params.page_size)
+        .await
+    {
+        Ok((earnings, total)) => success_items(request_context, earnings, total, page_params),
+        Err(error) => map_service_error(request_context, error),
+    }
+}
+
+async fn list_my_offers(
+    State(state): State<DispatchState>,
+    context: Option<Extension<WebRequestContext>>,
+    iam: Option<Extension<IamAppContext>>,
 ) -> Response {
     let request_context = context.as_ref().map(|Extension(value)| value);
     let subject = match subject_from(iam.as_ref(), request_context) {
@@ -889,16 +918,16 @@ async fn list_my_earnings(
     };
     match state
         .repository
-        .list_my_earnings(&subject.tenant_id, &subject.user_id)
+        .list_my_offers(&subject.tenant_id, &subject.user_id)
         .await
     {
-        Ok(earnings) => {
-            let total = earnings.len() as i64;
+        Ok(offers) => {
+            let total = offers.len() as i64;
             success_items(
                 request_context,
-                earnings,
+                offers,
                 total,
-                crate::api_response::parse_offset_list_params(Some(1), Some(200)),
+                crate::api_response::parse_offset_list_params(Some(1), Some(50)),
             )
         }
         Err(error) => map_service_error(request_context, error),

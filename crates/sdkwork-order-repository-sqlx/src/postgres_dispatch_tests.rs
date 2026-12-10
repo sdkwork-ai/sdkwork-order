@@ -27,12 +27,25 @@ async fn dispatch_pool() -> sqlx::PgPool {
     let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
         .await
         .expect("PostgreSQL contract test database");
-    for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036] {
-        sqlx::raw_sql(migration)
-            .execute(&pool)
-            .await
-            .expect("apply dispatch migrations");
+    // Parallel tests in this binary each bootstrap; serialize the DDL
+    // application behind a session advisory lock so concurrent migration
+    // application cannot deadlock on catalog locks.
+    let mut connection = pool.acquire().await.expect("acquire bootstrap connection");
+    sqlx::query("SELECT pg_advisory_lock(hashtext('sdkwork_order_dispatch_e2e'))")
+        .execute(&mut *connection)
+        .await
+        .expect("lock dispatch migration bootstrap");
+    let apply_result: Result<(), sqlx::Error> = async {
+        for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036] {
+            sqlx::raw_sql(migration).execute(&mut *connection).await?;
+        }
+        Ok(())
     }
+    .await;
+    let _ = sqlx::query("SELECT pg_advisory_unlock(hashtext('sdkwork_order_dispatch_e2e'))")
+        .execute(&mut *connection)
+        .await;
+    apply_result.expect("apply dispatch migrations");
     pool
 }
 
@@ -277,7 +290,7 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
     .expect("read order projection");
     assert_eq!(dispatch_status.as_deref(), Some("completed"));
     assert_eq!(order_status, "completed");
-    let earnings = repo.list_my_earnings(TENANT, worker_user).await.expect("earnings");
+    let earnings = repo.list_my_earnings(TENANT, worker_user, 1, 50).await.expect("earnings").0;
     let earning = earnings.iter().find(|e| e.task_id == task_id).expect("earning created");
     assert_eq!(earning.net_amount, "10.80"); // 12.00 - 10% commission (default policy)
     assert_eq!(earning.status, "pending");
@@ -642,7 +655,7 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
 
     // Tranches: gross 1000.00, commission default 10% from policy upsert defaults
     // (1000bp) -> net 900.00 split 20/30/50 = 180/270/450.
-    let earnings = repo.list_my_earnings(TENANT, lawyer).await.expect("lawyer earnings");
+    let earnings = repo.list_my_earnings(TENANT, lawyer, 1, 50).await.expect("lawyer earnings").0;
     let mine: Vec<_> = earnings.iter().filter(|e| e.task_id == task_id).collect();
     assert_eq!(mine.len(), 3, "three tranches expected, got {mine:?}");
     let mut nets: Vec<String> = mine.iter().map(|e| e.net_amount.clone()).collect();
@@ -792,4 +805,192 @@ async fn postgres_dispatch_offer_expiry_redispatches_then_expires_with_refund() 
     .await
     .expect("count expiry refund");
     assert_eq!(refund_count, 1, "expiry opens exactly one refund request");
+}
+
+#[tokio::test]
+async fn postgres_dispatch_demand_claim_record_task_mirrors_completed_claim() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let bidder = "dispatch-claim-bidder-1";
+    let worker_id = approve_worker(&repo, bidder, &["other"], &[]).await;
+    let order_id = "dispatch-order-claim-1";
+    let owner = "dispatch-claim-publisher-1";
+    seed_paid_order(&pool, order_id, owner, "demand_claim", "80000", "{}").await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior record task");
+    let now = sdkwork_order_service::canonical_now_timestamp();
+    sqlx::query("DELETE FROM commerce_demand_claim WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior claim");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_demand_claim (
+            id, tenant_id, organization_id, claim_no, demand_id, demand_title, demand_type,
+            publisher_user_id, bidder_user_id, quote_amount_minor, quote_currency, proposal,
+            status, order_id, order_no, request_no, idempotency_key,
+            submitted_at, accepted_at, started_at, delivered_at, completed_at, created_at, updated_at)
+        VALUES (
+            'dispatch-claim-1', $1, '0', 'DC-TEST-1', 'demand-1', '网站建设', 'other',
+            $2, $3, CAST(80000 AS NUMERIC), 'CNY', 'proposal', 'completed', $4, $5,
+            'req-claim-1', 'idem-claim-1',
+            CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ),
+            CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(TENANT)
+    .bind(owner)
+    .bind(bidder)
+    .bind(order_id)
+    .bind(format!("NO-{order_id}"))
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .expect("seed completed claim");
+
+    let outcome = repo
+        .create_record_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: now.clone(),
+            request_no: "test-req-claim".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Professional,
+        })
+        .await
+        .expect("create record task");
+    assert!(outcome.created);
+    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load record task").expect("record task");
+    assert_eq!(task.source, "demand_claim");
+    assert_eq!(task.profile, "professional");
+    assert_eq!(task.status, "completed");
+    assert_eq!(task.claim_id.as_deref(), Some("dispatch-claim-1"));
+    assert_eq!(task.assigned_worker_id.as_deref(), Some(worker_id.as_str()));
+
+    // No stage rows on the record path (claim already delivered).
+    let stages = repo.list_stages(TENANT, &outcome.task_id, owner).await.expect("list record stages");
+    assert!(stages.is_empty(), "record tasks never duplicate claim stages");
+
+    let earnings = repo.list_my_earnings(TENANT, bidder, 1, 50).await.expect("bidder earnings").0;
+    let earning = earnings.iter().find(|e| e.task_id == outcome.task_id).expect("record earning");
+    assert_eq!(earning.net_amount, "720.00");
+    assert_eq!(earning.status, "pending");
+
+    // Replay is idempotent.
+    let replay = repo
+        .create_record_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: now,
+            request_no: "test-req-claim-2".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Professional,
+        })
+        .await
+        .expect("replay record task");
+    assert!(replay.replayed);
+    assert_eq!(replay.task_id, outcome.task_id);
+}
+
+#[tokio::test]
+async fn postgres_dispatch_my_offers_lists_only_addressed_worker_offers() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let preferred = "dispatch-offer-target-1";
+    let bystander = "dispatch-offer-bystander-1";
+    approve_worker(&repo, preferred, &["errand"], &[]).await;
+    approve_worker(&repo, bystander, &["errand"], &[]).await;
+    let order_id = "dispatch-order-offers-1";
+    let owner = "dispatch-requester-5";
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "1500",
+        &instant_snapshot(&format!(r#","preferredWorkerId":"{preferred}""#)),
+    )
+    .await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior offers task");
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-offers".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create offered task");
+    let offers = repo.list_my_offers(TENANT, preferred).await.expect("preferred offers");
+    assert!(
+        offers.iter().any(|offer| offer.task_id == outcome.task_id),
+        "preferred worker sees the offer: {offers:?}"
+    );
+    let other_offers = repo.list_my_offers(TENANT, bystander).await.expect("bystander offers");
+    assert!(
+        other_offers.iter().all(|offer| offer.task_id != outcome.task_id),
+        "unaddressed worker must not see the offer"
+    );
+}
+
+#[tokio::test]
+async fn postgres_dispatch_earnings_pagination_is_server_side() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let user = "dispatch-earnings-pager-1";
+    let worker_id = approve_worker(&repo, user, &["errand"], &[]).await;
+    let now = sdkwork_order_service::canonical_now_timestamp();
+    sqlx::query("DELETE FROM commerce_dispatch_earning WHERE tenant_id = $1 AND worker_id = $2")
+        .bind(TENANT)
+        .bind(&worker_id)
+        .execute(&pool)
+        .await
+        .expect("clear pager earnings");
+    for index in 0..3 {
+        sqlx::query(
+            r#"
+            INSERT INTO commerce_dispatch_earning (
+                id, tenant_id, task_id, order_id, worker_id, gross_amount_minor,
+                platform_fee_minor, net_amount_minor, currency, status, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, CAST(1000 AS NUMERIC), CAST(100 AS NUMERIC),
+                    CAST(900 AS NUMERIC), 'CNY', 'pending', CAST($6 AS TIMESTAMPTZ) + ($7 * INTERVAL '1 minute'),
+                    CAST($6 AS TIMESTAMPTZ) + ($7 * INTERVAL '1 minute'))
+            "#,
+        )
+        .bind(format!("dispatch-earning-pager-{index}"))
+        .bind(TENANT)
+        .bind(format!("dispatch-task-pager-{index}"))
+        .bind(format!("dispatch-order-pager-{index}"))
+        .bind(&worker_id)
+        .bind(&now)
+        .bind(index)
+        .execute(&pool)
+        .await
+        .expect("seed pager earning");
+    }
+    let (page1, total1) = repo.list_my_earnings(TENANT, user, 1, 2).await.expect("earnings page 1");
+    assert_eq!(page1.len(), 2);
+    assert_eq!(total1, 3);
+    let (page2, _total2) = repo.list_my_earnings(TENANT, user, 2, 2).await.expect("earnings page 2");
+    assert_eq!(page2.len(), 1);
+    assert!(page1.iter().all(|e| !page2.iter().any(|other| other.id == e.id)));
 }

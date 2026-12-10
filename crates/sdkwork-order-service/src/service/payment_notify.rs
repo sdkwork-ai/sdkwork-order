@@ -232,8 +232,11 @@ fn build_payment_notify_registry(
             .with(Arc::new(crate::service::dispatch_notify::DispatchNotifyHandler::new(
                 PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
                 crate::DispatchProfile::Professional,
-                store,
-            ))),
+                store.clone(),
+            )))
+            .with(Arc::new(
+                crate::service::dispatch_notify::DemandClaimRecordNotifyHandler::new(store),
+            )),
         None => registry,
     }
 }

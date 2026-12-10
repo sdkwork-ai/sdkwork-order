@@ -382,6 +382,12 @@ const HTTP_ROUTES: &[HttpRoute] = &[
     .with_idempotent(true),
     HttpRoute::dual_token(
         HttpMethod::Get,
+        "/app/v3/api/orders/dispatch_workers/me/offers",
+        "dispatchWorkers",
+        "dispatchWorkers.offers.list",
+    ),
+    HttpRoute::dual_token(
+        HttpMethod::Get,
         "/app/v3/api/orders/dispatch_earnings",
         "dispatchEarnings",
         "dispatchEarnings.list",

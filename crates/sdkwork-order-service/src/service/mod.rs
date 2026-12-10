@@ -14,7 +14,9 @@ pub use account_value_fulfillment::{
     recover_account_value_credit_intent,
 };
 pub use account_value_request_execution::execute_account_value_request_review;
-pub use dispatch_notify::{DispatchNotifyHandler, DISPATCH_FULFILLMENT_STATUS};
+pub use dispatch_notify::{
+    DemandClaimRecordNotifyHandler, DispatchNotifyHandler, DISPATCH_FULFILLMENT_STATUS,
+};
 pub use coupon_recharge_fulfillment::{
     redeem_coupon_and_fulfill_account_value_order, redeem_coupon_and_fulfill_order,
     CouponFulfilledBenefit, CouponFulfillmentError, CouponFulfillmentOutcome,
@@ -198,6 +200,7 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "dispatchHall.list",
             "dispatchHall.statistics.retrieve",
             "dispatchWorkers.me.retrieve",
+            "dispatchWorkers.offers.list",
             "dispatchWorkers.credentials.list",
             "dispatchEarnings.list",
             "dispatchEarnings.summary.retrieve",
