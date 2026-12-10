@@ -336,7 +336,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
               </button>
             </div>
           </section>
-        ) : null) : null}
+        )) : null}
 
         {tab === "grab" ? (
         <section aria-labelledby="dispatch-hall-title" className="mb-4">
