@@ -2,6 +2,7 @@ mod account_value;
 mod app_template;
 mod cart;
 mod demand_claim;
+mod dispatch;
 mod fulfillment;
 mod membership;
 mod order_classification;
@@ -35,6 +36,26 @@ pub use demand_claim::{
     DEMAND_CLAIM_STATUS_CANCELLED, DEMAND_CLAIM_STATUS_COMPLETED, DEMAND_CLAIM_STATUS_DELIVERED,
     DEMAND_CLAIM_STATUS_IN_DELIVERY, DEMAND_CLAIM_STATUS_REJECTED, DEMAND_CLAIM_STATUS_SHORTLISTED,
     DEMAND_CLAIM_STATUS_SUBMITTED, DEMAND_CLAIM_STATUS_WITHDRAWN,
+};
+pub use dispatch::{
+    build_dispatch_no, dispatch_major_to_minor, dispatch_minor_to_major, geohash_encode,
+    haversine_meters, professional_refundable_minor, rough_area_label, split_dispatch_amount,
+    stage_tranche_amount, validate_stage_template_command, DispatchActorType,
+    DispatchCredentialCreateCommand, DispatchCredentialView, DispatchEarningView,
+    DispatchEventView, DispatchHallItemView, DispatchHallStatisticsView, DispatchMaterialReviewCommand,
+    DispatchMaterialStatus, DispatchMaterialSubmitCommand, DispatchMaterialView, DispatchOfferStatus,
+    DispatchPolicyUpsertCommand, DispatchPolicyView, DispatchProfile, DispatchStageRejectCommand,
+    DispatchStageStatus, DispatchStageSubmitCommand, DispatchStageTemplateCreateCommand,
+    DispatchStageTemplateItemCommand, DispatchStageTemplateItemView, DispatchStageTemplateView,
+    DispatchStageView, DispatchTaskAction, DispatchTaskActionCommand, DispatchTaskStatisticsView,
+    DispatchTaskStatus, DispatchTaskView, DispatchViewerRole, DispatchWorkerApplyCommand,
+    DispatchWorkerLocationCommand, DispatchWorkerUpdateCommand, DispatchWorkerView,
+    DISPATCH_SUBJECT_DEMAND_CLAIM, DISPATCH_SUBJECT_LOCAL_SERVICE,
+    DISPATCH_SUBJECT_PROFESSIONAL_SERVICE, DISPATCH_TASK_STATUS_ARRIVED,
+    DISPATCH_TASK_STATUS_ASSIGNED, DISPATCH_TASK_STATUS_CANCELLED, DISPATCH_TASK_STATUS_COMPLETED,
+    DISPATCH_TASK_STATUS_DELIVERED, DISPATCH_TASK_STATUS_EXPIRED, DISPATCH_TASK_STATUS_IN_SERVICE,
+    DISPATCH_TASK_STATUS_OFFERING, DISPATCH_TASK_STATUS_PENDING, DISPATCH_TASK_STATUS_REASSIGNING,
+    DISPATCH_TASK_STATUS_SETTLED,
 };
 pub use fulfillment::{FulfillPointsRechargeOrderOutcome, PointsRechargeFulfillmentContext};
 pub use membership::CreateMembershipOrderOutcome;

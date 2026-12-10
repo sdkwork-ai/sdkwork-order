@@ -2,6 +2,7 @@ mod account_ledger;
 mod account_value;
 mod app_template_fulfillment;
 mod cart;
+mod dispatch;
 mod membership_fulfillment;
 mod owner_order_payment;
 mod partner_relation;
@@ -19,6 +20,11 @@ pub use partner_relation::{
 };
 
 pub use cart::{CartStoreFuture, CommerceCartStore};
+pub use dispatch::{
+    dispatch_cancel_refund_idempotency_key, dispatch_create_idempotency_key,
+    dispatch_earning_credit_idempotency_key, DispatchCreateContext, DispatchCreateFuture,
+    DispatchCreateOutcome, DispatchTaskStore, DISPATCH_TASK_STORE_PORT,
+};
 
 pub use account_ledger::{
     points_recharge_compensation_idempotency_key, points_recharge_compensation_transaction_no,

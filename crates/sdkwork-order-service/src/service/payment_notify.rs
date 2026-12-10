@@ -61,6 +61,16 @@ pub const PAYMENT_NOTIFY_BUSINESS_PRODUCT: &str = "product";
 /// Canonical business type for virtual goods orders (payment success IS
 /// delivery; fulfilled through the virtual-goods fulfillment port).
 pub const PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS: &str = "virtual_goods";
+/// Canonical business type for instant local-service orders (errand /
+/// delivery / home service; fulfilled by a dispatch task, see
+/// `service::dispatch_notify`).
+pub const PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE: &str = "local_service";
+/// Canonical business type for enterprise professional-service orders
+/// (fulfilled by a staged dispatch task).
+pub const PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE: &str = "professional_service";
+/// Demand-claim handoff business type (DEMAND_CLAIM_SPEC §9; recognition
+/// only until the Q13 handoff timing is decided).
+pub const PAYMENT_NOTIFY_BUSINESS_DEMAND_CLAIM: &str = "demand_claim";
 /// Canonical business type for virtual goods / external fulfillment orders.
 pub const PAYMENT_NOTIFY_BUSINESS_EXTERNAL: &str = "external";
 /// Fallback business type when the order subject cannot be resolved.

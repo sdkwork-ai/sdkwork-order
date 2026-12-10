@@ -4,10 +4,11 @@ use crate::service::payment_notify::{
     default_payment_notify_handler_registry, dispatch_payment_notify_handler,
     PaymentNotifyHandlerRegistry, PAYMENT_NOTIFY_BUSINESS_ACCOUNT_RECHARGE_PACKAGE,
     PAYMENT_NOTIFY_BUSINESS_APP_TEMPLATE, PAYMENT_NOTIFY_BUSINESS_COUPON_RECHARGE,
-    PAYMENT_NOTIFY_BUSINESS_EXTERNAL, PAYMENT_NOTIFY_BUSINESS_MEMBERSHIP,
+    PAYMENT_NOTIFY_BUSINESS_DEMAND_CLAIM, PAYMENT_NOTIFY_BUSINESS_EXTERNAL,
+    PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE, PAYMENT_NOTIFY_BUSINESS_MEMBERSHIP,
     PAYMENT_NOTIFY_BUSINESS_POINTS_RECHARGE, PAYMENT_NOTIFY_BUSINESS_PRODUCT,
-    PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE, PAYMENT_NOTIFY_BUSINESS_UNKNOWN,
-    PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS,
+    PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE, PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE,
+    PAYMENT_NOTIFY_BUSINESS_UNKNOWN, PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS,
 };
 use crate::{
     MembershipPurchaseSettlementSnapshot, OrderPaymentSettlementAttempt,
@@ -25,6 +26,9 @@ pub enum OrderSubjectKind {
     CouponRecharge,
     Product,
     VirtualGoods,
+    LocalService,
+    ProfessionalService,
+    DemandClaim,
     Membership,
     AppTemplate,
     CouponPackage,
@@ -55,6 +59,11 @@ impl OrderSubjectKind {
             Some(value) if value.eq_ignore_ascii_case("virtual_goods") => Self::VirtualGoods,
             Some(value) if value.eq_ignore_ascii_case("virtual") => Self::VirtualGoods,
             Some(value) if value.eq_ignore_ascii_case("virtual_delivery") => Self::VirtualGoods,
+            Some(value) if value.eq_ignore_ascii_case("local_service") => Self::LocalService,
+            Some(value) if value.eq_ignore_ascii_case("professional_service") => {
+                Self::ProfessionalService
+            }
+            Some(value) if value.eq_ignore_ascii_case("demand_claim") => Self::DemandClaim,
             Some(value) if value.eq_ignore_ascii_case("membership") => Self::Membership,
             Some(value) if value.eq_ignore_ascii_case("membership_activation") => Self::Membership,
             Some(value) if value.eq_ignore_ascii_case(crate::APP_TEMPLATE_ORDER_SUBJECT) => {
@@ -85,6 +94,8 @@ impl OrderSubjectKind {
                 | Self::CouponRecharge
                 | Self::Membership
                 | Self::AppTemplate
+                | Self::LocalService
+                | Self::ProfessionalService
         )
     }
 
@@ -114,6 +125,9 @@ impl OrderSubjectKind {
             // payment success IS delivery, so the split must be observable in
             // settlement status, metrics, and replay tooling.
             Self::VirtualGoods => PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS,
+            Self::LocalService => PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE,
+            Self::ProfessionalService => PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
+            Self::DemandClaim => PAYMENT_NOTIFY_BUSINESS_DEMAND_CLAIM,
             Self::Membership => PAYMENT_NOTIFY_BUSINESS_MEMBERSHIP,
             Self::AppTemplate => PAYMENT_NOTIFY_BUSINESS_APP_TEMPLATE,
             Self::CouponPackage | Self::External => PAYMENT_NOTIFY_BUSINESS_EXTERNAL,

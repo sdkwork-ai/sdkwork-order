@@ -1,6 +1,7 @@
 mod account_value_fulfillment;
 mod account_value_request_execution;
 mod coupon_recharge_fulfillment;
+mod dispatch_notify;
 mod order_payment_settlement;
 mod payment_notify;
 mod payment_notify_orchestration;
@@ -13,6 +14,7 @@ pub use account_value_fulfillment::{
     recover_account_value_credit_intent,
 };
 pub use account_value_request_execution::execute_account_value_request_review;
+pub use dispatch_notify::{DispatchNotifyHandler, DISPATCH_FULFILLMENT_STATUS};
 pub use coupon_recharge_fulfillment::{
     redeem_coupon_and_fulfill_account_value_order, redeem_coupon_and_fulfill_order,
     CouponFulfilledBenefit, CouponFulfillmentError, CouponFulfillmentOutcome,
@@ -32,8 +34,10 @@ pub use payment_notify::{
     PointsRechargeNotifyHandler, UnknownSubjectNotifyHandler, VirtualGoodsNotifyHandler,
     PAYMENT_NOTIFY_BUSINESS_ACCOUNT_RECHARGE_PACKAGE, PAYMENT_NOTIFY_BUSINESS_APP_TEMPLATE,
     PAYMENT_NOTIFY_BUSINESS_COUPON_RECHARGE, PAYMENT_NOTIFY_BUSINESS_EXTERNAL,
+    PAYMENT_NOTIFY_BUSINESS_DEMAND_CLAIM, PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE,
     PAYMENT_NOTIFY_BUSINESS_MEMBERSHIP, PAYMENT_NOTIFY_BUSINESS_POINTS_RECHARGE,
-    PAYMENT_NOTIFY_BUSINESS_PRODUCT, PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_PURCHASE,
+    PAYMENT_NOTIFY_BUSINESS_PRODUCT, PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
+    PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_PURCHASE,
     PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_RENEWAL, PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE,
     PAYMENT_NOTIFY_BUSINESS_UNKNOWN, PAYMENT_NOTIFY_BUSINESS_VIRTUAL_GOODS,
 };
@@ -112,6 +116,42 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "demandClaims.complete",
             "demandClaims.rework",
             "demandClaims.cancel",
+            "dispatchTasks.grab",
+            "dispatchTasks.accept",
+            "dispatchTasks.decline",
+            "dispatchTasks.arrive",
+            "dispatchTasks.start",
+            "dispatchTasks.deliver",
+            "dispatchTasks.complete",
+            "dispatchTasks.rework",
+            "dispatchTasks.release",
+            "dispatchTasks.cancel",
+            "dispatchTasks.materials.submit",
+            "dispatchTasks.materials.review",
+            "dispatchTasks.stages.submit",
+            "dispatchTasks.stages.confirm",
+            "dispatchTasks.stages.reject",
+            "dispatchWorkers.apply",
+            "dispatchWorkers.me.update",
+            "dispatchWorkers.me.online",
+            "dispatchWorkers.me.offline",
+            "dispatchWorkers.me.location.update",
+            "dispatchWorkers.credentials.create",
+            "backend.dispatchTasks.create",
+            "backend.dispatchTasks.assign",
+            "backend.dispatchTasks.reassign",
+            "backend.dispatchTasks.reopen",
+            "backend.dispatchTasks.cancel",
+            "backend.dispatchWorkers.approve",
+            "backend.dispatchWorkers.suspend",
+            "backend.dispatchCredentials.verify",
+            "backend.dispatchCredentials.reject",
+            "backend.dispatchPolicies.update",
+            "backend.dispatchStageTemplates.create",
+            "backend.dispatchStageTemplates.update",
+            "backend.dispatchStageTemplates.activate",
+            "backend.dispatchEarnings.settle",
+            "backend.dispatchEarnings.freeze",
         ],
         vec![
             "checkout.sessions.retrieve",
@@ -147,6 +187,24 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "demandClaims.retrieve",
             "demandClaims.statistics.retrieve",
             "demandClaims.events.list",
+            "dispatchTasks.list",
+            "dispatchTasks.retrieve",
+            "dispatchTasks.statistics.retrieve",
+            "dispatchTasks.events.list",
+            "dispatchTasks.stages.list",
+            "dispatchTasks.materials.list",
+            "dispatchHall.list",
+            "dispatchHall.statistics.retrieve",
+            "dispatchWorkers.me.retrieve",
+            "dispatchWorkers.credentials.list",
+            "dispatchEarnings.list",
+            "dispatchEarnings.summary.retrieve",
+            "backend.dispatchTasks.list",
+            "backend.dispatchTasks.retrieve",
+            "backend.dispatchWorkers.list",
+            "backend.dispatchPolicies.list",
+            "backend.dispatchStageTemplates.list",
+            "backend.dispatchEarnings.list",
         ],
         vec![
             crate::ports::ORDER_REPOSITORY_PORT,
