@@ -96,7 +96,40 @@ for (const file of collectFiles(path.join(appRoot, "src"), [".js", ".ts"])) {
 }
 
 // 5. Secret-shaped keys in committed JSON configs.
+// Two documented non-secret shapes are exempt:
+// - `accessTokenPermissionScope`: a permission-scope declaration (string
+//   array), not a credential.
+// - `SDKWORK_ACCESS_TOKEN` holding the public bootstrap JWT the topology
+//   materializer requires (alg "none", kid "public-app-token", placeholder
+//   app id) — a public identifier, not a secret. Any other token value
+//   under a secret-shaped key is still flagged.
 const secretKeyPattern = /(secret|privatekey|password|accesstoken|refreshtoken|apikey|api_key)/iu;
+
+function isPublicBootstrapToken(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const [headerPart] = value.split(".");
+  if (!headerPart) {
+    return false;
+  }
+  try {
+    const header = JSON.parse(Buffer.from(headerPart, "base64url").toString("utf8"));
+    return header?.kid === "public-app-token" && header?.alg === "none";
+  } catch {
+    return false;
+  }
+}
+
+function isExemptSecretShapedKey(key, value) {
+  if (key === "accessTokenPermissionScope" && Array.isArray(value)) {
+    return true;
+  }
+  if (key === "SDKWORK_ACCESS_TOKEN" && isPublicBootstrapToken(value)) {
+    return true;
+  }
+  return false;
+}
 const configFiles = [
   ...collectFiles(path.join(appRoot, "config"), [".json"]),
   path.join(appRoot, "project.config.json"),
@@ -119,7 +152,10 @@ for (const file of configFiles) {
       continue;
     }
     for (const [key, value] of Object.entries(node)) {
-      if (secretKeyPattern.test(key.replaceAll(/[-_\s]/gu, ""))) {
+      if (
+        secretKeyPattern.test(key.replaceAll(/[-_\s]/gu, "")) &&
+        !isExemptSecretShapedKey(key, value)
+      ) {
         problems.push(`${relative(file)}: secret-shaped config key "${key}" must not be committed`);
       }
       if (typeof value === "object" && value !== null) {
