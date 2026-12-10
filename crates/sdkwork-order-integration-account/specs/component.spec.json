@@ -72,8 +72,19 @@
       "PostgresCommerceAccountStore::compensate_ledger_fence"
     ],
     "dependencyApiSurfaces": [
-      "POST /backend/v3/api/wallet/adjustments (fenced credit)",
-      "POST /backend/v3/api/wallet/fulfillment_fences/compensate"
+      {
+        "method": "POST",
+        "path": "/backend/v3/api/wallet/adjustments",
+        "purpose": "fenced credit",
+        "runtimeMode": "external-service",
+        "requiredBaseUrlKey": "SDKWORK_ACCOUNT_BACKEND_API_ORIGIN"
+      },
+      {
+        "method": "POST",
+        "path": "/backend/v3/api/wallet/fulfillment_fences/compensate",
+        "runtimeMode": "external-service",
+        "requiredBaseUrlKey": "SDKWORK_ACCOUNT_BACKEND_API_ORIGIN"
+      }
     ],
     "events": [],
     "configKeys": [
