@@ -20,6 +20,10 @@ export function createOrderAppServiceMock(
     recharges: createMissingRechargesTree(),
     shipments: {} as SdkworkOrderAppService["shipments"],
     withdrawals: {} as SdkworkOrderAppService["withdrawals"],
+    orderDispatchTasks: {} as SdkworkOrderAppService["orderDispatchTasks"],
+    orderDispatchHall: {} as SdkworkOrderAppService["orderDispatchHall"],
+    orderDispatchWorkers: {} as SdkworkOrderAppService["orderDispatchWorkers"],
+    orderDispatchEarnings: {} as SdkworkOrderAppService["orderDispatchEarnings"],
   };
   return mergeOrderAppService(base, overrides);
 }

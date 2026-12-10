@@ -11,6 +11,7 @@ import {
   SdkworkOrderWithdrawalsPage,
 } from "@sdkwork/order-pc-admin-trade";
 import { SdkworkOrderPage } from "@sdkwork/order-pc-order";
+import { SdkworkOrderPcDispatchPage } from "@sdkwork/order-pc-dispatch";
 import { SdkworkThemeProvider } from "@sdkwork/ui-pc-react";
 
 function resolveStandaloneSurface(): "app" | "backend-admin" {
@@ -101,6 +102,17 @@ export function OrderAppShell({
     ),
     [orderController, locale, messages],
   );
+  const dispatchPage = useMemo(() => {
+    const pathname = typeof window === "undefined" ? "" : window.location.pathname;
+    if (!pathname.startsWith("/app/dispatch")) {
+      return null;
+    }
+    return (
+      <SdkworkOrderPcDispatchPage
+        initialTab={pathname.startsWith("/app/dispatch/grab") ? "grab" : "accept"}
+      />
+    );
+  }, [surface]);
   const adminPage = useMemo(() => {
     const screen = resolveAdminScreen(window.location.pathname);
     switch (screen) {
@@ -144,6 +156,8 @@ export function OrderAppShell({
           </p>
           <nav className="order-shell-nav" aria-label="Order surfaces">
             <a href="/app/order">买家订单</a>
+            <a href="/app/dispatch">接单中心</a>
+            <a href="/app/dispatch/grab">抢单中心</a>
             <a href="/admin/orders">订单监管</a>
             <a href="/admin/trade/overview">交易中心</a>
             <a href="/admin/trade/after-sales">售后单</a>
@@ -154,7 +168,7 @@ export function OrderAppShell({
           </nav>
         </header>
         <section className="order-shell-body" role="main">
-          {authConfigured ? (surface === "backend-admin" ? adminPage : buyerPage) : (
+          {authConfigured ? (surface === "backend-admin" ? adminPage : (dispatchPage ?? buyerPage)) : (
             <div className="order-shell-config-hint" role="alert">
               <p>
                 未配置 SDK 会话。请设置 <code>VITE_SDKWORK_ACCESS_TOKEN</code>

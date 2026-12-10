@@ -1101,6 +1101,9 @@ importers:
       '@sdkwork/order-pc-core':
         specifier: workspace:*
         version: link:packages/sdkwork-order-pc-core
+      '@sdkwork/order-pc-dispatch':
+        specifier: workspace:*
+        version: link:packages/sdkwork-order-pc-dispatch
       '@sdkwork/order-pc-order':
         specifier: workspace:*
         version: link:packages/sdkwork-order-pc-order
@@ -1308,6 +1311,40 @@ importers:
         specifier: workspace:*
         version: link:../../../../sdks/sdkwork-order-app-sdk/sdkwork-order-app-sdk-typescript
 
+  apps/sdkwork-order-pc/packages/sdkwork-order-pc-dispatch:
+    dependencies:
+      '@sdkwork/order-app-sdk':
+        specifier: workspace:*
+        version: link:../../../../sdks/sdkwork-order-app-sdk/sdkwork-order-app-sdk-typescript
+      '@sdkwork/order-pc-core':
+        specifier: workspace:*
+        version: link:../sdkwork-order-pc-core
+      '@sdkwork/order-service':
+        specifier: workspace:*
+        version: link:../../../sdkwork-order-common/packages/sdkwork-order-service
+      '@sdkwork/utils':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-utils/packages/sdkwork-utils-typescript
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.49.0(@types/react@19.2.14)(react@19.3.0)
+    devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.2.3(@types/react@19.2.14)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.0(react@19.3.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   apps/sdkwork-order-pc/packages/sdkwork-order-pc-order:
     dependencies:
       '@sdkwork/appbase-pc-react':
@@ -1396,6 +1433,9 @@ importers:
       '@sdkwork/order-pc-core':
         specifier: workspace:*
         version: link:../sdkwork-order-pc-core
+      '@sdkwork/order-pc-dispatch':
+        specifier: workspace:*
+        version: link:../sdkwork-order-pc-dispatch
       '@sdkwork/order-pc-order':
         specifier: workspace:*
         version: link:../sdkwork-order-pc-order

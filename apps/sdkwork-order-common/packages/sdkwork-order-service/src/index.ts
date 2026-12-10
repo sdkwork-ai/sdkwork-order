@@ -46,11 +46,19 @@ export type SdkworkOrderRechargesService = PublicSdkPort<SdkworkAppClient["recha
 export type SdkworkOrderMembershipsService = PublicSdkPort<SdkworkAppClient["memberships"]>;
 export type SdkworkOrderWithdrawalsService = PublicSdkPort<SdkworkAppClient["withdrawals"]>;
 export type SdkworkOrderShipmentsService = PublicSdkPort<SdkworkAppClient["shipments"]>;
+export type SdkworkOrderDispatchTasksService = PublicSdkPort<SdkworkAppClient["orderDispatchTasks"]>;
+export type SdkworkOrderDispatchHallService = PublicSdkPort<SdkworkAppClient["orderDispatchHall"]>;
+export type SdkworkOrderDispatchWorkersService = PublicSdkPort<SdkworkAppClient["orderDispatchWorkers"]>;
+export type SdkworkOrderDispatchEarningsService = PublicSdkPort<SdkworkAppClient["orderDispatchEarnings"]>;
 
 export type SdkworkOrderAppService = {
   checkout: SdkworkOrderCheckoutService;
   memberships: SdkworkOrderMembershipsService;
   orders: SdkworkOrderOrdersService;
+  orderDispatchEarnings: SdkworkOrderDispatchEarningsService;
+  orderDispatchHall: SdkworkOrderDispatchHallService;
+  orderDispatchTasks: SdkworkOrderDispatchTasksService;
+  orderDispatchWorkers: SdkworkOrderDispatchWorkersService;
   recharges: SdkworkOrderRechargesService;
   shipments: SdkworkOrderShipmentsService;
   withdrawals: SdkworkOrderWithdrawalsService;
@@ -496,6 +504,10 @@ export function createSdkworkOrderAppService(input: CreateSdkworkOrderAppService
     checkout: input.appClient.checkout,
     memberships: input.appClient.memberships,
     orders: input.appClient.orders,
+    orderDispatchEarnings: input.appClient.orderDispatchEarnings,
+    orderDispatchHall: input.appClient.orderDispatchHall,
+    orderDispatchTasks: input.appClient.orderDispatchTasks,
+    orderDispatchWorkers: input.appClient.orderDispatchWorkers,
     recharges: input.appClient.recharges,
     shipments: input.appClient.shipments,
     withdrawals: input.appClient.withdrawals,
