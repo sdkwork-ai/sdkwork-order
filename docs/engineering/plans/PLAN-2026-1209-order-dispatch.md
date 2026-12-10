@@ -1349,3 +1349,10 @@ pub trait DispatchSupplyPort: Send + Sync {
 - OpenAPI 路由挂载测试组合漏并派单路由（生产组合已挂载），app/backend 挂载测试补并后以真实 PG 全过（app 2/2、backend 4/4）。
 - `cargo test --workspace --no-fail-fast` 全绿：唯一失败为既有时间炸弹 `late_payment_disposition_postgres`（种子行 `next_attempt_at` 默认 `NOW()` 与固定逻辑窗口 2026-12-06 脱钩），已将种子时间钉在 fixture 时钟，2/2 通过；全仓退出码 0。
 - `pnpm test:vitest` 剩余 6 项失败经核查与派单无关：common mobile-react-orders 5 项为本机 React 19.3/19.2 双版本 `useSyncExternalStore` 环境问题，admin-orders 1 项为既有退款资产改造（`0e0189e`）后测试未同步。
+
+**商业化回归第三轮（verify 链全绿）**：
+
+- 既有治理漂移已清：`sync-workspace` 同步注册表（appbase 两包 + 本仓 app-sdk 入册）、`agent.workflow.json` 补 `sdkwork-course` 与自指 `sdkwork-order` 依赖项、`integration-account` spec 的 `dependencyApiSurfaces` 改对象形态；`verify-repo`、workspace-member-protocol、dependency-list-completeness 三脚本全过。
+- vitest 双 React 已修：`vitest.config.ts` 动态解析与根 React 同版本的 `react-i18next` 实例并对齐别名 + 内联 i18n 生态；`pnpm test:vitest` 290/290 全过（此前 6 项失败清零，含按新退款资产流程补齐的 admin-orders 用例）。
+- 小程序 lint 已绿：拓扑物化要求 runtime-env 携带公共引导 JWT（alg=none、kid=public-app-token），lint 改为按公开形状放行该令牌与 `accessTokenPermissionScope` 声明，其余 secret 形态仍拦截；17 测试+typecheck 不变。
+- 完整 `pnpm verify`（typecheck + vitest + cargo workspace + app-composition + governance + cors）在真实 PG 下退出码 0；H5/PC cloud 构建、Flutter 根/core/orders 测试全过。
