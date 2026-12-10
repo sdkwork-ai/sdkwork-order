@@ -1550,8 +1550,10 @@ async fn create_task_within_transaction(
             None
         };
         let preferred = match &snapshot.preferred_worker_id {
-            Some(user_id) => load_worker_by_user(transaction, &context.tenant_id, user_id).await?,
-            None => None,
+            Some(user_id) if user_id != &context.owner_user_id => {
+                load_worker_by_user(transaction, &context.tenant_id, user_id).await?
+            }
+            _ => None,
         };
         let candidate = match preferred {
             Some(worker) => Some(worker),
@@ -2910,6 +2912,18 @@ impl PostgresDispatchRepository {
 }
 
 impl PostgresDispatchRepository {
+    /// Stage/material writes are only meaningful while the task is actively
+    /// engaged; terminal or not-yet-accepted tasks reject them.
+    fn ensure_task_writable(facts: &TaskFacts) -> Result<(), CommerceServiceError> {
+        if matches!(facts.status.as_str(), "assigned" | "in_service") {
+            Ok(())
+        } else {
+            Err(CommerceServiceError::conflict(
+                "task is not in a writable state",
+            ))
+        }
+    }
+
     async fn require_assigned_worker(
         &self,
         tenant_id: &str,
@@ -2925,6 +2939,14 @@ impl PostgresDispatchRepository {
         };
         if self.worker_user_id(tenant_id, &worker_id).await?.as_deref() != Some(user_id) {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        // Suspended workers keep read access but lose write actions.
+        if let Some(worker) = self.load_worker_any(tenant_id, user_id).await? {
+            if worker.status != "active" {
+                return Err(CommerceServiceError::conflict(
+                    "worker registration is not active",
+                ));
+            }
         }
         Ok((facts, worker_id))
     }
@@ -3064,6 +3086,16 @@ impl PostgresDispatchRepository {
         )
         .await?;
         transaction.commit().await.map_err(|e| map_sqlx_store_error("commit worker transition", e))?;
+        // Release clears the assignment, so the actor is no longer a
+        // participant; load unfiltered and label the actor's role.
+        if action == DispatchTaskAction::Release {
+            let mut view = self
+                .find_task_any(tenant_id, task_id)
+                .await?
+                .ok_or_else(|| CommerceServiceError::storage("task disappeared after transition"))?;
+            view.role = "worker".to_owned();
+            return Ok(view);
+        }
         self.find_task_for_viewer(tenant_id, task_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after transition"))
@@ -3384,10 +3416,12 @@ impl PostgresDispatchRepository {
             .ok_or_else(|| CommerceServiceError::not_found("dispatch task not found"))?;
         let current = DispatchTaskStatus::parse(&facts.status)
             .ok_or_else(|| CommerceServiceError::storage("unknown dispatch task status"))?;
+        // Operators may cancel any pre-delivery state (including in_service
+        // for professional partial refunds); delivered tasks go through
+        // acceptance/after-sales instead.
         if matches!(
             current,
-            DispatchTaskStatus::InService
-                | DispatchTaskStatus::Delivered
+            DispatchTaskStatus::Delivered
                 | DispatchTaskStatus::Completed
                 | DispatchTaskStatus::Settled
                 | DispatchTaskStatus::Cancelled
@@ -3509,6 +3543,12 @@ impl PostgresDispatchRepository {
         let worker = load_worker_for_update(&mut transaction, tenant_id, worker_user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("worker not found"))?;
+        if worker.user_id == facts.requester_user_id {
+            let _ = transaction.rollback().await;
+            return Err(CommerceServiceError::validation(
+                "a requester cannot be assigned their own dispatch task",
+            ));
+        }
         // Release any current assignee first (reassign).
         let previous_worker = facts.assigned_worker_id.clone();
         if previous_worker.is_some() {
@@ -3656,6 +3696,172 @@ impl PostgresDispatchRepository {
         self.find_task_any(tenant_id, &outcome.task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after backend create"))
+    }
+
+    /// Demand-claim handoff (Q13): create the `demand_claim` order from an
+    /// awarded claim and link both sides. Idempotent by claim: a linked
+    /// claim returns the existing order (`reused=true`). The created order
+    /// flows through the normal payment path; payment success then records
+    /// the mirrored dispatch task via the composed registry handler.
+    pub async fn create_order_from_awarded_claim(
+        &self,
+        tenant_id: &str,
+        claim_id: &str,
+        request_no: &str,
+    ) -> Result<sdkwork_order_service::DispatchClaimHandoffView, CommerceServiceError> {
+        let now = now_ts();
+        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin claim handoff", e))?;
+        let claim = sqlx::query(
+            r#"
+            SELECT id, organization_id, demand_id, demand_title, demand_type,
+                   publisher_user_id, bidder_company_id,
+                   CAST(quote_amount_minor AS TEXT) AS quote_amount_minor, quote_currency,
+                   status, order_id, order_no
+            FROM commerce_demand_claim
+            WHERE tenant_id = $1 AND id = $2
+            FOR UPDATE
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(claim_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("lock demand claim for handoff", e))?;
+        let Some(claim) = claim else {
+            let _ = transaction.rollback().await;
+            return Err(CommerceServiceError::not_found("demand claim not found"));
+        };
+        if let Some(existing_order_id) = optional_cell(&claim, "order_id") {
+            let order_no = optional_cell(&claim, "order_no").unwrap_or_default();
+            let status_row = sqlx::query_scalar::<_, String>(
+                "SELECT status FROM commerce_order WHERE tenant_id = $1 AND id = $2",
+            )
+            .bind(tenant_id)
+            .bind(&existing_order_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("load handed-off order", e))?;
+            let _ = transaction.commit().await;
+            return Ok(sdkwork_order_service::DispatchClaimHandoffView {
+                order_id: existing_order_id,
+                order_no,
+                claim_id: claim_id.to_owned(),
+                status: status_row.unwrap_or_else(|| "pending_payment".to_owned()),
+                reused: true,
+            });
+        }
+        let claim_status = string_cell(&claim, "status");
+        if !matches!(
+            claim_status.as_str(),
+            "accepted" | "in_delivery" | "delivered" | "completed"
+        ) {
+            let _ = transaction.rollback().await;
+            return Err(CommerceServiceError::conflict(
+                "only an awarded demand claim can be handed off to an order",
+            ));
+        }
+        let organization_id = optional_cell(&claim, "organization_id").unwrap_or_else(|| "0".to_owned());
+        let publisher_user_id = string_cell(&claim, "publisher_user_id");
+        let demand_type = string_cell(&claim, "demand_type");
+        let demand_title = string_cell(&claim, "demand_title");
+        let quote_minor = string_cell(&claim, "quote_amount_minor");
+        let currency = {
+            let value = string_cell(&claim, "quote_currency");
+            if value.trim().is_empty() { "CNY".to_owned() } else { value }
+        };
+        let order_id = sdkwork_utils_rust::uuid();
+        let order_no = format!(
+            "NO{}",
+            order_id.replace('-', "").chars().filter(|ch| ch.is_ascii_digit()).take(18).collect::<String>()
+        );
+        let idempotency_key = format!("claim-handoff:{claim_id}");
+        sqlx::query(
+            r#"
+            INSERT INTO commerce_order (
+                id, tenant_id, organization_id, owner_user_id, order_no, status, subject,
+                currency_code, merchant_organization_id, payment_status, fulfillment_status,
+                request_no, idempotency_key, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, 'pending_payment', 'demand_claim', $6, $7,
+                    NULL, 'unfulfilled', $8, $9, CAST($10 AS TIMESTAMPTZ), CAST($10 AS TIMESTAMPTZ))
+            "#,
+        )
+        .bind(&order_id)
+        .bind(tenant_id)
+        .bind(&organization_id)
+        .bind(&publisher_user_id)
+        .bind(&order_no)
+        .bind(&currency)
+        .bind(optional_cell(&claim, "bidder_company_id").as_deref())
+        .bind(request_no)
+        .bind(&idempotency_key)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("insert claim handoff order", e))?;
+        let item_id = sdkwork_utils_rust::uuid();
+        let snapshot = serde_json::json!({
+            "fulfillment_type": "demand_claim",
+            "serviceType": demand_type,
+            "claimId": claim_id,
+            "demandId": string_cell(&claim, "demand_id"),
+        });
+        sqlx::query(
+            r#"
+            INSERT INTO commerce_order_item (
+                id, tenant_id, order_id, sku_snapshot_json, title, quantity,
+                total_amount, created_at)
+            VALUES ($1, $2, $3, $4, $5, 1, CAST($6 AS NUMERIC), CAST($7 AS TIMESTAMPTZ))
+            "#,
+        )
+        .bind(&item_id)
+        .bind(tenant_id)
+        .bind(&order_id)
+        .bind(serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".to_owned()))
+        .bind(&demand_title)
+        .bind(&quote_minor)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("insert claim handoff order item", e))?;
+        sqlx::query(
+            r#"
+            INSERT INTO commerce_order_amount_breakdown (
+                id, tenant_id, organization_id, order_id, order_item_id, allocation_type,
+                original_amount, discount_amount, payable_amount, currency_code, created_at)
+            VALUES ($1, $2, $3, $4, $5, 'order_total', CAST($6 AS NUMERIC), CAST(0 AS NUMERIC),
+                    CAST($6 AS NUMERIC), $7, CAST($8 AS TIMESTAMPTZ))
+            "#,
+        )
+        .bind(sdkwork_utils_rust::uuid())
+        .bind(tenant_id)
+        .bind(&organization_id)
+        .bind(&order_id)
+        .bind(&item_id)
+        .bind(&quote_minor)
+        .bind(&currency)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("insert claim handoff breakdown", e))?;
+        sqlx::query(
+            "UPDATE commerce_demand_claim SET order_id = $3, order_no = $4, updated_at = CAST($5 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant_id)
+        .bind(claim_id)
+        .bind(&order_id)
+        .bind(&order_no)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("link claim to handed-off order", e))?;
+        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit claim handoff", e))?;
+        Ok(sdkwork_order_service::DispatchClaimHandoffView {
+            order_id,
+            order_no,
+            claim_id: claim_id.to_owned(),
+            status: "pending_payment".to_owned(),
+            reused: false,
+        })
     }
 
     /// Reopen an expired task for another dispatch round.
@@ -4912,6 +5118,7 @@ impl PostgresDispatchRepository {
         command: &DispatchStageSubmitCommand,
     ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
         let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        Self::ensure_task_writable(&facts)?;
         if facts.assigned_worker_id.is_none()
             || self
                 .worker_user_id(tenant_id, facts.assigned_worker_id.as_deref().unwrap_or_default())
@@ -4920,6 +5127,13 @@ impl PostgresDispatchRepository {
                 != Some(user_id)
         {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        if let Some(worker) = self.load_worker_any(tenant_id, user_id).await? {
+            if worker.status != "active" {
+                return Err(CommerceServiceError::conflict(
+                    "worker registration is not active",
+                ));
+            }
         }
         let now = now_ts();
         let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin stage submit", e))?;
@@ -5012,6 +5226,7 @@ impl PostgresDispatchRepository {
         if facts.requester_user_id != user_id {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
         }
+        Self::ensure_task_writable(&facts)?;
         self.confirm_stage_inner(tenant_id, task_id, stage_id, DispatchActorType::Requester, user_id).await?;
         self.list_stages(tenant_id, task_id, user_id).await
     }
@@ -5030,6 +5245,12 @@ impl PostgresDispatchRepository {
             .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("dispatch task not found"))?;
+        if !matches!(facts.status.as_str(), "assigned" | "in_service") {
+            let _ = transaction.rollback().await;
+            return Err(CommerceServiceError::conflict(
+                "task is not in a writable state",
+            ));
+        }
         let stage = sqlx::query(
             "SELECT id, status, stage_code, seq, earning_weight_bp FROM commerce_dispatch_task_stage WHERE tenant_id = $1 AND task_id = $2 AND id = $3 FOR UPDATE",
         )
@@ -5232,6 +5453,7 @@ impl PostgresDispatchRepository {
         if facts.requester_user_id != user_id {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
         }
+        Self::ensure_task_writable(&facts)?;
         if command.reason.trim().is_empty() {
             return Err(CommerceServiceError::validation("reason is required to reject a stage"));
         }
@@ -5297,6 +5519,7 @@ impl PostgresDispatchRepository {
             return Err(CommerceServiceError::validation("attachmentUrls must not be empty"));
         }
         let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        Self::ensure_task_writable(&facts)?;
         let row = sqlx::query(
             "SELECT source, status FROM commerce_dispatch_material WHERE tenant_id = $1 AND task_id = $2 AND id = $3",
         )
@@ -5320,6 +5543,15 @@ impl PostgresDispatchRepository {
         };
         if !allowed {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        if source == "worker" {
+            if let Some(worker) = self.load_worker_any(tenant_id, user_id).await? {
+                if worker.status != "active" {
+                    return Err(CommerceServiceError::conflict(
+                        "worker registration is not active",
+                    ));
+                }
+            }
         }
         if !matches!(status.as_str(), "pending" | "rejected") {
             return Err(CommerceServiceError::conflict(
@@ -5410,6 +5642,16 @@ impl PostgresDispatchRepository {
         };
         if !reviewer_ok {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        Self::ensure_task_writable(&facts)?;
+        if is_worker {
+            if let Some(worker) = self.load_worker_any(tenant_id, user_id).await? {
+                if worker.status != "active" {
+                    return Err(CommerceServiceError::conflict(
+                        "worker registration is not active",
+                    ));
+                }
+            }
         }
         let action = command.action.trim().to_ascii_lowercase();
         let now = now_ts();
