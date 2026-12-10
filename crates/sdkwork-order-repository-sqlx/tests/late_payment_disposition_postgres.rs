@@ -76,13 +76,16 @@ async fn seed_late_payment(pool: &PgPool, order_id: &str, amount: Option<i64>) {
         INSERT INTO commerce_order_late_payment
             (tenant_id, organization_id, order_id, owner_user_id, payment_attempt_id,
              out_trade_no, payment_status, order_status, collected_amount, currency_code,
-             settlement_amount_source, disposition)
+             settlement_amount_source, disposition, next_attempt_at, created_at, updated_at)
         SELECT CAST($1 AS TEXT), CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT),
                'pa-fixture', 'otn-fixture', 'success', 'cancelled',
                CASE WHEN b.payable_amount IS NOT NULL THEN b.payable_amount END,
                CASE WHEN b.payable_amount IS NOT NULL THEN b.currency_code END,
                CASE WHEN b.payable_amount IS NOT NULL THEN 'order_total' ELSE 'unresolved' END,
-               'pending'
+               'pending',
+               CAST('2026-12-06T00:00:00Z' AS TIMESTAMPTZ),
+               CAST('2026-12-06T00:00:00Z' AS TIMESTAMPTZ),
+               CAST('2026-12-06T00:00:00Z' AS TIMESTAMPTZ)
         FROM (SELECT 1) AS anchor
         LEFT JOIN LATERAL (
             SELECT CAST(a.payable_amount AS NUMERIC) AS payable_amount,
