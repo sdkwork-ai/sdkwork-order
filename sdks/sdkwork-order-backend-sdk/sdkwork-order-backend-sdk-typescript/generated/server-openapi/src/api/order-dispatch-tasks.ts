@@ -1,8 +1,32 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { BackendDispatchAssignCommand, BackendDispatchCancelCommand, DispatchTask, PageInfo } from '../types';
+import type { BackendDispatchAssignCommand, BackendDispatchCancelCommand, BackendDispatchClaimHandoffCommand, DispatchClaimHandoff, DispatchTask, PageInfo } from '../types';
 
+
+export interface OrderDispatchTasksBackendDispatchTasksClaimHandoffsCreateParams {
+  idempotencyKey: string;
+}
+
+export class OrderDispatchTasksBackendDispatchTasksClaimHandoffsApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Create the demand-claim handoff order for an awarded claim */
+  async create(body: BackendDispatchClaimHandoffCommand, params: OrderDispatchTasksBackendDispatchTasksClaimHandoffsCreateParams, requestOptions?: ApiRequestOptions): Promise<DispatchClaimHandoff> {
+    const requestHeaders = buildRequestHeaders(
+      {
+        'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
+      },
+      {}
+    );
+    return this.client.request<DispatchClaimHandoff>(backendApiPath(`/orders/dispatch_claim_handoffs`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+  }
+}
 
 export interface OrderDispatchTasksBackendDispatchTasksListParams {
   status?: 'pending' | 'offering' | 'assigned' | 'arrived' | 'in_service' | 'delivered' | 'completed' | 'settled' | 'reassigning' | 'cancelled' | 'expired';
@@ -35,9 +59,11 @@ export interface OrderDispatchTasksBackendDispatchTasksCancelParams {
 
 export class OrderDispatchTasksBackendDispatchTasksApi {
   private client: HttpClient;
+  public readonly claimHandoffs: OrderDispatchTasksBackendDispatchTasksClaimHandoffsApi;
 
   constructor(client: HttpClient) {
     this.client = client;
+    this.claimHandoffs = new OrderDispatchTasksBackendDispatchTasksClaimHandoffsApi(client);
   }
 
 

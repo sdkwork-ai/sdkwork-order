@@ -106,6 +106,9 @@ export type { DispatchStageTemplateListResponse } from './dispatch-stage-templat
 export type { DispatchWorkerListResponse } from './dispatch-worker-list-response';
 export type { BackendDispatchTaskResponse } from './backend-dispatch-task-response';
 export type { DispatchEarningResponse } from './dispatch-earning-response';
+export type { DispatchClaimHandoff } from './dispatch-claim-handoff';
+export type { DispatchClaimHandoffResponse } from './dispatch-claim-handoff-response';
+export type { BackendDispatchClaimHandoffCommand } from './backend-dispatch-claim-handoff-command';
 export type { OrdersAdminListResponse } from './orders-admin-list-response';
 export type { OrdersAdminCancellationsListResponse } from './orders-admin-cancellations-list-response';
 export type { OrdersAdminRetrieveResponse } from './orders-admin-retrieve-response';
