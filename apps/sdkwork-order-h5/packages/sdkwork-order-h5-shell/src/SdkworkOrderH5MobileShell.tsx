@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Crown, Coins, Ticket, ClipboardList, Wallet, Undo2, type LucideIcon } from "lucide-react";
+import { Crown, Coins, Ticket, ClipboardList, Wallet, Undo2, Zap, type LucideIcon } from "lucide-react";
 
 import "./i18n";
 
@@ -48,6 +48,13 @@ const SHELL_TABS: readonly ShellTab[] = [
     match: (pathname) => pathname.startsWith("/withdraw"),
     path: "/withdraw",
   },
+  {
+    icon: Zap,
+    labelKey: "shell.tab_dispatch",
+    label: "派单",
+    match: (pathname) => pathname.startsWith("/dispatch/worker"),
+    path: "/dispatch/worker",
+  },
 ];
 
 /**
@@ -59,7 +66,8 @@ export function isSdkworkOrderH5TabBarSurface(pathname: string): boolean {
   return (
     pathname === "/orders" ||
     pathname === "/value" ||
-    pathname === "/withdraw"
+    pathname === "/withdraw" ||
+    pathname === "/dispatch/worker"
   );
 }
 

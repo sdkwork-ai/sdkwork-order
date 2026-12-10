@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { ClipboardList, RefreshCw } from "lucide-react";
 import { PageLayout } from "@sdkwork/ui-mobile-react";
 import type {
@@ -28,6 +29,7 @@ function text(value: unknown): string {
  */
 export function DispatchRequesterPage({ service: serviceProp }: DispatchRequesterPageProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const service = serviceProp ?? createDispatchService();
   const [tasks, setTasks] = useState<DispatchTask[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -113,14 +115,19 @@ export function DispatchRequesterPage({ service: serviceProp }: DispatchRequeste
             <ClipboardList className="w-5 h-5 text-text-sub" strokeWidth={1.5} />
             <span className="text-[15px] font-bold">{t("dispatch.my_tasks", "我的服务订单")}</span>
           </div>
-          <button
-            type="button"
-            aria-label={t("dispatch.refresh", "刷新")}
-            className="text-text-sub"
-            onClick={() => void loadTasks()}
-          >
-            <RefreshCw className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-3">
+            <button type="button" className="text-[12px] text-primary-blue" onClick={() => navigate("/dispatch/worker")}>
+              {t("dispatch.worker_center_link", "接单/抢单中心")}
+            </button>
+            <button
+              type="button"
+              aria-label={t("dispatch.refresh", "刷新")}
+              className="text-text-sub"
+              onClick={() => void loadTasks()}
+            >
+              <RefreshCw className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {error ? (

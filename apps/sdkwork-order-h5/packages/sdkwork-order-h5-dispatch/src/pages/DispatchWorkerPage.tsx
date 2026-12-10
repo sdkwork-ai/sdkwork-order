@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { HardHat, MapPin, RefreshCw } from "lucide-react";
 import { PageLayout } from "@sdkwork/ui-mobile-react";
 import type {
@@ -26,6 +27,22 @@ function text(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
+function formatCountdown(expiresAt: string | undefined, nowMs: number): string {
+  if (!expiresAt) {
+    return "";
+  }
+  const remaining = Date.parse(expiresAt) - nowMs;
+  if (Number.isNaN(remaining)) {
+    return "";
+  }
+  if (remaining <= 0) {
+    return "已过期";
+  }
+  const seconds = Math.floor(remaining / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `剩余 ${minutes} 分 ${seconds % 60} 秒` : `剩余 ${seconds} 秒`;
+}
+
 /**
  * Worker console: registration, online/location, credential submission,
  * grab hall, accepted-task milestones (arrival → delivery), professional
@@ -34,6 +51,7 @@ function text(value: unknown): string {
  */
 export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const service = serviceProp ?? createDispatchService();
   const [worker, setWorker] = useState<DispatchWorker | null>(null);
   const [applyTypes, setApplyTypes] = useState("errand");
@@ -52,6 +70,9 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
   const [stageNotes, setStageNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"accept" | "grab">("accept");
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -60,7 +81,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
       const me = await service.myWorker().catch(() => null);
       setWorker(me);
       const [hallResult, taskResult, offerList] = await Promise.all([
-        service.listHall({ page: 1, pageSize: 50 }).catch(() => ({ items: [] as DispatchHallItem[] })),
+        service.listHall({ page: 1, pageSize: 50, lat: coords?.lat, lng: coords?.lng }).catch(() => ({ items: [] as DispatchHallItem[] })),
         service.listMyTasks({ role: "worker", page: 1, pageSize: 50 }).catch(() => ({ items: [] as DispatchTask[] })),
         service.listMyOffers().catch(() => [] as DispatchOffer[]),
       ]);
@@ -84,11 +105,30 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
     } finally {
       setLoading(false);
     }
-  }, [service, t]);
+  }, [service, t, coords]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Grab-hall freshness: 1s countdown render + 5s silent refresh while the
+  // grab tab is open. Intervals are always cleaned up on unmount/tab switch.
+  useEffect(() => {
+    if (tab !== "grab") {
+      return;
+    }
+    const countdown = setInterval(() => setNowMs(Date.now()), 1000);
+    const refresh = setInterval(() => {
+      void service
+        .listHall({ page: 1, pageSize: 50, lat: coords?.lat, lng: coords?.lng })
+        .then((result) => setHall(result.items))
+        .catch(() => undefined);
+    }, 5000);
+    return () => {
+      clearInterval(countdown);
+      clearInterval(refresh);
+    };
+  }, [service, tab, coords]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -128,13 +168,15 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (position) =>
+      (position) => {
+        setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
         void act(() =>
           service.updateLocation({
             lat: position.coords.latitude,
             lng: position.coords.longitude,
           }),
-        ),
+        );
+      },
       () => setError(t("dispatch.location_denied", "定位被拒绝，可继续在无位置模式下接单")),
       { timeout: 8000 },
     );
@@ -150,8 +192,34 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
             <HardHat className="w-5 h-5 text-text-sub" strokeWidth={1.5} />
             <span className="text-[15px] font-bold">{t("dispatch.worker_console", "接单工作台")}</span>
           </div>
-          <button type="button" aria-label={t("dispatch.refresh", "刷新")} className="text-text-sub" onClick={() => void loadAll()}>
-            <RefreshCw className="w-5 h-5" />
+          <div className="flex items-center gap-3">
+            <button type="button" className="text-[12px] text-primary-blue" onClick={() => navigate("/dispatch")}>
+              {t("dispatch.my_orders_link", "我的派单")}
+            </button>
+            <button type="button" aria-label={t("dispatch.refresh", "刷新")} className="text-text-sub" onClick={() => void loadAll()}>
+              <RefreshCw className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex gap-2 mb-4" role="tablist" aria-label={t("dispatch.centers", "派单中心")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "accept"}
+            className={`flex-1 rounded-xl py-2.5 text-[13px] font-bold ${tab === "accept" ? "bg-primary-blue text-white" : "border border-border-color text-text-sub"}`}
+            onClick={() => setTab("accept")}
+          >
+            {t("dispatch.accept_center", "接单中心")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "grab"}
+            className={`flex-1 rounded-xl py-2.5 text-[13px] font-bold ${tab === "grab" ? "bg-primary-blue text-white" : "border border-border-color text-text-sub"}`}
+            onClick={() => setTab("grab")}
+          >
+            {t("dispatch.grab_center", "抢单中心")}
           </button>
         </div>
 
@@ -162,7 +230,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
         ) : null}
         {loading ? <p className="text-text-sub text-[13px]">{t("dispatch.loading", "加载中…")}</p> : null}
 
-        {!worker ? (
+        {tab === "accept" ? (!worker ? (
           <section className="bg-chat-other-bg rounded-2xl p-4 border border-border-color mb-4" aria-labelledby="dispatch-apply-title">
             <h2 id="dispatch-apply-title" className="text-[14px] font-bold mb-2">
               {t("dispatch.apply_title", "注册为服务者")}
@@ -248,8 +316,9 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
               </button>
             </div>
           </section>
-        )}
+        ) : null) : null}
 
+        {tab === "grab" ? (
         <section aria-labelledby="dispatch-hall-title" className="mb-4">
           <h2 id="dispatch-hall-title" className="text-[14px] font-bold mb-2">
             {t("dispatch.hall", "抢单大厅")}
@@ -269,38 +338,55 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
                   {item.distanceMeters !== undefined && item.distanceMeters !== null
                     ? ` · ${Math.round(Number(item.distanceMeters) / 100) / 10}km`
                     : ""}
+                  {item.offerExpiresAt ? ` · ${formatCountdown(item.offerExpiresAt, nowMs)}` : ""}
                 </div>
                 <button
                   type="button"
                   className="mt-2 rounded-lg bg-primary-blue px-3 py-2 text-white text-[12px]"
-                  onClick={() => void act(() => service.grabTask(item.id ?? ""))}
+                  onClick={() =>
+                    void act(async () => {
+                      const grabbed = await service.grabTask(item.id ?? "");
+                      setSelectedId(grabbed.id ?? "");
+                      setTab("accept");
+                    })
+                  }
                 >
                   {t("dispatch.grab", "抢单")}
                 </button>
               </div>
             ))}
           </div>
+        </section>
+        ) : null}
+
+        {tab === "accept" ? (
+          <>
           {offers.length > 0 ? (
-            <div className="mt-3 space-y-2" aria-label={t("dispatch.my_offers", "我的邀约")}>
-              {offers.map((offer) => (
-                <div key={offer.id} className="flex items-center justify-between gap-2 rounded-xl border border-border-color bg-chat-other-bg px-3 py-2">
-                  <span className="text-[12px] text-text-main">
-                    {text(offer.serviceType)} · ¥{text(offer.amount)}
-                    {offer.expiresAt ? ` · ${t("dispatch.offer_expires", "有效期")} ${text(offer.expiresAt)}` : ""}
-                  </span>
-                  <span className="flex gap-2">
-                    <button type="button" className="rounded-lg bg-primary-blue px-3 py-1.5 text-white text-[12px]" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""))}>
-                      {t("dispatch.accept_offer", "接受邀约")}
-                    </button>
-                    <button type="button" className="rounded-lg border border-border-color px-3 py-1.5 text-[12px]" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
-                      {t("dispatch.decline_offer", "拒绝")}
-                    </button>
-                  </span>
-                </div>
-              ))}
-            </div>
+            <section aria-labelledby="dispatch-offers-title" className="mb-4">
+              <h2 id="dispatch-offers-title" className="text-[14px] font-bold mb-2">
+                {t("dispatch.my_offers", "我的邀约")}
+              </h2>
+              <div className="space-y-2">
+                {offers.map((offer) => (
+                  <div key={offer.id} className="flex items-center justify-between gap-2 rounded-xl border border-border-color bg-chat-other-bg px-3 py-2">
+                    <span className="text-[12px] text-text-main">
+                      {text(offer.serviceType)} · ¥{text(offer.amount)}
+                      {offer.expiresAt ? ` · ${formatCountdown(offer.expiresAt, nowMs)}` : ""}
+                    </span>
+                    <span className="flex gap-2">
+                      <button type="button" className="rounded-lg bg-primary-blue px-3 py-1.5 text-white text-[12px]" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""))}>
+                        {t("dispatch.accept_offer", "接受邀约")}
+                      </button>
+                      <button type="button" className="rounded-lg border border-border-color px-3 py-1.5 text-[12px]" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
+                        {t("dispatch.decline_offer", "拒绝")}
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
           ) : null}
-          <div className="mt-3 flex gap-2 items-center">
+          <div className="mt-3 flex gap-2 items-center mb-4">
             <input
               aria-label={t("dispatch.offer_task_id", "邀约任务 ID")}
               className="flex-1 h-[36px] px-3 rounded-lg border border-border-color bg-chat-other-bg text-[13px]"
@@ -315,7 +401,6 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
               {t("dispatch.decline_offer", "拒绝")}
             </button>
           </div>
-        </section>
 
         <section aria-labelledby="dispatch-my-tasks-title">
           <h2 id="dispatch-my-tasks-title" className="text-[14px] font-bold mb-2">
@@ -422,6 +507,8 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
             </div>
           ) : null}
         </section>
+          </>
+        ) : null}
       </div>
     </PageLayout>
   );
