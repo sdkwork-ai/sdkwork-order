@@ -1,0 +1,793 @@
+//! PostgreSQL contract tests for the dual-track dispatch repository.
+//!
+//! Bootstrap: the shared points-recharge e2e fixture (core order tables)
+//! plus the real migrations 0019 (demand claims, for the conflict guard),
+//! 0035 and 0036 applied verbatim.
+
+use sdkwork_order_service::{
+    DispatchCredentialCreateCommand, DispatchCreateContext, DispatchMaterialReviewCommand,
+    DispatchPolicyUpsertCommand, DispatchProfile, DispatchStageRejectCommand,
+    DispatchStageSubmitCommand, DispatchStageTemplateCreateCommand,
+    DispatchStageTemplateItemCommand, DispatchTaskActionCommand,
+    DispatchWorkerApplyCommand, DispatchWorkerLocationCommand,
+};
+
+use crate::test_postgres_pool::order_points_recharge_e2e_postgres_pool_required_from_env;
+use crate::PostgresDispatchRepository;
+
+const MIGRATION_0019: &str = include_str!("../../../database/migrations/postgres/0019_demand_claims.up.sql");
+const MIGRATION_0035: &str = include_str!("../../../database/migrations/postgres/0035_dispatch_tasks.up.sql");
+const MIGRATION_0036: &str = include_str!("../../../database/migrations/postgres/0036_dispatch_professional.up.sql");
+
+const TENANT: &str = "100001";
+
+async fn dispatch_pool() -> sqlx::PgPool {
+    let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
+        .await
+        .expect("PostgreSQL contract test database");
+    for migration in [MIGRATION_0019, MIGRATION_0035, MIGRATION_0036] {
+        sqlx::raw_sql(migration)
+            .execute(&pool)
+            .await
+            .expect("apply dispatch migrations");
+    }
+    pool
+}
+
+async fn seed_paid_order(
+    pool: &sqlx::PgPool,
+    order_id: &str,
+    owner_user_id: &str,
+    subject: &str,
+    amount_minor: &str,
+    snapshot_json: &str,
+) {
+    let now = sdkwork_order_service::canonical_now_timestamp();
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order (
+            id, tenant_id, organization_id, owner_user_id, order_no, status, subject,
+            currency_code, payment_status, fulfillment_status, created_at, paid_at, updated_at)
+        VALUES ($1, $2, '0', $3, $4, 'paid', $5, 'CNY', 'success', 'unfulfilled',
+                CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ), CAST($6 AS TIMESTAMPTZ))
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(order_id)
+    .bind(TENANT)
+    .bind(owner_user_id)
+    .bind(format!("NO-{order_id}"))
+    .bind(subject)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .expect("seed paid order");
+    sqlx::query(
+        "DELETE FROM commerce_order_item WHERE tenant_id = $1 AND order_id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .execute(pool)
+    .await
+    .expect("clear order items");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_item (
+            id, tenant_id, order_id, sku_id, sku_snapshot_json, title, quantity,
+            total_amount, created_at)
+        VALUES ($1, $2, $3, 'sku-1', $4, 'service', 1, CAST($5 AS NUMERIC), CAST($6 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(format!("item-{order_id}"))
+    .bind(TENANT)
+    .bind(order_id)
+    .bind(snapshot_json)
+    .bind(amount_minor)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .expect("seed order item");
+    sqlx::query("DELETE FROM commerce_order_amount_breakdown WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(pool)
+        .await
+        .expect("clear amount breakdown");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_amount_breakdown (
+            id, tenant_id, order_id, allocation_type, payable_amount, created_at)
+        VALUES ($1, $2, $3, 'order_total', CAST($4 AS NUMERIC), CAST($5 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(format!("bd-{order_id}"))
+    .bind(TENANT)
+    .bind(order_id)
+    .bind(amount_minor)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .expect("seed amount breakdown");
+}
+
+async fn approve_worker(
+    repo: &PostgresDispatchRepository,
+    user_id: &str,
+    service_types: &[&str],
+    areas: &[&str],
+) -> String {
+    let worker = repo
+        .apply_worker(
+            TENANT,
+            Some("0"),
+            user_id,
+            &DispatchWorkerApplyCommand {
+                service_types: service_types.iter().map(|s| s.to_string()).collect(),
+                service_area_codes: areas.iter().map(|s| s.to_string()).collect(),
+            },
+        )
+        .await
+        .expect("apply worker");
+    // Shared test database: the worker may already be active from an earlier
+    // run; approval only applies to pending registrations.
+    if worker.status == "pending" {
+        repo.review_worker(TENANT, &worker.id, true)
+            .await
+            .expect("approve worker");
+    }
+    repo.set_worker_online(TENANT, user_id, true)
+        .await
+        .expect("worker online");
+    worker.id
+}
+
+fn instant_snapshot(extra: &str) -> String {
+    format!(
+        r#"{{"fulfillment_type":"local_service","serviceType":"errand","pickupAddress":"上海市黄浦区南京东路100号","pickupContactName":"张三","pickupContactPhone":"13800000000","pickupLat":31.235,"pickupLng":121.475,"dropoffAddress":"上海市静安区北京西路10号"{extra}}}"#
+    )
+}
+
+#[tokio::test]
+async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let order_id = "dispatch-order-instant-1";
+    let owner = "dispatch-requester-1";
+    seed_paid_order(&pool, order_id, owner, "local_service", "1200", &instant_snapshot("")).await;
+    // Clean slate for this order's dispatch rows.
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior task");
+
+    let worker_user = "dispatch-worker-1";
+    let _worker_id = approve_worker(&repo, worker_user, &["errand"], &[]).await;
+    repo.update_worker_location(
+        TENANT,
+        worker_user,
+        &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 },
+    )
+    .await
+    .expect("worker location");
+
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-1".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create instant task");
+    assert!(outcome.created);
+    let task_id = outcome.task_id.clone();
+
+    // Replay is idempotent.
+    let replay = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-1b".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("replay create");
+    assert!(replay.replayed);
+    assert_eq!(replay.task_id, task_id);
+
+    // Hall lists the task to the nearby worker.
+    let (hall, total) = repo
+        .list_hall(TENANT, worker_user, Some("errand"), None, Some(31.236), Some(121.476), 1, 20)
+        .await
+        .expect("list hall");
+    assert!(total >= 1);
+    assert!(hall.iter().any(|item| item.id == task_id), "task visible in hall");
+
+    // 20 concurrent grabs by distinct workers: exactly one winner.
+    let mut grabber_users = Vec::new();
+    for index in 0..20 {
+        let user_c = format!("dispatch-grabber-{index}");
+        approve_worker(&repo, &user_c, &["errand"], &[]).await;
+        grabber_users.push(user_c);
+    }
+    let mut handles = Vec::new();
+    for (index, user_c) in grabber_users.iter().enumerate() {
+        let pool_c = pool.clone();
+        let task_c = task_id.clone();
+        let user_owned = user_c.clone();
+        handles.push(tokio::spawn(async move {
+            let repo = PostgresDispatchRepository::new(pool_c);
+            let result = repo.grab_task(TENANT, &task_c, &user_owned, "grab-test").await;
+            (index, result)
+        }));
+    }
+    let mut successes = 0;
+    let mut conflicts = 0;
+    let mut winner_user = String::new();
+    for handle in handles {
+        let (index, result) = handle.await.expect("grab task panicked");
+        match result {
+            Ok(_) => {
+                successes += 1;
+                winner_user = grabber_users[index].clone();
+            }
+            Err(_) => conflicts += 1,
+        }
+    }
+    assert_eq!(successes, 1, "exactly one grab winner");
+    assert_eq!(conflicts, 19);
+    let worker_user = winner_user.as_str();
+
+    // Lifecycle: arrive -> start -> deliver -> complete.
+    let empty = DispatchTaskActionCommand::default();
+    repo.arrive_task(TENANT, &task_id, worker_user, &empty).await.expect("arrive");
+    repo.start_task(TENANT, &task_id, worker_user, &empty).await.expect("start");
+    let deliver = DispatchTaskActionCommand {
+        delivery_note: Some("delivered to front desk".to_owned()),
+        attachment_urls: vec!["https://example.com/proof.jpg".to_owned()],
+        ..Default::default()
+    };
+    let delivered = repo.deliver_task(TENANT, &task_id, worker_user, &deliver).await.expect("deliver");
+    assert_eq!(delivered.status, "delivered");
+    let complete_cmd = DispatchTaskActionCommand { rating: Some(5), ..Default::default() };
+    let completed = repo.complete_task(TENANT, &task_id, owner, &complete_cmd).await.expect("complete");
+    assert_eq!(completed.status, "completed");
+    assert_eq!(completed.amount, "12.00");
+
+    // Order projection + earning.
+    let (dispatch_status, order_status): (Option<String>, String) = sqlx::query_as(
+        "SELECT dispatch_status, status FROM commerce_order WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .expect("read order projection");
+    assert_eq!(dispatch_status.as_deref(), Some("completed"));
+    assert_eq!(order_status, "completed");
+    let earnings = repo.list_my_earnings(TENANT, worker_user).await.expect("earnings");
+    let earning = earnings.iter().find(|e| e.task_id == task_id).expect("earning created");
+    assert_eq!(earning.net_amount, "10.80"); // 12.00 - 10% commission (default policy)
+    assert_eq!(earning.status, "pending");
+}
+
+#[tokio::test]
+async fn postgres_dispatch_assign_decline_falls_back_to_grab() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let order_id = "dispatch-order-assign-1";
+    let owner = "dispatch-requester-2";
+    let preferred = "dispatch-preferred-1";
+    let other = "dispatch-other-1";
+    approve_worker(&repo, preferred, &["errand"], &[]).await;
+    approve_worker(&repo, other, &["errand"], &[]).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "2000",
+        &instant_snapshot(&format!(r#","preferredWorkerId":"{preferred}""#)),
+    )
+    .await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior task");
+
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-2".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create assign task");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("load task")
+        .expect("task exists");
+    assert_eq!(task.mode, "assign");
+
+    // Preferred worker declines -> task opens to the grab hall.
+    repo.decline_offer(TENANT, &outcome.task_id, preferred, Some("too far"))
+        .await
+        .expect("decline");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("reload task")
+        .expect("task exists");
+    assert_eq!(task.mode, "grab", "decline downgrades instant assign to grab");
+
+    // The other worker can now grab it.
+    let grabbed = repo
+        .grab_task(TENANT, &outcome.task_id, other, "grab-req")
+        .await
+        .expect("other worker grabs after decline");
+    assert_eq!(grabbed.status, "assigned");
+}
+
+#[tokio::test]
+async fn postgres_dispatch_professional_stages_materials_and_tranches() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let lawyer = "dispatch-lawyer-1";
+    let no_cred = "dispatch-nocred-1";
+    approve_worker(&repo, lawyer, &["company_registration"], &["310000"]).await;
+    approve_worker(&repo, no_cred, &["company_registration"], &["310000"]).await;
+
+    // Policy requiring a business credential for company_registration.
+    repo.upsert_policy(
+        TENANT,
+        &DispatchPolicyUpsertCommand {
+            organization_id: Some("0".to_owned()),
+            service_type: "company_registration".to_owned(),
+            profile: "professional".to_owned(),
+            default_mode: Some("assign".to_owned()),
+            required_credential_types: Some(vec!["business_license".to_owned()]),
+            allow_grab: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("upsert professional policy");
+
+    // Template: collect -> file -> license, weights 20/30/50, stage 1 needs license_copy.
+    let template = repo
+        .create_stage_template(
+            TENANT,
+            Some("0"),
+            "test-operator",
+            &DispatchStageTemplateCreateCommand {
+                service_type: "company_registration".to_owned(),
+                items: vec![
+                    DispatchStageTemplateItemCommand {
+                        stage_code: "collect".to_owned(),
+                        name: "材料收集".to_owned(),
+                        seq: 1,
+                        description: None,
+                        default_duration_days: 2,
+                        deliverable_required: true,
+                        client_confirm_required: true,
+                        auto_confirm_days: None,
+                        earning_weight_bp: 2000,
+                        required_material_codes: vec!["license_copy".to_owned()],
+                    },
+                    DispatchStageTemplateItemCommand {
+                        stage_code: "file".to_owned(),
+                        name: "提交登记".to_owned(),
+                        seq: 2,
+                        description: None,
+                        default_duration_days: 5,
+                        deliverable_required: true,
+                        client_confirm_required: true,
+                        auto_confirm_days: None,
+                        earning_weight_bp: 3000,
+                        required_material_codes: vec![],
+                    },
+                    DispatchStageTemplateItemCommand {
+                        stage_code: "license".to_owned(),
+                        name: "领取执照".to_owned(),
+                        seq: 3,
+                        description: None,
+                        default_duration_days: 3,
+                        deliverable_required: true,
+                        client_confirm_required: true,
+                        auto_confirm_days: None,
+                        earning_weight_bp: 5000,
+                        required_material_codes: vec![],
+                    },
+                ],
+            },
+        )
+        .await
+        .expect("create template");
+    repo.activate_stage_template(TENANT, &template.id)
+        .await
+        .expect("activate template");
+
+    let owner = "dispatch-company-client";
+    let order_id = "dispatch-order-pro-1";
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "professional_service",
+        "100000",
+        r#"{"fulfillment_type":"professional_service","serviceType":"company_registration","serviceRegionCode":"310000","subjectMatter":"上海示例科技有限公司"}"#,
+    )
+    .await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior pro task");
+
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-pro".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Professional,
+        })
+        .await
+        .expect("create professional task");
+    let task_id = outcome.task_id.clone();
+    let task = repo.find_task_any(TENANT, &task_id).await.expect("load pro task").expect("pro task");
+    assert_eq!(task.profile, "professional");
+    assert_eq!(task.status, "offering");
+
+    // Credential-less worker cannot accept (no offer addressed to them, and a
+    // direct accept attempt has no offer to accept).
+    let no_offer = repo.accept_offer(TENANT, &task_id, no_cred, "req").await;
+    assert!(no_offer.is_err(), "credential-less worker must not accept");
+
+    // Give the lawyer a verified credential, then accept via the push offer.
+    // (Candidate pick at creation required the credential; if creation picked
+    // nobody, submit + verify now and let the scheduler repick via a manual
+    // backend assign which exercises the same arbitration path.)
+    let credential = repo
+        .create_credential(
+            TENANT,
+            lawyer,
+            &DispatchCredentialCreateCommand {
+                credential_type: "business_license".to_owned(),
+                cert_no: "91310000TEST".to_owned(),
+                issuing_authority: Some("上海市市场监督管理局".to_owned()),
+                issued_at: None,
+                expires_at: None,
+                attachment_urls: vec!["https://example.com/cred.jpg".to_owned()],
+            },
+        )
+        .await
+        .expect("submit credential");
+    if credential.status == "pending" {
+        repo.review_credential(TENANT, &credential.id, true, "test-operator", None)
+            .await
+            .expect("verify credential");
+    }
+
+    let accepted = match repo.accept_offer(TENANT, &task_id, lawyer, "req").await {
+        Ok(task) => task,
+        Err(_) => {
+            // Creation-time candidate pick missed (credential arrived later):
+            // operator assign drives the same single-winner arbitration.
+            repo.assign_task(TENANT, &task_id, lawyer, "test-operator")
+                .await
+                .expect("operator assign");
+            repo.accept_offer(TENANT, &task_id, lawyer, "req2")
+                .await
+                .expect("lawyer accepts offer")
+        }
+    };
+    assert_eq!(accepted.status, "assigned");
+
+    // Stage 1 is blocked until the required material is accepted.
+    let stages = repo.list_stages(TENANT, &task_id, lawyer).await.expect("list stages");
+    assert_eq!(stages.len(), 3);
+    assert_eq!(stages[0].status, "blocked", "stage 1 blocked pending material: {:?}", stages[0].status);
+    let stage1 = stages[0].id.clone();
+    let stage2 = stages[1].id.clone();
+    let stage3 = stages[2].id.clone();
+
+    let submit_early = repo
+        .submit_stage(
+            TENANT,
+            &task_id,
+            &stage1,
+            lawyer,
+            &DispatchStageSubmitCommand {
+                deliverable_note: Some("materials received".to_owned()),
+                attachment_urls: vec![],
+            },
+        )
+        .await;
+    assert!(submit_early.is_err(), "blocked stage cannot submit");
+
+    // Material flow: client submits license_copy, worker accepts it.
+    let materials = repo.list_materials(TENANT, &task_id, owner).await.expect("list materials");
+    let license_mat = materials
+        .iter()
+        .find(|m| m.material_code == "license_copy")
+        .expect("license_copy material seeded")
+        .id
+        .clone();
+    repo.submit_material(
+        TENANT,
+        &task_id,
+        &license_mat,
+        owner,
+        &["https://example.com/license.pdf".to_owned()],
+    )
+    .await
+    .expect("submit material");
+    repo.review_material(
+        TENANT,
+        &task_id,
+        &license_mat,
+        lawyer,
+        &DispatchMaterialReviewCommand {
+            action: "accept".to_owned(),
+            review_note: None,
+            waive: false,
+        },
+    )
+    .await
+    .expect("accept material");
+
+    repo.start_task(TENANT, &task_id, lawyer, &DispatchTaskActionCommand::default())
+        .await
+        .expect("start professional task");
+
+    // Stage 1: submit + confirm -> tranche 1 (20% of net).
+    repo.submit_stage(
+        TENANT,
+        &task_id,
+        &stage1,
+        lawyer,
+        &DispatchStageSubmitCommand {
+            deliverable_note: Some("材料齐套".to_owned()),
+            attachment_urls: vec!["https://example.com/packet.pdf".to_owned()],
+        },
+    )
+    .await
+    .expect("submit stage 1");
+    repo.confirm_stage(TENANT, &task_id, &stage1, owner).await.expect("confirm stage 1");
+
+    // Stage 2: submit + reject (rework) + resubmit + confirm.
+    repo.submit_stage(
+        TENANT,
+        &task_id,
+        &stage2,
+        lawyer,
+        &DispatchStageSubmitCommand {
+            deliverable_note: Some("filed".to_owned()),
+            attachment_urls: vec!["https://example.com/receipt.pdf".to_owned()],
+        },
+    )
+    .await
+    .expect("submit stage 2");
+    let after_reject = repo
+        .reject_stage(
+            TENANT,
+            &task_id,
+            &stage2,
+            owner,
+            &DispatchStageRejectCommand { reason: "名称需调整".to_owned() },
+        )
+        .await
+        .expect("reject stage 2");
+    let stage2_view = after_reject.iter().find(|s| s.id == stage2).expect("stage2 view");
+    assert_eq!(stage2_view.status, "active");
+    assert_eq!(stage2_view.rework_count, 1);
+    repo.submit_stage(
+        TENANT,
+        &task_id,
+        &stage2,
+        lawyer,
+        &DispatchStageSubmitCommand {
+            deliverable_note: Some("re-filed".to_owned()),
+            attachment_urls: vec!["https://example.com/receipt2.pdf".to_owned()],
+        },
+    )
+    .await
+    .expect("resubmit stage 2");
+    repo.confirm_stage(TENANT, &task_id, &stage2, owner).await.expect("confirm stage 2");
+
+    // Stage 3: submit + confirm -> task delivered; final complete.
+    repo.submit_stage(
+        TENANT,
+        &task_id,
+        &stage3,
+        lawyer,
+        &DispatchStageSubmitCommand {
+            deliverable_note: Some("license issued".to_owned()),
+            attachment_urls: vec!["https://example.com/license-issued.pdf".to_owned()],
+        },
+    )
+    .await
+    .expect("submit stage 3");
+    repo.confirm_stage(TENANT, &task_id, &stage3, owner).await.expect("confirm stage 3");
+    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload pro task").expect("pro task");
+    assert_eq!(task.status, "delivered", "all stages confirmed -> delivered");
+    repo.complete_task(TENANT, &task_id, owner, &DispatchTaskActionCommand::default())
+        .await
+        .expect("final acceptance");
+
+    // Tranches: gross 1000.00, commission default 10% from policy upsert defaults
+    // (1000bp) -> net 900.00 split 20/30/50 = 180/270/450.
+    let earnings = repo.list_my_earnings(TENANT, lawyer).await.expect("lawyer earnings");
+    let mine: Vec<_> = earnings.iter().filter(|e| e.task_id == task_id).collect();
+    assert_eq!(mine.len(), 3, "three tranches expected, got {mine:?}");
+    let mut nets: Vec<String> = mine.iter().map(|e| e.net_amount.clone()).collect();
+    nets.sort();
+    assert_eq!(nets, vec!["180.00", "270.00", "450.00"]);
+}
+
+#[tokio::test]
+async fn postgres_dispatch_cancel_before_accept_refunds_in_full() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let order_id = "dispatch-order-cancel-1";
+    let owner = "dispatch-requester-3";
+    seed_paid_order(&pool, order_id, owner, "local_service", "5000", &instant_snapshot("")).await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior task");
+    sqlx::query("DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior refunds");
+
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-cancel".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create task to cancel");
+    let cancelled = repo
+        .cancel_task(
+            TENANT,
+            &outcome.task_id,
+            owner,
+            &DispatchTaskActionCommand {
+                reason: Some("changed plans".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("cancel task");
+    assert_eq!(cancelled.status, "cancelled");
+    let refund_amount: Option<String> = sqlx::query_scalar(
+        "SELECT CAST(amount AS TEXT) FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("read refund row")
+    .flatten();
+    // Refund amounts are stored in major currency units (existing convention).
+    let refund_value: f64 = refund_amount.expect("refund row exists").parse().expect("refund numeric");
+    assert_eq!(refund_value, 50.0, "full refund requested (major units)");
+}
+
+#[tokio::test]
+async fn postgres_dispatch_offer_expiry_redispatches_then_expires_with_refund() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    // Tight policy for this service type so expiry is observable in 2 rounds.
+    repo.upsert_policy(
+        TENANT,
+        &DispatchPolicyUpsertCommand {
+            organization_id: Some("0".to_owned()),
+            service_type: "errand".to_owned(),
+            profile: "instant".to_owned(),
+            default_mode: Some("grab".to_owned()),
+            max_rounds: Some(2),
+            offer_ttl_seconds: Some(60),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("upsert errand policy");
+    let order_id = "dispatch-order-expiry-1";
+    let owner = "dispatch-requester-4";
+    seed_paid_order(&pool, order_id, owner, "local_service", "3000", &instant_snapshot("")).await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior task");
+    sqlx::query("DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior refunds");
+
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-expiry".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create expiry task");
+    let task_id = outcome.task_id;
+    // Force round 1 expiry.
+    sqlx::query("UPDATE commerce_dispatch_task SET offer_expires_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2")
+        .bind(TENANT)
+        .bind(&task_id)
+        .bind(sdkwork_order_service::canonical_timestamp_after_seconds(-10))
+        .execute(&pool)
+        .await
+        .expect("force expiry round 1");
+    assert!(repo.expire_offer_round(TENANT, &task_id).await.expect("expire round 1"));
+    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload").expect("task");
+    assert_eq!(task.status, "offering");
+    assert_eq!(task.round_no, 2);
+    // Force round 2 expiry -> terminal expired + refund request opened.
+    sqlx::query("UPDATE commerce_dispatch_task SET offer_expires_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2")
+        .bind(TENANT)
+        .bind(&task_id)
+        .bind(sdkwork_order_service::canonical_timestamp_after_seconds(-10))
+        .execute(&pool)
+        .await
+        .expect("force expiry round 2");
+    assert!(repo.expire_offer_round(TENANT, &task_id).await.expect("expire round 2"));
+    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload").expect("task");
+    assert_eq!(task.status, "expired");
+    let refund_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2 AND idempotency_key = $3",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .bind(format!("dispatch-expired:{task_id}"))
+    .fetch_one(&pool)
+    .await
+    .expect("count expiry refund");
+    assert_eq!(refund_count, 1, "expiry opens exactly one refund request");
+}

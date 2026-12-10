@@ -715,7 +715,7 @@ pub struct DispatchPolicyView {
 }
 
 /// Policy upsert payload (backend).
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatchPolicyUpsertCommand {
     #[serde(default)]

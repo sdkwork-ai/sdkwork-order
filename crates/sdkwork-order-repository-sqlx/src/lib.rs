@@ -32,6 +32,8 @@ mod store_clock;
 
 #[cfg(test)]
 mod membership_order_postgres_tests;
+#[cfg(test)]
+mod postgres_dispatch_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use test_postgres_pool::order_points_recharge_e2e_postgres_pool_from_env;

@@ -1668,21 +1668,40 @@ async fn activate_first_stage_tx(
     worker_id: &str,
     now: &str,
 ) -> Result<(), CommerceServiceError> {
+    let first = sqlx::query(
+        r#"
+        SELECT id, required_material_codes FROM commerce_dispatch_task_stage
+        WHERE tenant_id = $1 AND task_id = $2 AND status = 'pending'
+        ORDER BY seq ASC, id ASC LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(task_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|e| map_sqlx_store_error("find first dispatch stage", e))?;
+    let Some(first) = first else {
+        return Ok(());
+    };
+    let stage_id = string_cell(&first, "id");
+    let codes: Vec<String> =
+        serde_json::from_str(&string_cell(&first, "required_material_codes")).unwrap_or_default();
+    let satisfied = stage_materials_satisfied(transaction, tenant_id, task_id, &codes).await?;
+    let next_status = if satisfied { "active" } else { "blocked" };
     sqlx::query(
         r#"
         UPDATE commerce_dispatch_task_stage
-        SET status = 'active', worker_id = $3, started_at = CAST($4 AS TIMESTAMPTZ),
-            updated_at = CAST($4 AS TIMESTAMPTZ)
-        WHERE tenant_id = $1 AND task_id = $2 AND seq = (
-            SELECT MIN(seq) FROM commerce_dispatch_task_stage
-            WHERE tenant_id = $1 AND task_id = $2 AND status = 'pending')
-          AND status = 'pending'
+        SET status = $4, worker_id = $3, started_at = CAST($5 AS TIMESTAMPTZ),
+            updated_at = CAST($5 AS TIMESTAMPTZ)
+        WHERE tenant_id = $1 AND task_id = $2 AND id = $6 AND status = 'pending'
         "#,
     )
     .bind(tenant_id)
     .bind(task_id)
     .bind(worker_id)
+    .bind(next_status)
     .bind(now)
+    .bind(&stage_id)
     .execute(&mut **transaction)
     .await
     .map_err(|e| map_sqlx_store_error("activate first dispatch stage", e))?;
@@ -1986,9 +2005,14 @@ impl PostgresDispatchRepository {
             .await?;
         }
         transaction.commit().await.map_err(|e| map_sqlx_store_error("commit decline", e))?;
-        self.find_task_for_viewer(tenant_id, task_id, user_id)
+        // The declining worker is no longer a participant, so load without
+        // the participant filter and label the actor's own role explicitly.
+        let mut view = self
+            .find_task_any(tenant_id, task_id)
             .await?
-            .ok_or_else(|| CommerceServiceError::storage("task disappeared after decline"))
+            .ok_or_else(|| CommerceServiceError::storage("task disappeared after decline"))?;
+        view.role = "worker".to_owned();
+        Ok(view)
     }
 
     async fn worker_user_id(
