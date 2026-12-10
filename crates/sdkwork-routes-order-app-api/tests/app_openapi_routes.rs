@@ -11,6 +11,7 @@ use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundl
 use sdkwork_routes_order_app_api::{
     app_after_sales_router_with_postgres_pool, app_app_template_order_router_with_postgres_pool,
     app_cart_router_with_postgres_pool, app_checkout_router_with_postgres_pool,
+    app_dispatch_task_router_with_postgres_pool,
     app_demand_claim_router_with_postgres_pool, app_fulfillment_router_with_postgres_pool,
     app_membership_order_router_with_postgres_pool, app_order_discount_router_with_postgres_pool,
     app_order_router_with_postgres_pool, app_payment_webhook_router_with_postgres_pool,
@@ -95,7 +96,8 @@ fn build_test_app_router(pool: sqlx::PgPool) -> Router {
                 Arc::new(NoopMembershipPurchaseFulfillmentPort),
                 Arc::new(NoopAppTemplatePurchaseFulfillmentPort),
             ))
-            .merge(app_refund_webhook_router_with_postgres_pool(pool)),
+            .merge(app_refund_webhook_router_with_postgres_pool(pool.clone()))
+            .merge(app_dispatch_task_router_with_postgres_pool(pool)),
     )
 }
 

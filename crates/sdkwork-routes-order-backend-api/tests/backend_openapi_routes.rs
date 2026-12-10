@@ -17,8 +17,8 @@ use sdkwork_order_service::{
 };
 use sdkwork_routes_order_backend_api::{
     backend_commerce_admin_router_with_postgres_pool_and_ports,
-    backend_order_admin_router_with_postgres_pool, openapi_contract::mount_backend_openapi,
-    payment_confirmation_router_with_postgres_pool,
+    backend_dispatch_router_with_postgres_pool, backend_order_admin_router_with_postgres_pool,
+    openapi_contract::mount_backend_openapi, payment_confirmation_router_with_postgres_pool,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -85,6 +85,7 @@ fn build_test_backend_router_with_ledger(
                 Arc::new(NoopCouponRedemptionReversalPort),
                 Arc::new(NoopCouponSubscriptionRevokePort),
             ))
+            .merge(backend_dispatch_router_with_postgres_pool(pool.clone()))
             .merge(payment_confirmation_router_with_postgres_pool(
                 pool,
                 credit,
