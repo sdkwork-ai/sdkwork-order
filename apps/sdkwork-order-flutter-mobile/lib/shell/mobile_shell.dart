@@ -26,12 +26,17 @@ Map<String, WidgetBuilder> buildOrderMobileRoutes() => <String, WidgetBuilder>{
       '/withdraw': (context) =>
           WithdrawalScreen(withdrawalService: _withdrawals),
       '/refund-requests': (context) => _refundRequestsScreen(context),
+      '/dispatch': (context) =>
+          DispatchRequesterScreen(dispatchService: _dispatch),
+      '/dispatch/worker': (context) =>
+          DispatchWorkerScreen(dispatchService: _dispatch),
     };
 
 OrderService get _orders => OrderMobileProviders.instance.orders;
 ShipmentService get _shipments => OrderMobileProviders.instance.shipments;
 RechargeService get _recharge => OrderMobileProviders.instance.recharge;
 WithdrawalService get _withdrawals => OrderMobileProviders.instance.withdrawals;
+DispatchService get _dispatch => OrderMobileProviders.instance.dispatch;
 
 RefundRequestScreen _refundRequestsScreen(BuildContext context) {
   final arguments = _routeArguments(context);

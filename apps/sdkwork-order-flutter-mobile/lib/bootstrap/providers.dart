@@ -14,7 +14,8 @@ class OrderMobileProviders {
         shipments = ShipmentService(transport),
         recharge = RechargeService(transport),
         withdrawals = WithdrawalService(transport),
-        refunds = RefundService(transport);
+        refunds = RefundService(transport),
+        dispatch = DispatchService(transport);
 
   static OrderMobileProviders? _instance;
 
@@ -25,6 +26,7 @@ class OrderMobileProviders {
   final RechargeService recharge;
   final WithdrawalService withdrawals;
   final RefundService refunds;
+  final DispatchService dispatch;
 
   /// Composition root installed by the app entry.
   static OrderMobileProviders get instance {

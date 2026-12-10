@@ -3,6 +3,8 @@ library;
 
 export 'src/l10n/strings.dart';
 export 'src/screens/cashier_screen.dart';
+export 'src/screens/dispatch_requester_screen.dart';
+export 'src/screens/dispatch_worker_screen.dart';
 export 'src/screens/coupon_redemption_screen.dart';
 export 'src/screens/login_screen.dart';
 export 'src/screens/order_detail_screen.dart';
