@@ -185,12 +185,17 @@ describe("order admin capabilities", () => {
 
     fireEvent.change(screen.getByLabelText("退款金额"), { target: { value: "50.00" } });
     fireEvent.click(screen.getByRole("button", { name: "用户申请" }));
+    fireEvent.click(screen.getByRole("button", { name: "现金" }));
     fireEvent.click(screen.getByRole("button", { name: "创建退款" }));
 
     await waitFor(() => {
       expect(service.createRefundRequest).toHaveBeenCalledWith(
         "order-4",
-        expect.objectContaining({ amount: "50.00", reasonCode: "user_request" }),
+        expect.objectContaining({
+          amount: "50.00",
+          reasonCode: "user_request",
+          targetAsset: "cash",
+        }),
         expect.any(String),
       );
     });
