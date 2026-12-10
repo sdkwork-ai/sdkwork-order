@@ -1,17 +1,28 @@
 # 订单派单 / 抢单能力完整设计方案（评审稿）
 
-Status: draft（待审核，未实施）
+Status: draft v2（待审核，未实施）
 Owner: SDKWork order capability
 Application: order
 Domain: commerce
-Updated: 2026-12-09
+Updated: 2026-12-10
 Specs: REQUIREMENTS_SPEC.md、DOCUMENTATION_SPEC.md、API_SPEC.md、PAGINATION_SPEC.md、DATABASE_SPEC.md、FRONTEND_SPEC.md
 
 > 阅读说明
 >
 > 1. 本文只是方案设计，**没有修改任何代码、OpenAPI、迁移或客户端**；文中"新增/改为/将"都是审核通过后的实施动作。
 > 2. 方案以滴滴、Uber 的"支付后把订单分配给服务者"为参照，但落地对象是 **sdkwork-order 现有的 commerce_order 订单体系**，优先覆盖同城跑腿、即时配送、上门服务等固定价服务；网约车计价、人车证合规、动态调价不在本期。
-> 3. 第 14 节列出 10 个必须由你拍板的问题；第 4、8 节是最需要重点审核的表结构与路由命名。
+> 3. 第 14 节列出 12 个必须由你拍板的问题；第 4、8 节是最需要重点审核的表结构与路由命名。
+>
+> **v2 修订记录（2026-12-10，对照当前代码核验后修正）**
+>
+> 1. §5.5 结算接法写实：`LocalServiceNotifyHandler` 捕获 `DispatchTaskStore`、在 service-host 组装 composed registry；审计全部 `default_payment_notify_handler_registry()` 生产调用点（见 §5.5），不改 `OwnerOrderSettlementPorts` 结构体。
+> 2. §3.4 写明 `delivered/completed` 时由 dispatch 事务回写 `commerce_order.status/fulfillment_status`。
+> 3. §5.6 容量改为"锁 worker 行 + 计数活跃任务"的可执行并发规则，不依赖易漂移的计数器列。
+> 4. §7.3 收益结算写实：争议期后经 `AccountValueLedgerPort` 以 `Credit + cash asset` 入账服务者账户，再走既有 `cash_withdrawal`；打款执行器仍 fail-closed。
+> 5. §8.2 补服务者入驻入口 `POST dispatch_workers/me/apply`；验收可带评分（Q12）。
+> 6. §2.6 补预约单发布时间规则（MVP 只做即时单，预约单到窗前保持 `pending`）。
+> 7. §3.6 补 `demand_claim` 交接守卫：订单已被 awarded claim 关联（`order_id`）时拒绝建 task。
+> 8. §5.5 补证据：库存预留只认 `physical/physical_shipment`（`physical_inventory_lines_postgres`），`local_service` 天然不预留库存、不建 shipment。
 
 ## 0. 一页结论
 
@@ -24,7 +35,7 @@ Specs: REQUIREMENTS_SPEC.md、DOCUMENTATION_SPEC.md、API_SPEC.md、PAGINATION_S
 | D5 | 单赢家 | 仲裁点是 **task 单行的条件 UPDATE + 部分唯一索引**，不在 offer 行上仲裁 | 用 offer 仲裁时，两个服务者各接一条不同 offer 会双成功；task 行锁天然是唯一仲裁器 |
 | D6 | 超时重派 | 复用 `expiration.rs` 的内嵌 scheduler 模式：`FOR UPDATE SKIP LOCKED` + `round_no` 乐观并发 + 最多 `max_rounds` 轮 | 仓库已有成熟的过期扫描与幂等事件模式，无需引入新中间件 |
 | D7 | 取消退款 | 复用现有 `refund_request` 能力；**接单前**取消自动全额退，**接单后**走运营/仲裁，禁止静默退款 | 资金动作必须留在订单/退款域，派单子域不直接调用支付 |
-| D8 | 结算 | 订单支付即完成收款；服务者收益单独记账；提现受 `PaymentPayoutExecutorPort` 当前 **fail-closed** 限制 | 仓库明确 payout 没有具体执行器，方案不能假设"平台能自动打款给骑手" |
+| D8 | 结算 | 订单支付即完成收款；服务者收益单独记账，争议期后经 `AccountValueLedgerPort`（`Credit` + `cash` 资产）入账服务者账户，再走既有 `cash_withdrawal`；真实打款仍受 `PaymentPayoutExecutorPort` 当前 **fail-closed** 限制 | 仓库明确 payout 没有具体执行器，方案不能假设"平台能自动打款给骑手"；但账户入账不需要新执行器 |
 | D9 | 供给数据 | 用 `DispatchSupplyPort` 抽象候选与在线状态；MVP 内置 `commerce_dispatch_worker` 注册表，规模化后迁独立供给域 / Redis / PostGIS | 服务者资质、位置、评分不在 order 域内；先用端口隔离，避免派单强耦合供给系统 |
 | D10 | 与 demand_claim 关系 | 两者是**不同语义**：`demand_claim` 是支付前企业需求投标，dispatch 是支付后履约承接；本期不改 demand_claim，按订单 subject 做 one-of 隔离 | 两套"赢家"索引若同时生效会产生双赢家；先隔离，再评估收敛 |
 
@@ -185,6 +196,7 @@ sequenceDiagram
 | 服务中取消 | 双方不可自助取消，转客服/运营仲裁；按完成进度比例结算（二期规则引擎，MVP 人工） |
 | 爽约 | 服务者未到达且无报备：全额退 + 扣信用；下单人爽约：收空驶费（二期） |
 | 重复抢单 | 同一 worker 对同一 task 同一轮只允许一条 offer（跨轮可再邀约）；抢输返回 409，客户端刷新大厅，不回滚本地订单状态 |
+| 预约单 | MVP 只做即时单（`scheduled_at` 为空或已到窗）：支付成功即发布。预约单（`scheduled_at` 在未来）保持 `pending`，scheduler 在 `scheduled_at - lead_seconds`（policy 配置，默认 30min）进入 `offering`；MVP 不支持"提前数天挂大厅" |
 | 跨区 | 超出服务半径不可见；下单人显式允许跨区时加价（二期） |
 | 交付争议 | 完成后 7 天争议期，收益 `frozen`；运营 48h 内仲裁，超时自动解冻 |
 | 支付后迟到 | 沿用现有"终态订单迟到支付"策略，不重新打开派单 |
@@ -283,6 +295,8 @@ stateDiagram-v2
 | 服务中 | `paid` | 不变 | `in_service` |
 | 已交付 | `fulfilled` | `fulfilled` | `delivered` |
 | 验收完成 | `completed` | `fulfilled` | `completed` |
+
+回写责任（v2 写实）：`delivered` 由服务者 `deliver` 动作在 task 事务内同写 `commerce_order.status/fulfillment_status`；`completed` 由下单人 `complete`（或 24h 自动验收 scheduler）同写。`order.status` 的合法值域由 0034 的 CHECK 约束保证（`paid/fulfilled/completed` 均已在白名单内）；`dispatch_status` 投影失败即整事务回滚，不允许出现 task 与订单状态漂移。
 | 取消/无人接单 | 保持 `paid`（退款成功后由退款链路推进） | 不变 | `cancelled` / `expired` |
 
 > 注意：`0034_order_status_enum_constraints.up.sql` 对 `commerce_order.fulfillment_status` 有 CHECK 白名单。本方案不新增该列的枚举值，只在新列 `dispatch_status` 上新增 CHECK 约束，避免改动既有约束。
@@ -300,8 +314,8 @@ stateDiagram-v2
 
 ### 3.6 与 `demand_claim` 的 one-of 规则
 
-- 订单 `subject='local_service'` 走 dispatch；`subject` 为 `demand_claim` 的订单**不创建** dispatch task，除非后续显式把中标人写成 `assigned` 初始状态。
-- 一个 company demand 不允许同时存在 `accepted` claim 和开放中的 dispatch task；近期先靠 subject 隔离，长期在 company 域加互斥校验。
+- 订单 `subject='local_service'` 走 dispatch。当前代码中 awarded claim 的交接以 `commerce_demand_claim.order_id` 预留字段表示、尚无 claim→order 的写入路径（已核查：service 层无对应代码），因此本期以"守卫查询"隔离：建 task 前若存在 `order_id = 本单 AND status IN ('accepted','in_delivery','delivered','completed')` 的 awarded claim，拒绝建 task 并告警（fail-closed）。若未来交接路径落地，同样适用此守卫。
+- 一个 company demand 不允许同时存在 `accepted` claim 和开放中的 dispatch task；近期先靠 subject + 上述守卫隔离，长期在 company 域加互斥校验。
 - 若未来把 claim 收敛为 dispatch 的 `mode='bid'`，必须单独出 ADR 与数据迁移，不在本期。
 
 ## 4. 数据模型
@@ -571,16 +585,17 @@ FOR UPDATE SKIP LOCKED;
 
 ### 5.5 支付成功 → 建派单任务
 
-1. 新增 `OrderSubjectKind::LocalService`（`subject='local_service'`），映射 notify business type `local_service`。
-2. 新增 `LocalServiceNotifyHandler`：支付成功时读取订单与 SKU/服务快照（`serviceType`、取送地址、联系人、预约时间必须齐全，缺失则 fail-closed 并告警），创建 task（`pending → offering`），写订单投影；返回 `fulfillment_status='dispatch_pending'` 作为结算结果（**不写入** `commerce_order.fulfillment_status` 的枚举列）。
-3. 任务创建与订单投影在同一 PostgreSQL 事务内完成；支付 webhook 重放由 `(tenant_id, order_id)` 唯一索引与幂等键吸收。
-4. 补偿：扫描 `subject='local_service' AND status='paid'` 且（`dispatch_status IS NULL`，或 `dispatch_status='pending'` 已超过 2 分钟）的订单，5 分钟窗口补建/推进；幂等创建。
-5. checkout 侧：服务 SKU 的 `fulfillment_type` 使用 `local_service`，**不预留库存、不创建 shipment**，订单 subject 由 `stable_checkout_order_subject` 解析为 `local_service`；服务字段（取送地址、联系人、预约时间）写入 SKU/服务快照。
+1. 新增 `OrderSubjectKind::LocalService`（`subject='local_service'`），同步改三处：`parse`、`business_type`（映射 `local_service`）、`is_fulfillment_implemented`（纳入，表示 order 拥有该履约流）。
+2. 新增 `LocalServiceNotifyHandler`：**构造时捕获 `Arc<dyn DispatchTaskStore>`**（不给 `OwnerOrderSettlementPorts` 加字段——该结构体有十余个构造点，加字段会大面积改测试与 host）。支付成功时读取订单与 SKU/服务快照（`serviceType`、取送地址、联系人、预约时间必须齐全，缺失则 fail-closed 并告警），创建 task（`pending → offering`），写订单投影；handler outcome 的 `status='dispatch_pending'` 只是结算返回值，**不写入** `commerce_order.fulfillment_status` 列（0034 白名单无此值，写入即被 CHECK 拒绝）。
+3. 注册方式（v2 写实）：新增 service-host 工厂 `order_payment_notify_registry(dispatch_store) = default_payment_notify_handler_registry().with(LocalServiceNotifyHandler)`，并审计全部生产调用点逐一替换——已核查的调用点：`sdkwork-order-service-host/src/compensation.rs`（补偿 worker）、`sdkwork-order-integration-payment/src/payment_compensation.rs`、app-api webhook router 与 backend `payment_confirmations` 的注入注册表（由 gateway 装配传入 composed registry）。仅测试代码可继续用 default registry。注意：若某部署路径漏注册，结算走 unknown-subject 兜底（`awaiting_external_fulfillment`）静默不建单——启动时必须断言 registry 可 resolve `local_service`，且补偿扫描（第 5 点）兜底发现未派单的 `local_service` paid 订单。
+4. 任务创建与订单投影在同一 PostgreSQL 事务内完成；支付 webhook 重放由 `(tenant_id, order_id)` 唯一索引与幂等键吸收。
+5. 补偿：扫描 `subject='local_service' AND status='paid'` 且（`dispatch_status IS NULL`，或 `dispatch_status='pending'` 已超过 2 分钟）的订单，5 分钟窗口补建/推进；幂等创建。
+6. checkout 侧：服务 SKU 的 `fulfillment_type` 使用 `local_service`，订单 subject 由 `stable_checkout_order_subject` 解析为 `local_service`（已核查：`normalized_machine_subject` 接受该机器值）；**不预留库存、不创建 shipment** 的依据是 `physical_inventory_lines_postgres` 只认 `physical/physical_shipment`，`local_service` 天然不在预留集合内。服务字段（取送地址、联系人、预约时间）写入 SKU/服务快照，此扩展点需 Phase 0 spike 确认 merchandise 域快照字段（见 §12.1）。
 
 ### 5.6 防刷与容量
 
 - 每 worker 抢单请求 10 次/分钟（网关/服务层限流），同一 worker 对同一 task 只允许 1 次抢单尝试；
-- 每 worker 活跃任务数 ≤ `capacity`（默认 1，服务商成员可配 3~5）；
+- 每 worker 活跃任务数 ≤ `capacity`（默认 1，服务商成员可配 3~5）。执行方式（v2 写实）：抢单/接受事务内先 `SELECT ... FOR UPDATE` 锁 `commerce_dispatch_worker` 行，再 `COUNT` 该 worker 在 `assigned/arrived/in_service` 的任务数，超限拒绝。不维护易漂移的 `active_task_count` 计数器列（该列仅作冗余展示，由对账任务修复）；
 - 连续拒单/接单后取消进入冷却与信用扣分；
 - 黑名单、暂停状态、跨区、资质不符在资格校验阶段直接拒绝；
 - 下单人不能抢自己的单；同一设备/同一用户多账号刷单由风控二期处理。
@@ -682,10 +697,12 @@ pub trait DispatchSupplyPort: Send + Sync {
 | `pending` | 任务 `completed` | 争议期开始（默认 7 天） |
 | `frozen` | 争议/售后发起 | 不可提现 |
 | `available` | 争议期结束 | 可提现 |
-| `settled` | 提现成功/账务入账 | 记录 `account_entry_id` |
-| `reversed` | 退款/仲裁冲正 | 负向流水 |
+| `settled` | 经 `AccountValueLedgerPort` 入账成功 | 记录 `account_entry_id`（ledger entry id） |
+| `reversed` | 退款/仲裁冲正 | 负向流水（`Reversal` operation，幂等键关联原入账） |
 
-**关键约束**：仓库现有 `PaymentPayoutExecutorPort` 默认 fail-closed，`cash_withdrawal` 也没有真实打款执行器。因此 MVP 只能做到"平台内收益记账 + 可提现余额"，真实打款必须等支付能力提供 payout executor；方案不假设骑手能即时到账。
+**入账路径（v2 写实）**：争议期结束的 scheduler 结算任务对每条 `available` earning 发起 `AccountValueLedgerCommand{ operation: Credit, asset: Cash, owner_user_id: worker.user_id, amount: net_amount_minor, business_type: "dispatch_earning", resource_id: earning_id, idempotency_key: "dispatch-earning:{earning_id}" }`，成功后回写 earning `settled` 与 `account_entry_id`；失败保持 `available` 下一 tick 重试（幂等保证不重复入账）。对象是服务者**自己的现金账户**，与下单人无关。入账后服务者走既有 `cash_withdrawal`（`/app/v3/api/...` 提现申请 → backend 审核 → account hold）。
+
+**关键约束**：仓库现有 `PaymentPayoutExecutorPort` 默认 fail-closed，`cash_withdrawal` 也没有真实打款执行器。因此 MVP 能做到"收益入账到账户 + 提现申请"，真实打款必须等支付能力提供 payout executor；方案不假设骑手能即时到账。UI 文案必须明确"到账时间以提现审核为准"，禁止承诺即时提现。
 
 ### 7.4 对账
 
@@ -718,12 +735,13 @@ pub trait DispatchSupplyPort: Send + Sync {
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/arrive` | `dispatchTasks.arrive` | 服务者 | 到达打卡 |
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/start` | `dispatchTasks.start` | 服务者 | 开始服务/取件 |
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/deliver` | `dispatchTasks.deliver` | 服务者 | 提交交付凭证 |
-| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/complete` | `dispatchTasks.complete` | 下单人 | 验收 |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/complete` | `dispatchTasks.complete` | 下单人 | 验收；可带可选 `rating`（1~5）与评语，回写 worker 评分均值（Q12） |
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/rework` | `dispatchTasks.rework` | 下单人 | 返工 |
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/release` | `dispatchTasks.release` | 服务者 | 接单后放弃（重派） |
 | POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/cancel` | `dispatchTasks.cancel` | 下单人 | 受状态限制 |
 | GET | `/app/v3/api/orders/dispatch_hall` | `dispatchHall.list` | 服务者 | 大厅列表（距离/品类/价格/时间） |
 | GET | `/app/v3/api/orders/dispatch_hall/statistics` | `dispatchHall.statistics.retrieve` | 服务者 | 可抢数量/区域 |
+| POST | `/app/v3/api/orders/dispatch_workers/me/apply` | `dispatchWorkers.apply` | 登录用户 | 入驻申请（`201`，创建 `pending` worker 记录，`(tenant_id,user_id)` 唯一；重复申请返回已有记录） |
 | GET | `/app/v3/api/orders/dispatch_workers/me` | `dispatchWorkers.me.retrieve` | 服务者 | 我的资质/状态/容量 |
 | PUT | `/app/v3/api/orders/dispatch_workers/me` | `dispatchWorkers.me.update` | 服务者 | 修改品类/区域 |
 | POST | `/app/v3/api/orders/dispatch_workers/me/online` | `dispatchWorkers.me.online` | 服务者 | 上线 |
@@ -759,6 +777,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | POST | `/backend/v3/api/orders/dispatch_earnings/{earningId}/freeze` | `backend.dispatchEarnings.freeze` | 同上 |
 
 `backend.dispatchTasks.create` 对同一订单已存在任务时返回现有任务（幂等，不新建）；支付成功未建单的补建与运营重新派单分别走 `create` 与 `reopen`。
+
+路径嵌套说明（与既有风格对齐）：创建走订单子资源 `POST /backend/v3/api/orders/{orderId}/dispatch_tasks`（与 `{orderId}/payment_confirmations`、app-api `demand_claims` 同风格）；任务级动作走 `/backend/v3/api/orders/dispatch_tasks/{taskId}/...` 静态段——与既有 `/app/v3/api/orders/demand_claims` 对 `/app/v3/api/orders/{orderId}` 的先例一致，静态段优先于参数段，路由与 manifest 须按此实现并加契约测试防冲突。
 
 ### 8.4 请求/响应示例
 
@@ -907,7 +927,7 @@ pub trait DispatchSupplyPort: Send + Sync {
 | App 路由 | `crates/sdkwork-routes-order-app-api/src/dispatch_task_router.rs`、`dispatch_hall_router.rs`、`dispatch_worker_router.rs` |
 | Backend 路由 | `crates/sdkwork-routes-order-backend-api/src/backend_dispatch_router.rs` |
 | 调度 | `crates/sdkwork-order-service-host/src/dispatch_timeout.rs` |
-| 支付接入 | `order_payment_settlement.rs`（`LocalService` subject）、`payment_notify.rs`（`LocalServiceNotifyHandler`） |
+| 支付接入 | `order_payment_settlement.rs`（`OrderSubjectKind::LocalService` 三处）、`payment_notify.rs`（`LocalServiceNotifyHandler` 捕获 store）、`sdkwork-order-service-host` 新增 composed registry 工厂并替换全部生产调用点（`compensation.rs`、integration-payment 补偿、gateway 装配、backend payment_confirmations 注入） |
 | 装配 | `crates/sdkwork-routes-order-app-api/src/routes.rs`、`crates/sdkwork-api-order-assembly/`、`http_route_manifest.rs` |
 | 迁移 | `database/migrations/postgres/0035_dispatch_tasks.up.sql` |
 | 契约 | `database/contract/table-registry.json`、`schema.yaml`、`apis/**`、`sdks/**` |
@@ -973,6 +993,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | Q8 | 接单后取消收费？ | A 固定空驶费；B 按距离/时间比例；C 不收 | MVP 选 A（规则简单、易解释） |
 | Q9 | 实时通道？ | A 轮询；B SSE/WS；C 仅推送 | MVP 选 A；B 需平台实时网关立项 |
 | Q10 | `demand_claim` 是否收敛？ | A 保持两套；B 合并为 `mode='bid'` | 本期 A；B 单独立项，避免影响存量 |
+| Q11 | 预约单何时挂大厅？ | A 支付后立即挂（提前数天）；B 到窗前 `lead_seconds` 才发布（默认 30min） | 推荐 B（§2.6）：大厅堆满远期单会稀释即时单；A 需任务列表按预约时间过滤，改动面更大 |
+| Q12 | 下单人评价是否进 MVP？ | A 不做，评分仅运营维护；B 验收时可带 1~5 星 + 评语，回写 worker 评分 | 推荐 B 的最小版（仅星级）：成本低、无 UGC 审核压力；评语文本二期 |
 
 ## 附录 A：事件类型
 
