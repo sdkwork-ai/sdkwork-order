@@ -96,13 +96,21 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
     void reload();
   }, [reload]);
 
+  const [busy, setBusy] = useState(false);
+
   const act = async (run: () => Promise<unknown>) => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
     try {
       setError("");
       await run();
       await reload();
     } catch (cause) {
       reportError(cause);
+    } finally {
+      setBusy(false);
     }
   };
 

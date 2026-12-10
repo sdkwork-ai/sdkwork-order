@@ -23,6 +23,7 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
       <String, TextEditingController>{};
   String? _failure;
   bool _loading = true;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -92,13 +93,23 @@ class _DispatchRequesterScreenState extends State<DispatchRequesterScreen> {
   }
 
   Future<void> _act(Future<dynamic> Function() run) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
     try {
-      setState(() => _failure = null);
       await run();
       await _load();
     } catch (error) {
       if (mounted) {
         setState(() => _failure = '$error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
       }
     }
   }

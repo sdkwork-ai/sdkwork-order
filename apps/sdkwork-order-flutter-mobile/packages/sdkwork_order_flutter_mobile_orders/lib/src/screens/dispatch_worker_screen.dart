@@ -39,6 +39,7 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
       <String, TextEditingController>{};
   String? _failure;
   bool _loading = true;
+  bool _busy = false;
   int _tab = 0; // 0 = 接单中心, 1 = 抢单中心
   int _nowMs = DateTime.now().millisecondsSinceEpoch;
   Timer? _countdownTimer;
@@ -140,13 +141,23 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   }
 
   Future<void> _act(Future<dynamic> Function() run) async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
     try {
-      setState(() => _failure = null);
       await run();
       await _load();
     } catch (error) {
       if (mounted) {
         setState(() => _failure = '$error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
       }
     }
   }
@@ -346,7 +357,9 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
                     '${item.offerExpiresAt == null ? '' : ' · ${_formatCountdown(item.offerExpiresAt)}'}',
                   ),
                   trailing: FilledButton(
-                    onPressed: () => _act(() async {
+                    onPressed: _busy
+                        ? null
+                        : () => _act(() async {
                       final grabbed = await widget.dispatchService.grabTask(item.id);
                       if (mounted) {
                         setState(() {

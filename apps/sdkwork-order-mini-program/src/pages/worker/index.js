@@ -12,6 +12,7 @@ Page({
     materials: [],
     earnings: null,
     loading: true,
+    busy: false,
     error: "",
     deliverNote: "",
     deliverUrl: "",
@@ -72,6 +73,8 @@ Page({
   },
 
   async runAction(action) {
+    if (this.data.busy) return null;
+    this.setData({ busy: true });
     try {
       this.setData({ error: "" });
       const result = await action();
@@ -80,6 +83,8 @@ Page({
     } catch (error) {
       this.setData({ error: (error && error.message) || "操作失败" });
       return null;
+    } finally {
+      this.setData({ busy: false });
     }
   },
 

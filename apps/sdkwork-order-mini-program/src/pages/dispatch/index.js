@@ -5,9 +5,11 @@ Page({
   data: {
     tasks: [],
     selectedId: "",
+    selectedTask: null,
     stages: [],
     materials: [],
     loading: true,
+    busy: false,
     error: "",
     materialUrls: {},
     rejectReasons: {},
@@ -26,10 +28,13 @@ Page({
     try {
       const result = await dispatchService.listMyTasks({ role: "requester", page: 1, pageSize: 50 });
       const tasks = result.items;
+      const selectedId =
+        this.data.selectedId || (tasks[0] && tasks[0].id) || "";
       this.setData({
         tasks,
         loading: false,
-        selectedId: this.data.selectedId || (tasks[0] && tasks[0].id) || "",
+        selectedId,
+        selectedTask: tasks.find((item) => item.id === selectedId) || null,
       });
       this.loadDetail(this.data.selectedId);
     } catch (error) {
@@ -55,7 +60,11 @@ Page({
 
   selectTask(event) {
     const taskId = event.currentTarget.dataset.id;
-    this.setData({ selectedId: taskId });
+    this.setData({
+      selectedId: taskId,
+      selectedTask:
+        this.data.tasks.find((item) => item.id === taskId) || null,
+    });
     this.loadDetail(taskId);
   },
 
@@ -70,14 +79,18 @@ Page({
   },
 
   async runAction(action) {
+    if (this.data.busy) return;
     const task = this.data.tasks.find((item) => item.id === this.data.selectedId);
     if (!task) return;
+    this.setData({ busy: true });
     try {
       this.setData({ error: "" });
       await action(task);
       await this.loadTasks();
     } catch (error) {
       this.setData({ error: (error && error.message) || "操作失败" });
+    } finally {
+      this.setData({ busy: false });
     }
   },
 

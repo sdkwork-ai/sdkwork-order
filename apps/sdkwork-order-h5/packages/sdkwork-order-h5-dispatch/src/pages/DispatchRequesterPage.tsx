@@ -40,23 +40,47 @@ export function DispatchRequesterPage({ service: serviceProp }: DispatchRequeste
   const [materialUrls, setMaterialUrls] = useState<Record<string, string>>({});
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
 
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await service.listMyTasks({ role: "requester", page: 1, pageSize: 50 });
-      setTasks(result.items);
-      setSelectedId((current) => current || result.items[0]?.id || "");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("dispatch.load_failed", "加载失败"));
-    } finally {
-      setLoading(false);
-    }
-  }, [service, t]);
+  const [busy, setBusy] = useState(false);
+
+  const loadTasks = useCallback(
+    async (quiet = false) => {
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const result = await service.listMyTasks({ role: "requester", page: 1, pageSize: 50 });
+        setTasks(result.items);
+        setSelectedId((current) => current || result.items[0]?.id || "");
+      } catch (cause) {
+        if (!quiet) {
+          setError(cause instanceof Error ? cause.message : t("dispatch.load_failed", "加载失败"));
+        }
+      } finally {
+        if (!quiet) {
+          setLoading(false);
+        }
+      }
+    },
+    [service, t],
+  );
 
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
+
+  // Waiting-room polling: while any task is still pending/offering, quietly
+  // refresh every 3s so assignment lands without a manual reload.
+  useEffect(() => {
+    const waiting = tasks.some((task) => task.status === "pending" || task.status === "offering");
+    if (!waiting) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadTasks(true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [tasks, loadTasks]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -88,6 +112,10 @@ export function DispatchRequesterPage({ service: serviceProp }: DispatchRequeste
   }, [service, selectedId]);
 
   const act = async (run: () => Promise<unknown>) => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
     try {
       setError(null);
       await run();
@@ -102,6 +130,8 @@ export function DispatchRequesterPage({ service: serviceProp }: DispatchRequeste
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("dispatch.action_failed", "操作失败"));
+    } finally {
+      setBusy(false);
     }
   };
 

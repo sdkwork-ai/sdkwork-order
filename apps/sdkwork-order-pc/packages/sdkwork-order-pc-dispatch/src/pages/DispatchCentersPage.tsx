@@ -165,7 +165,13 @@ export function SdkworkOrderPcDispatchPage({
     };
   }, [service, tab, coords]);
 
+  const [busy, setBusy] = useState(false);
+
   const act = async (run: () => Promise<unknown>, successMessage?: string) => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
     try {
       setError("");
       setNotice("");
@@ -177,8 +183,22 @@ export function SdkworkOrderPcDispatchPage({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "操作失败，请稍后重试。");
       await reload();
+    } finally {
+      setBusy(false);
     }
   };
+
+  // Heartbeat: while online with a shared location, refresh the server-side
+  // position every minute so auto-dispatch freshness filters keep matching.
+  useEffect(() => {
+    if (worker?.onlineStatus !== "online" || !coords) {
+      return;
+    }
+    const heartbeat = setInterval(() => {
+      void service.updateLocation(coords).catch(() => undefined);
+    }, 60_000);
+    return () => clearInterval(heartbeat);
+  }, [service, worker?.onlineStatus, coords]);
 
   const shareLocation = () => {
     if (!navigator.geolocation) {
@@ -335,7 +355,7 @@ export function SdkworkOrderPcDispatchPage({
                     {text(offer.serviceType)} · ¥{text(offer.amount)}（预计收益 ¥{text(offer.workerEarning)}）
                     {offer.expiresAt ? ` · ${formatCountdown(offer.expiresAt, nowMs)}` : ""}
                   </span>{" "}
-                  <button type="button" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""), "已接单。")}>
+                  <button type="button" disabled={busy} onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""), "已接单。")}>
                     接受
                   </button>{" "}
                   <button type="button" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
@@ -505,7 +525,7 @@ export function SdkworkOrderPcDispatchPage({
                   </td>
                   <td>{formatCountdown(item.offerExpiresAt, nowMs)}</td>
                   <td>
-                    <button type="button" onClick={() => void grab(item)}>
+                    <button type="button" disabled={busy} onClick={() => void grab(item)}>
                       抢单
                     </button>
                   </td>

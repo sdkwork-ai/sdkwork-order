@@ -20,7 +20,7 @@
           <block wx:if="{{item.distanceMeters !== undefined}}"> · {{item.distanceMeters / 1000}}km</block>
         </view>
         <view class="mp-muted" wx:if="{{item.countdownText}}">{{item.countdownText}}</view>
-        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="grabItem">抢单</button>
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" disabled="{{busy}}" bindtap="grabItem">抢单</button>
       </view>
     </block>
   </view>

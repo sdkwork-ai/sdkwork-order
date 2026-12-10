@@ -23,6 +23,20 @@
     </block>
   </view>
 
+  <view class="mp-card" wx:if="{{selectedTask}}">
+    <view class="mp-card-title">任务操作</view>
+    <view class="mp-muted">{{selectedTask.dispatchNo}} · {{selectedTask.status}}</view>
+    <block wx:if="{{selectedTask.status === 'pending' || selectedTask.status === 'offering'}}">
+      <view class="mp-muted">等待服务者接单，可取消并按规则退款</view>
+      <button class="mp-btn dispatch-inline-btn" disabled="{{busy}}" bindtap="cancelSelected">取消并退款</button>
+    </block>
+    <block wx:elif="{{selectedTask.status === 'delivered'}}">
+      <button class="mp-btn mp-btn-primary dispatch-inline-btn" disabled="{{busy}}" bindtap="completeSelected">确认完成</button>
+      <button class="mp-btn dispatch-inline-btn" disabled="{{busy}}" bindtap="reworkSelected">返工</button>
+    </block>
+    <view class="mp-muted" wx:else>任务进行中，可在下方阶段/材料区处理确认与补充</view>
+  </view>
+
   <view class="mp-card" wx:if="{{stages.length > 0}}">
     <view class="mp-card-title">办理阶段</view>
     <view class="dispatch-stage" wx:for="{{stages}}" wx:key="id">
@@ -33,8 +47,8 @@
       <view class="mp-muted" wx:if="{{item.dueAt}}">期限：{{item.dueAt}}</view>
       <block wx:if="{{item.status === 'submitted'}}">
         <input class="dispatch-input" placeholder="驳回理由" data-id="{{item.id}}" bindinput="onRejectReasonInput" />
-        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="confirmStage">确认阶段</button>
-        <button class="mp-btn dispatch-inline-btn" data-id="{{item.id}}" bindtap="rejectStage">驳回返工</button>
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" disabled="{{busy}}" bindtap="confirmStage">确认阶段</button>
+        <button class="mp-btn dispatch-inline-btn" data-id="{{item.id}}" disabled="{{busy}}" bindtap="rejectStage">驳回返工</button>
       </block>
     </view>
   </view>
@@ -49,7 +63,7 @@
       <view class="mp-error" wx:if="{{item.reviewNote}}">{{item.reviewNote}}</view>
       <block wx:if="{{item.source === 'requester' && (item.status === 'pending' || item.status === 'rejected')}}">
         <input class="dispatch-input" placeholder="材料链接 https://…" data-id="{{item.id}}" bindinput="onMaterialUrlInput" />
-        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="submitMaterial">提交材料</button>
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" disabled="{{busy}}" bindtap="submitMaterial">提交材料</button>
       </block>
     </view>
   </view>

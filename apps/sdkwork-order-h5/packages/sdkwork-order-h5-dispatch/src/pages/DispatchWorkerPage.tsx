@@ -71,6 +71,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"accept" | "grab">("accept");
+  const [busy, setBusy] = useState(false);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -111,24 +112,37 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
     void loadAll();
   }, [loadAll]);
 
-  // Grab-hall freshness: 1s countdown render + 5s silent refresh while the
-  // grab tab is open. Intervals are always cleaned up on unmount/tab switch.
+  // Countdown ticking always runs (offer expiries render in both tabs);
+  // the 5s silent hall refresh only runs while the grab tab is open.
+  useEffect(() => {
+    const countdown = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(countdown);
+  }, []);
+
   useEffect(() => {
     if (tab !== "grab") {
       return;
     }
-    const countdown = setInterval(() => setNowMs(Date.now()), 1000);
     const refresh = setInterval(() => {
       void service
         .listHall({ page: 1, pageSize: 50, lat: coords?.lat, lng: coords?.lng })
         .then((result) => setHall(result.items))
         .catch(() => undefined);
     }, 5000);
-    return () => {
-      clearInterval(countdown);
-      clearInterval(refresh);
-    };
+    return () => clearInterval(refresh);
   }, [service, tab, coords]);
+
+  // Heartbeat: while online with a shared location, refresh the server-side
+  // position every minute so auto-dispatch freshness filters keep matching.
+  useEffect(() => {
+    if (worker?.onlineStatus !== "online" || !coords) {
+      return;
+    }
+    const heartbeat = setInterval(() => {
+      void service.updateLocation(coords).catch(() => undefined);
+    }, 60_000);
+    return () => clearInterval(heartbeat);
+  }, [service, worker?.onlineStatus, coords]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -153,12 +167,18 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
   }, [service, selectedId]);
 
   const act = async (run: () => Promise<unknown>) => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
     try {
       setError(null);
       await run();
       await loadAll();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("dispatch.action_failed", "操作失败"));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -342,7 +362,8 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
                 </div>
                 <button
                   type="button"
-                  className="mt-2 rounded-lg bg-primary-blue px-3 py-2 text-white text-[12px]"
+                  disabled={busy}
+                  className="mt-2 rounded-lg bg-primary-blue px-3 py-2 text-white text-[12px] disabled:opacity-50"
                   onClick={() =>
                     void act(async () => {
                       const grabbed = await service.grabTask(item.id ?? "");
@@ -374,10 +395,10 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
                       {offer.expiresAt ? ` · ${formatCountdown(offer.expiresAt, nowMs)}` : ""}
                     </span>
                     <span className="flex gap-2">
-                      <button type="button" className="rounded-lg bg-primary-blue px-3 py-1.5 text-white text-[12px]" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""))}>
+                      <button type="button" disabled={busy} className="rounded-lg bg-primary-blue px-3 py-1.5 text-white text-[12px] disabled:opacity-50" onClick={() => void act(() => service.acceptTask(offer.taskId ?? ""))}>
                         {t("dispatch.accept_offer", "接受邀约")}
                       </button>
-                      <button type="button" className="rounded-lg border border-border-color px-3 py-1.5 text-[12px]" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
+                      <button type="button" disabled={busy} className="rounded-lg border border-border-color px-3 py-1.5 text-[12px] disabled:opacity-50" onClick={() => void act(() => service.declineTask(offer.taskId ?? ""))}>
                         {t("dispatch.decline_offer", "拒绝")}
                       </button>
                     </span>

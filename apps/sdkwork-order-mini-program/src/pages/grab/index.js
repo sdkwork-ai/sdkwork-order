@@ -17,6 +17,7 @@ Page({
     worker: null,
     coords: null,
     loading: true,
+    busy: false,
     error: "",
     nowMs: Date.now(),
   },
@@ -116,7 +117,9 @@ Page({
   },
 
   async grabItem(event) {
+    if (this.data.busy) return;
     const taskId = event.currentTarget.dataset.id;
+    this.setData({ busy: true });
     try {
       const grabbed = await dispatchService.grabTask(taskId);
       wx.showToast({ title: "抢单成功", icon: "success" });
@@ -124,6 +127,8 @@ Page({
     } catch (error) {
       this.setData({ error: (error && error.message) || "抢单失败，任务可能已被抢走" });
       this.loadHall();
+    } finally {
+      this.setData({ busy: false });
     }
   },
 
