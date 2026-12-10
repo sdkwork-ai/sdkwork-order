@@ -113,6 +113,16 @@ export const orderMiniProgramRoutes: readonly SdkworkMiniProgramRouteContributio
     miniProgram: { rootPackage: true, pagePath: "pages/withdraw/index" },
   },
   {
+    id: "app.commerce.orders.dispatch",
+    surface: "app",
+    domain: "commerce",
+    capability: "orders",
+    screen: "dispatch",
+    titleKey: "commerce.orders.dispatch.title",
+    auth: "required",
+    miniProgram: { rootPackage: true, pagePath: "pages/dispatch/index" },
+  },
+  {
     id: "app.commerce.profile.center",
     surface: "app",
     domain: "commerce",

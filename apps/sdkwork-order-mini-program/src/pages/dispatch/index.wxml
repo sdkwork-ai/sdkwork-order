@@ -1,0 +1,56 @@
+<view class="page-dispatch">
+  <view class="mp-card">
+    <view class="mp-card-title">我的派单</view>
+    <view wx:if="{{error}}" class="mp-error">{{error}}</view>
+    <view wx:if="{{loading}}" class="mp-loading">加载中…</view>
+    <view wx:elif="{{tasks.length === 0}}" class="mp-muted">暂无派单中的服务订单</view>
+    <block wx:else>
+      <view
+        class="dispatch-item {{item.id === selectedId ? 'dispatch-item-active' : ''}}"
+        wx:for="{{tasks}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="selectTask"
+      >
+        <view class="mp-flex-between">
+          <view class="dispatch-item-title">{{item.dispatchNo}}</view>
+          <text class="dispatch-status">{{item.status}}</text>
+        </view>
+        <view class="mp-muted">{{item.profile}} · {{item.serviceType}} · ¥{{item.amount}}</view>
+        <view class="mp-muted" wx:if="{{item.assignedWorkerId}}">服务者：{{item.workerNickname || item.assignedWorkerId}}</view>
+        <view class="mp-muted" wx:else>等待服务者接单…</view>
+      </view>
+    </block>
+  </view>
+
+  <view class="mp-card" wx:if="{{stages.length > 0}}">
+    <view class="mp-card-title">办理阶段</view>
+    <view class="dispatch-stage" wx:for="{{stages}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.seq}}. {{item.name}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <view class="mp-muted" wx:if="{{item.dueAt}}">期限：{{item.dueAt}}</view>
+      <block wx:if="{{item.status === 'submitted'}}">
+        <input class="dispatch-input" placeholder="驳回理由" data-id="{{item.id}}" bindinput="onRejectReasonInput" />
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="confirmStage">确认阶段</button>
+        <button class="mp-btn dispatch-inline-btn" data-id="{{item.id}}" bindtap="rejectStage">驳回返工</button>
+      </block>
+    </view>
+  </view>
+
+  <view class="mp-card" wx:if="{{materials.length > 0}}">
+    <view class="mp-card-title">办理材料</view>
+    <view class="dispatch-material" wx:for="{{materials}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.name}}{{item.required ? ' *' : ''}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <view class="mp-error" wx:if="{{item.reviewNote}}">{{item.reviewNote}}</view>
+      <block wx:if="{{item.source === 'requester' && (item.status === 'pending' || item.status === 'rejected')}}">
+        <input class="dispatch-input" placeholder="材料链接 https://…" data-id="{{item.id}}" bindinput="onMaterialUrlInput" />
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="submitMaterial">提交材料</button>
+      </block>
+    </view>
+  </view>
+</view>
