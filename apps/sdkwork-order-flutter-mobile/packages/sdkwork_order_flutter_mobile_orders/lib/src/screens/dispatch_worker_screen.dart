@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:sdkwork_order_flutter_mobile_core/sdkwork_order_flutter_mobile_core.dart';
@@ -37,9 +39,13 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
       <String, TextEditingController>{};
   String? _failure;
   bool _loading = true;
+  int _tab = 0; // 0 = 接单中心, 1 = 抢单中心
+  int _nowMs = DateTime.now().millisecondsSinceEpoch;
+  Timer? _countdownTimer;
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     _applyTypes.dispose();
     _offerTaskId.dispose();
     _deliverNote.dispose();
@@ -151,6 +157,35 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
     _load();
   }
 
+  void _setTab(int tab) {
+    setState(() => _tab = tab);
+    _countdownTimer?.cancel();
+    if (tab == 1) {
+      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) {
+          setState(() => _nowMs = DateTime.now().millisecondsSinceEpoch);
+        }
+      });
+    }
+  }
+
+  String _formatCountdown(String? expiresAt) {
+    if (expiresAt == null || expiresAt.isEmpty) {
+      return '';
+    }
+    final remaining = DateTime.tryParse(expiresAt)?.millisecondsSinceEpoch;
+    if (remaining == null) {
+      return '';
+    }
+    final diff = remaining - _nowMs;
+    if (diff <= 0) {
+      return '已过期';
+    }
+    final seconds = diff ~/ 1000;
+    final minutes = seconds ~/ 60;
+    return minutes > 0 ? '剩余 $minutes 分 ${seconds % 60} 秒' : '剩余 $seconds 秒';
+  }
+
   @override
   Widget build(BuildContext context) {
     final worker = _worker;
@@ -174,9 +209,27 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
               padding: const EdgeInsets.only(bottom: 16),
               child: Text(_failure!, style: const TextStyle(color: Colors.red)),
             ),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton(
+                  onPressed: _tab == 0 ? null : () => _setTab(0),
+                  child: const Text('接单中心'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _tab == 1 ? null : () => _setTab(1),
+                  child: const Text('抢单中心'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
           if (_loading)
             const Center(child: CircularProgressIndicator())
-          else if (worker == null) ...<Widget>[
+          else if (_tab == 0 && worker == null) ...<Widget>[
             const Text('注册为服务者', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             TextField(
@@ -199,9 +252,9 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
               ),
               child: const Text('提交注册（待审核）'),
             ),
-          ] else ...<Widget>[
+          ] else if (_tab == 0) ...<Widget>[
             Text(
-              '${worker.workerNo} · ${worker.status} · ${worker.onlineStatus} · 评分 ${worker.rating} · 完成 ${worker.completedCount}',
+              '${worker!.workerNo} · ${worker.status} · ${worker.onlineStatus} · 评分 ${worker.rating} · 完成 ${worker.completedCount}',
             ),
             if (_summary != null)
               Text('可提现收益 ¥${_summary!.availableAmount} · 待结算 ¥${_summary!.pendingAmount}'),
@@ -276,28 +329,39 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
               child: const Text('提交证件（待审核）'),
             ),
           ],
-          const SizedBox(height: 20),
-          const Text('抢单大厅', style: TextStyle(fontWeight: FontWeight.bold)),
-          if (_hall.isEmpty && !_loading)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('暂无可抢任务。'),
-            ),
-          ..._hall.map(
-            (item) => Card(
-              child: ListTile(
-                title: Text(item.serviceType),
-                subtitle: Text(
-                  '${item.pickupArea ?? item.profile} · ¥${item.amount} · 预计收益 ¥${item.workerEarning}',
-                ),
-                trailing: FilledButton(
-                  onPressed: () => _act(() => widget.dispatchService.grabTask(item.id)),
-                  child: const Text('抢单'),
+          if (_tab == 1) ...<Widget>[
+            const SizedBox(height: 4),
+            const Text('抢单大厅', style: TextStyle(fontWeight: FontWeight.bold)),
+            if (_hall.isEmpty && !_loading)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('暂无可抢任务。'),
+              ),
+            ..._hall.map(
+              (item) => Card(
+                child: ListTile(
+                  title: Text(item.serviceType),
+                  subtitle: Text(
+                    '${item.pickupArea ?? item.profile} · ¥${item.amount} · 预计收益 ¥${item.workerEarning}'
+                    '${item.offerExpiresAt == null ? '' : ' · ${_formatCountdown(item.offerExpiresAt)}'}',
+                  ),
+                  trailing: FilledButton(
+                    onPressed: () => _act(() async {
+                      final grabbed = await widget.dispatchService.grabTask(item.id);
+                      if (mounted) {
+                        setState(() {
+                          _selected = grabbed;
+                          _setTab(0);
+                        });
+                      }
+                    }),
+                    child: const Text('抢单'),
+                  ),
                 ),
               ),
             ),
-          ),
-          if (_offers.isNotEmpty) ...<Widget>[
+          ],
+          if (_tab == 0 && _offers.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             const Text('我的邀约', style: TextStyle(fontWeight: FontWeight.bold)),
             ..._offers.map(
@@ -327,6 +391,7 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
               ),
             ),
           ],
+          if (_tab == 0) ...<Widget>[
           const SizedBox(height: 12),
           Row(
             children: <Widget>[
@@ -511,6 +576,7 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
                 ),
               ),
             ],
+          ],
           ],
         ],
       ),

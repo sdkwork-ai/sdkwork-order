@@ -219,12 +219,16 @@ class SdkworkServicesCard extends StatelessWidget {
     MapEntry('/coupons', Icons.redeem),
     MapEntry('/withdraw', Icons.account_balance),
     MapEntry('/refund-requests', Icons.assignment_return),
+    MapEntry('/dispatch', Icons.assignment_turned_in),
+    MapEntry('/dispatch/worker', Icons.work_outline),
   ];
 
   static const _labels = <String, String>{
     '/coupons': '券码兑换',
     '/withdraw': '余额提现',
     '/refund-requests': '退款申请',
+    '/dispatch': '我的派单',
+    '/dispatch/worker': '接单/抢单中心',
   };
 
   @override
