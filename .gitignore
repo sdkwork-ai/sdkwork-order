@@ -60,6 +60,9 @@ coverage/
 **/.turbo/
 **/.cache/
 
+# Local agent/IDE workspace metadata (never committed)
+.trae/
+
 
 # SDKWork local-only and generated artifacts
 .env
