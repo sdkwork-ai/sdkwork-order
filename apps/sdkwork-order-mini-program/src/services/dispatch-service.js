@@ -140,6 +140,161 @@ async function submitMaterial(taskId, materialId, attachmentUrls) {
   return list.map(mapMaterial);
 }
 
+function mapHallItem(value) {
+  const record = value && typeof value === "object" ? value : {};
+  return {
+    id: String(record.id ?? ""),
+    dispatchNo: String(record.dispatchNo ?? ""),
+    profile: String(record.profile ?? "instant"),
+    serviceType: String(record.serviceType ?? ""),
+    pickupArea: record.pickupArea != null ? String(record.pickupArea) : undefined,
+    distanceMeters: record.distanceMeters != null ? Number(record.distanceMeters) : undefined,
+    amount: String(record.amount ?? "0"),
+    workerEarning: String(record.workerEarning ?? "0"),
+    currency: String(record.currency ?? "CNY"),
+    offerExpiresAt: record.offerExpiresAt != null ? String(record.offerExpiresAt) : undefined,
+  };
+}
+
+function mapOffer(value) {
+  const record = value && typeof value === "object" ? value : {};
+  return {
+    id: String(record.id ?? ""),
+    taskId: String(record.taskId ?? ""),
+    dispatchNo: String(record.dispatchNo ?? ""),
+    profile: String(record.profile ?? "instant"),
+    serviceType: String(record.serviceType ?? ""),
+    amount: String(record.amount ?? "0"),
+    workerEarning: String(record.workerEarning ?? "0"),
+    currency: String(record.currency ?? "CNY"),
+    pickupArea: record.pickupArea != null ? String(record.pickupArea) : undefined,
+    expiresAt: record.expiresAt != null ? String(record.expiresAt) : undefined,
+  };
+}
+
+function mapWorker(value) {
+  const record = value && typeof value === "object" ? value : {};
+  return {
+    id: String(record.id ?? ""),
+    userId: String(record.userId ?? ""),
+    workerNo: String(record.workerNo ?? ""),
+    status: String(record.status ?? ""),
+    onlineStatus: String(record.onlineStatus ?? "offline"),
+    rating: String(record.rating ?? "0"),
+    completedCount: Number(record.completedCount ?? 0),
+    serviceTypes: Array.isArray(record.serviceTypes) ? record.serviceTypes.map(String) : [],
+  };
+}
+
+async function listHall(input) {
+  const query = {
+    page: String((input && input.page) || 1),
+    page_size: String((input && input.pageSize) || 20),
+  };
+  if (input && input.serviceType) query.service_type = input.serviceType;
+  if (input && input.profile) query.profile = input.profile;
+  if (input && input.lat !== undefined) query.lat = String(input.lat);
+  if (input && input.lng !== undefined) query.lng = String(input.lng);
+  const page = unwrapList(await request({ path: "/orders/dispatch_hall", query }));
+  return { items: page.items.map(mapHallItem), pageInfo: page.pageInfo };
+}
+
+async function listMyOffers() {
+  const page = unwrapList(
+    await request({ path: "/orders/dispatch_workers/me/offers" }),
+  );
+  return page.items.map(mapOffer);
+}
+
+async function myWorker() {
+  try {
+    const item = unwrapResource(
+      await request({ path: "/orders/dispatch_workers/me" }),
+    );
+    return item && item.id ? mapWorker(item) : null;
+  } catch (error) {
+    if (error && error.statusCode === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function applyWorker(serviceTypes) {
+  const item = unwrapResource(
+    await request({
+      path: "/orders/dispatch_workers/me/apply",
+      method: "POST",
+      body: { serviceTypes, serviceAreaCodes: [] },
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  return mapWorker(item);
+}
+
+async function setWorkerOnline(online) {
+  const item = unwrapResource(
+    await request({
+      path: `/orders/dispatch_workers/me/${online ? "online" : "offline"}`,
+      method: "POST",
+      body: {},
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  return mapWorker(item);
+}
+
+async function updateLocation(lat, lng) {
+  const item = unwrapResource(
+    await request({
+      path: "/orders/dispatch_workers/me/location",
+      method: "PUT",
+      body: { lat, lng },
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  return mapWorker(item);
+}
+
+async function earningSummary() {
+  const item = unwrapResource(
+    await request({ path: "/orders/dispatch_earnings/summary" }),
+  );
+  const record = item && typeof item === "object" ? item : {};
+  return {
+    pendingAmount: String(record.pendingAmount ?? "0"),
+    availableAmount: String(record.availableAmount ?? "0"),
+    frozenAmount: String(record.frozenAmount ?? "0"),
+    settledAmount: String(record.settledAmount ?? "0"),
+  };
+}
+
+async function submitStage(taskId, stageId, deliverableNote, attachmentUrls) {
+  const item = unwrapResource(
+    await request({
+      path: `${TASKS}/${taskId}/stages/${stageId}/submit`,
+      method: "POST",
+      body: { deliverableNote: deliverableNote || undefined, attachmentUrls: attachmentUrls || [] },
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  const list = Array.isArray(item) ? item : (item && item.items) || [];
+  return list.map(mapStage);
+}
+
+async function reviewMaterial(taskId, materialId, action, reviewNote) {
+  const item = unwrapResource(
+    await request({
+      path: `${TASKS}/${taskId}/materials/${materialId}/review`,
+      method: "POST",
+      body: { action, reviewNote: reviewNote || undefined },
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  const list = Array.isArray(item) ? item : (item && item.items) || [];
+  return list.map(mapMaterial);
+}
+
 module.exports = {
   listMyTasks,
   cancelTask: (taskId, reason) =>
@@ -148,9 +303,35 @@ module.exports = {
     taskAction(taskId, "complete", rating ? { rating } : {}),
   reworkTask: (taskId, reason) =>
     taskAction(taskId, "rework", reason ? { reason } : {}),
+  grabTask: (taskId) => taskAction(taskId, "grab", {}),
+  acceptTask: (taskId) => taskAction(taskId, "accept", {}),
+  declineTask: (taskId, reason) =>
+    taskAction(taskId, "decline", reason ? { reason } : {}),
+  arriveTask: (taskId, lat, lng) =>
+    taskAction(taskId, "arrive", {
+      ...(lat !== undefined ? { lat } : {}),
+      ...(lng !== undefined ? { lng } : {}),
+    }),
+  startTask: (taskId) => taskAction(taskId, "start", {}),
+  deliverTask: (taskId, deliveryNote, attachmentUrls) =>
+    taskAction(taskId, "deliver", {
+      deliveryNote: deliveryNote || undefined,
+      attachmentUrls: attachmentUrls || [],
+    }),
+  releaseTask: (taskId, reason) =>
+    taskAction(taskId, "release", reason ? { reason } : {}),
   listStages,
   confirmStage,
   rejectStage,
+  submitStage,
   listMaterials,
   submitMaterial,
+  reviewMaterial,
+  listHall,
+  listMyOffers,
+  myWorker,
+  applyWorker,
+  setWorkerOnline,
+  updateLocation,
+  earningSummary,
 };

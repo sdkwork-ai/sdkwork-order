@@ -37,6 +37,18 @@ Page({
     wx.navigateTo({ url: "/pages/refund/index" });
   },
 
+  goDispatch() {
+    wx.navigateTo({ url: "/pages/dispatch/index" });
+  },
+
+  goGrab() {
+    wx.navigateTo({ url: "/pages/grab/index" });
+  },
+
+  goWorker() {
+    wx.navigateTo({ url: "/pages/worker/index" });
+  },
+
   goLogin() {
     wx.navigateTo({ url: "/pages/login/index" });
   },

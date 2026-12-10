@@ -1,0 +1,20 @@
+.grab-item {
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #f3f4f6;
+}
+
+.grab-item-title {
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.dispatch-status {
+  color: #2f54eb;
+  font-size: 24rpx;
+}
+
+.dispatch-inline-btn {
+  display: inline-block;
+  margin-top: 12rpx;
+  margin-right: 12rpx;
+}

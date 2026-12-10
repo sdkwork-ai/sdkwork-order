@@ -22,6 +22,15 @@
     <view class="mp-flex-between profile-menu" bindtap="goCoupon">
       <text>券码兑换</text><text class="profile-arrow">›</text>
     </view>
+    <view class="mp-flex-between profile-menu" bindtap="goDispatch">
+      <text>我的派单</text><text class="profile-arrow">›</text>
+    </view>
+    <view class="mp-flex-between profile-menu" bindtap="goGrab">
+      <text>抢单中心</text><text class="profile-arrow">›</text>
+    </view>
+    <view class="mp-flex-between profile-menu" bindtap="goWorker">
+      <text>接单中心</text><text class="profile-arrow">›</text>
+    </view>
   </view>
 
   <view class="mp-card">

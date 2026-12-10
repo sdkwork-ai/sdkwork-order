@@ -1,0 +1,37 @@
+.worker-title {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+
+.worker-input {
+  margin-top: 12rpx;
+  height: 72rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  font-size: 26rpx;
+}
+
+.worker-offer,
+.worker-task,
+.worker-stage,
+.worker-material {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f3f4f6;
+  font-size: 26rpx;
+}
+
+.dispatch-status {
+  color: #2f54eb;
+  font-size: 24rpx;
+}
+
+.dispatch-inline-btn {
+  display: inline-block;
+  margin-top: 12rpx;
+  margin-right: 12rpx;
+}
+
+.worker-actions {
+  margin-top: 12rpx;
+}

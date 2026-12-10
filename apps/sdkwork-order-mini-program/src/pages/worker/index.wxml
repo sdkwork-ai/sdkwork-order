@@ -1,0 +1,84 @@
+<view class="page-worker">
+  <view class="mp-card">
+    <view class="mp-card-title">接单中心</view>
+    <view wx:if="{{error}}" class="mp-error">{{error}}</view>
+    <view wx:if="{{loading}}" class="mp-loading">加载中…</view>
+
+    <block wx:if="{{!worker}}">
+      <view class="mp-muted">注册为服务者后即可接单与抢单</view>
+      <input class="worker-input" value="{{applyTypesText}}" bindinput="onApplyTypesInput" placeholder="服务类型：errand, delivery" />
+      <button class="mp-btn mp-btn-primary dispatch-inline-btn" bindtap="applyWorker">提交注册（待审核）</button>
+    </block>
+    <block wx:else>
+      <view class="worker-title">{{worker.workerNo}} · {{worker.status}} · {{worker.onlineStatus}}</view>
+      <view class="mp-muted">评分 {{worker.rating}} · 完成 {{worker.completedCount}}</view>
+      <view class="mp-muted" wx:if="{{earnings}}">可提现 ¥{{earnings.availableAmount}} · 待结算 ¥{{earnings.pendingAmount}}</view>
+      <button class="mp-btn mp-btn-primary dispatch-inline-btn" bindtap="toggleOnline">{{worker.onlineStatus === 'online' ? '下线' : '上线'}}</button>
+      <button class="mp-btn dispatch-inline-btn" bindtap="shareLocation">共享位置</button>
+      <button class="mp-btn dispatch-inline-btn" bindtap="goGrab">去抢单中心</button>
+    </block>
+  </view>
+
+  <view class="mp-card" wx:if="{{offers.length > 0}}">
+    <view class="mp-card-title">我的邀约</view>
+    <view class="worker-offer" wx:for="{{offers}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.serviceType}} · ¥{{item.amount}}</text>
+        <text class="dispatch-status">{{item.dispatchNo}}</text>
+      </view>
+      <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.taskId}}" bindtap="acceptOffer">接受邀约</button>
+      <button class="mp-btn dispatch-inline-btn" data-id="{{item.taskId}}" bindtap="declineOffer">拒绝</button>
+    </view>
+  </view>
+
+  <view class="mp-card">
+    <view class="mp-card-title">我的任务</view>
+    <view wx:if="{{tasks.length === 0 && !loading}}" class="mp-muted">暂无进行中的任务</view>
+    <view class="worker-task" wx:for="{{tasks}}" wx:key="id" data-id="{{item.id}}" bindtap="selectTask">
+      <view class="mp-flex-between">
+        <text>{{item.dispatchNo || item.id}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <view class="mp-muted">{{item.serviceType}} · ¥{{item.amount}}</view>
+    </view>
+
+    <block wx:if="{{selectedId}}">
+      <view class="worker-actions">
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" bindtap="arrive">我已到达</button>
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" bindtap="start">开始服务</button>
+        <button class="mp-btn dispatch-inline-btn" bindtap="release">放弃任务</button>
+      </view>
+      <input class="worker-input" placeholder="交付说明" value="{{deliverNote}}" bindinput="onDeliverNoteInput" />
+      <input class="worker-input" placeholder="交付凭证链接 https://…" value="{{deliverUrl}}" bindinput="onDeliverUrlInput" />
+      <button class="mp-btn mp-btn-primary dispatch-inline-btn" bindtap="deliver">提交交付</button>
+    </block>
+  </view>
+
+  <view class="mp-card" wx:if="{{stages.length > 0}}">
+    <view class="mp-card-title">办理阶段</view>
+    <view class="worker-stage" wx:for="{{stages}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.seq}}. {{item.name}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <block wx:if="{{item.status === 'active' || item.status === 'blocked'}}">
+        <input class="worker-input" placeholder="阶段交付说明" data-id="{{item.id}}" bindinput="onStageNoteInput" />
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="submitStage">提交阶段</button>
+      </block>
+    </view>
+  </view>
+
+  <view class="mp-card" wx:if="{{materials.length > 0}}">
+    <view class="mp-card-title">办理材料</view>
+    <view class="worker-material" wx:for="{{materials}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.name}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <block wx:if="{{item.source === 'requester' && item.status === 'submitted'}}">
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" data-action="accept" bindtap="reviewMaterial">材料通过</button>
+        <button class="mp-btn dispatch-inline-btn" data-id="{{item.id}}" data-action="reject" bindtap="reviewMaterial">驳回补正</button>
+      </block>
+    </view>
+  </view>
+</view>

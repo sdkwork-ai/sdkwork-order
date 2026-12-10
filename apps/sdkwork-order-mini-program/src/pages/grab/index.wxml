@@ -1,0 +1,27 @@
+<view class="page-grab">
+  <view class="mp-card">
+    <view class="mp-card-title">抢单中心</view>
+    <view class="mp-muted" wx:if="{{!worker}}">先注册为服务者并完成审核后即可抢单</view>
+    <view class="mp-muted" wx:elif="{{worker.status !== 'active'}}">服务者账号待审核或已停用，暂不可抢单</view>
+    <view class="mp-muted" wx:elif="{{worker.onlineStatus !== 'online'}}">当前离线，去接单中心上线后抢单</view>
+    <view wx:if="{{error}}" class="mp-error">{{error}}</view>
+    <button class="mp-btn dispatch-inline-btn" bindtap="shareLocation">共享位置（获取距离排序）</button>
+    <button class="mp-btn dispatch-inline-btn" bindtap="goWorker">去接单中心</button>
+    <view wx:if="{{loading}}" class="mp-loading">加载中…</view>
+    <view wx:elif="{{hall.length === 0}}" class="mp-muted">暂无可抢任务</view>
+    <block wx:else>
+      <view class="grab-item" wx:for="{{hall}}" wx:key="id">
+        <view class="mp-flex-between">
+          <view class="grab-item-title">{{item.serviceType}}</view>
+          <text class="dispatch-status">{{item.pickupArea || item.profile}}</text>
+        </view>
+        <view class="mp-muted">
+          ¥{{item.amount}} · 预计收益 ¥{{item.workerEarning}}
+          <block wx:if="{{item.distanceMeters !== undefined}}"> · {{item.distanceMeters / 1000}}km</block>
+        </view>
+        <view class="mp-muted" wx:if="{{item.countdownText}}">{{item.countdownText}}</view>
+        <button class="mp-btn mp-btn-primary dispatch-inline-btn" data-id="{{item.id}}" bindtap="grabItem">抢单</button>
+      </view>
+    </block>
+  </view>
+</view>

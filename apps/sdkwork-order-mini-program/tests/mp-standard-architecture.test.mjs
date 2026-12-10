@@ -33,6 +33,8 @@ const EXPECTED_PAGES = [
   "pages/coupon/index",
   "pages/withdraw/index",
   "pages/dispatch/index",
+  "pages/grab/index",
+  "pages/worker/index",
   "pages/refund/index",
   "pages/login/index",
 ];
