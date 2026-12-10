@@ -770,6 +770,20 @@ pub struct DispatchEarningView {
     pub updated_at: String,
 }
 
+/// Earning totals by lifecycle bucket (worker console header).
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchEarningSummaryView {
+    pub pending_amount: String,
+    pub available_amount: String,
+    pub frozen_amount: String,
+    pub settled_amount: String,
+    pub reversed_amount: String,
+    pub pending_count: i64,
+    pub available_count: i64,
+    pub settled_count: i64,
+}
+
 /// Split an order amount into platform fee and worker earning (minor units,
 /// fee rounded half-up, earning is the remainder so the sum always equals the
 /// gross).
