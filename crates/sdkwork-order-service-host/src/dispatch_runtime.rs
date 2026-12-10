@@ -211,6 +211,129 @@ fn scheduler_batch_size() -> i64 {
         .clamp(1, MAX_BATCH_SIZE)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdkwork_order_service::{
+        AccountValueFuture, AccountValueLedgerOutcome, AccountValueLedgerPort,
+        AccountValueLedgerOperation,
+    };
+    use std::sync::Mutex as StdMutex;
+
+    #[derive(Default)]
+    struct CapturingLedgerPort {
+        commands: Arc<StdMutex<Vec<AccountValueLedgerCommand>>>,
+    }
+
+    impl AccountValueLedgerPort for CapturingLedgerPort {
+        fn apply_account_value_ledger_command<'a>(
+            &'a self,
+            command: AccountValueLedgerCommand,
+        ) -> AccountValueFuture<'a, AccountValueLedgerOutcome> {
+            self.commands.lock().expect("ledger capture lock").push(command);
+            Box::pin(async move {
+                Ok(AccountValueLedgerOutcome {
+                    accepted: true,
+                    replayed: false,
+                    ledger_entry_id: Some("entry-test-1".to_owned()),
+                    account_effect_reference_id: None,
+                })
+            })
+        }
+    }
+
+    /// Earning settlement credits the worker's cash account exactly once
+    /// with the dispatch-scoped idempotency key and marks the row settled.
+    #[tokio::test]
+    async fn settle_due_earnings_credits_cash_once_and_marks_settled() {
+        let url = std::env::var("SDKWORK_DATABASE_TEST_POSTGRES_URL")
+            .expect("SDKWORK_DATABASE_TEST_POSTGRES_URL is required for PostgreSQL contract tests");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&url)
+            .await
+            .expect("connect dispatch settle test pool");
+        sqlx::raw_sql(include_str!(
+            "../../../database/migrations/postgres/0035_dispatch_tasks.up.sql"
+        ))
+        .execute(&pool)
+        .await
+        .expect("apply dispatch migration 0035");
+        let now = sdkwork_order_service::canonical_now_timestamp();
+        sqlx::query("DELETE FROM commerce_dispatch_earning WHERE tenant_id = '100001' AND id = 'dispatch-settle-earning-1'")
+            .execute(&pool)
+            .await
+            .expect("clear prior settle earning");
+        let worker_existing: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM commerce_dispatch_worker WHERE tenant_id = '100001' AND user_id = 'dispatch-settle-worker-1'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .expect("find settle worker");
+        let worker_id = match worker_existing {
+            Some(id) => id,
+            None => {
+                let id = sdkwork_utils_rust::uuid();
+                sqlx::query(
+                    r#"
+                    INSERT INTO commerce_dispatch_worker (
+                        id, tenant_id, user_id, organization_id, worker_no, status,
+                        created_at, updated_at)
+                    VALUES ($1, '100001', 'dispatch-settle-worker-1', '0', 'W-SETTLE-1', 'active',
+                            CAST($2 AS TIMESTAMPTZ), CAST($2 AS TIMESTAMPTZ))
+                    "#,
+                )
+                .bind(&id)
+                .bind(&now)
+                .execute(&pool)
+                .await
+                .expect("seed settle worker");
+                id
+            }
+        };
+        sqlx::query(
+            r#"
+            INSERT INTO commerce_dispatch_earning (
+                id, tenant_id, task_id, order_id, worker_id, gross_amount_minor,
+                platform_fee_minor, net_amount_minor, currency, status, available_at,
+                created_at, updated_at)
+            VALUES ('dispatch-settle-earning-1', '100001', 'dispatch-settle-task-1',
+                    'dispatch-settle-order-1', $1, CAST(1200 AS NUMERIC), CAST(120 AS NUMERIC),
+                    CAST(1080 AS NUMERIC), 'CNY', 'available', CAST($2 AS TIMESTAMPTZ),
+                    CAST($2 AS TIMESTAMPTZ), CAST($2 AS TIMESTAMPTZ))
+            "#,
+        )
+        .bind(&worker_id)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("seed settle earning");
+
+        let repository = PostgresDispatchRepository::new(pool.clone());
+        let port = CapturingLedgerPort::default();
+        settle_due_earnings(&repository, &port, Some("100001"))
+            .await
+            .expect("settle due earnings");
+        let captured = port.commands.lock().expect("ledger capture lock");
+        assert_eq!(captured.len(), 1, "exactly one ledger credit expected");
+        let command = &captured[0];
+        assert_eq!(command.operation, AccountValueLedgerOperation::Credit);
+        assert_eq!(command.asset, AccountValueAssetCode::Cash);
+        assert_eq!(command.owner_user_id, "dispatch-settle-worker-1");
+        assert_eq!(command.amount.as_str(), "10.80");
+        assert_eq!(command.idempotency_key, "dispatch-earning:dispatch-settle-earning-1");
+        assert_eq!(command.business_type, "dispatch_earning");
+        drop(captured);
+        let settled = repository
+            .find_earning_view("100001", "dispatch-settle-earning-1")
+            .await
+            .expect("reload earning")
+            .expect("earning exists");
+        assert_eq!(settled.status, "settled");
+        assert_eq!(settled.net_amount, "10.80");
+    }
+}
+
 fn scheduler_tenant_filter() -> Option<String> {
     std::env::var("SDKWORK_ORDER_DISPATCH_TENANT_ID")
         .ok()
