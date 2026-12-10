@@ -16,6 +16,8 @@ use crate::test_postgres_pool::order_points_recharge_e2e_postgres_pool_required_
 use crate::PostgresDispatchRepository;
 
 const MIGRATION_0019: &str = include_str!("../../../database/migrations/postgres/0019_demand_claims.up.sql");
+const MIGRATION_0033: &str = include_str!("../../../database/migrations/postgres/0033_order_late_payment_disposition.up.sql");
+const MIGRATION_0034: &str = include_str!("../../../database/migrations/postgres/0034_order_status_enum_constraints.up.sql");
 const MIGRATION_0035: &str = include_str!("../../../database/migrations/postgres/0035_dispatch_tasks.up.sql");
 const MIGRATION_0036: &str = include_str!("../../../database/migrations/postgres/0036_dispatch_professional.up.sql");
 
@@ -25,7 +27,7 @@ async fn dispatch_pool() -> sqlx::PgPool {
     let pool = order_points_recharge_e2e_postgres_pool_required_from_env()
         .await
         .expect("PostgreSQL contract test database");
-    for migration in [MIGRATION_0019, MIGRATION_0035, MIGRATION_0036] {
+    for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036] {
         sqlx::raw_sql(migration)
             .execute(&pool)
             .await
