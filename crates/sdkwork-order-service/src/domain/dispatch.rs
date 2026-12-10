@@ -650,6 +650,10 @@ pub struct DispatchStageTemplateItemCommand {
     pub description: Option<String>,
     #[serde(default = "default_duration_days")]
     pub default_duration_days: i32,
+    /// True when `default_duration_days` counts working days (Mon–Fri minus
+    /// configured holidays) instead of calendar days.
+    #[serde(default)]
+    pub duration_is_business_days: bool,
     #[serde(default = "default_true")]
     pub deliverable_required: bool,
     #[serde(default = "default_true")]
@@ -701,6 +705,7 @@ pub struct DispatchStageTemplateItemView {
     pub seq: i32,
     pub description: Option<String>,
     pub default_duration_days: i32,
+    pub duration_is_business_days: bool,
     pub deliverable_required: bool,
     pub client_confirm_required: bool,
     pub auto_confirm_days: Option<i32>,
@@ -1053,6 +1058,7 @@ mod tests {
                 seq: 1,
                 description: None,
                 default_duration_days: 2,
+                duration_is_business_days: false,
                 deliverable_required: true,
                 client_confirm_required: true,
                 auto_confirm_days: None,

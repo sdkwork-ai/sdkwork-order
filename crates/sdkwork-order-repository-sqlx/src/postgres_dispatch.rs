@@ -9,10 +9,11 @@
 //! credentials. Domain types live in
 //! `sdkwork_order_service::domain::dispatch`.
 
+use chrono::Datelike;
 use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_order_service::{
     build_dispatch_no, dispatch_cancel_refund_idempotency_key, dispatch_create_idempotency_key,
-    dispatch_minor_to_major, geohash_encode, professional_refundable_minor,
+    dispatch_minor_to_major, geohash_encode, haversine_meters, professional_refundable_minor,
     rough_area_label, split_dispatch_amount, stage_tranche_amount, validate_stage_template_command,
     AccountValueAssetCode, CreateOrderRefundRequestCommand, DispatchActorType,
     DispatchCreateContext, DispatchCreateOutcome, DispatchCredentialCreateCommand,
@@ -715,6 +716,7 @@ struct TemplateItemData {
     name: String,
     seq: i32,
     default_duration_days: i32,
+    duration_is_business_days: bool,
     earning_weight_bp: i32,
     required_material_codes: Vec<String>,
 }
@@ -747,7 +749,7 @@ async fn load_active_template(
     let version = row.try_get::<i32, _>("version").unwrap_or(1);
     let item_rows = sqlx::query(
         r#"
-        SELECT stage_code, name, seq, default_duration_days, earning_weight_bp, required_material_codes
+        SELECT stage_code, name, seq, default_duration_days, duration_is_business_days, earning_weight_bp, required_material_codes
         FROM commerce_dispatch_stage_template_item
         WHERE tenant_id = $1 AND template_id = $2
         ORDER BY seq ASC, id ASC
@@ -765,6 +767,9 @@ async fn load_active_template(
             name: string_cell(item, "name"),
             seq: item.try_get::<i32, _>("seq").unwrap_or(0),
             default_duration_days: item.try_get::<i32, _>("default_duration_days").unwrap_or(1),
+            duration_is_business_days: item
+                .try_get::<bool, _>("duration_is_business_days")
+                .unwrap_or(false),
             earning_weight_bp: item.try_get::<i32, _>("earning_weight_bp").unwrap_or(0),
             required_material_codes: serde_json::from_str(&string_cell(item, "required_material_codes"))
                 .unwrap_or_default(),
@@ -876,6 +881,203 @@ async fn pick_candidate_worker(
         )));
     }
     Ok(None)
+}
+
+/// Configured holidays (YYYY-MM-DD) for business-day deadline math.
+fn business_day_holidays() -> std::collections::HashSet<String> {
+    std::env::var("SDKWORK_ORDER_DISPATCH_HOLIDAYS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|part| part.trim().to_owned())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Advance `base` by `working_days` business days (Mon-Fri, excluding
+/// configured holidays), preserving the time of day.
+fn add_business_days_after(
+    base: &str,
+    working_days: i64,
+    holidays: &std::collections::HashSet<String>,
+) -> String {
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(base) else {
+        return base.to_owned();
+    };
+    let mut cursor = parsed.with_timezone(&chrono::Utc);
+    let mut remaining = working_days.max(0);
+    while remaining > 0 {
+        cursor += chrono::Duration::days(1);
+        let weekday = cursor.weekday();
+        let is_weekend = matches!(
+            weekday,
+            chrono::Weekday::Sat | chrono::Weekday::Sun
+        );
+        let date_key = cursor.format("%Y-%m-%d").to_string();
+        if !is_weekend && !holidays.contains(&date_key) {
+            remaining -= 1;
+        }
+    }
+    sdkwork_order_service::canonical_now_timestamp_from(cursor)
+}
+
+/// One weighted auto-dispatch candidate with its persisted score breakdown.
+struct ScoredCandidate {
+    worker: WorkerFacts,
+    score: f64,
+    breakdown: serde_json::Value,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn pick_scored_candidate(
+    connection: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    service_type: &str,
+    profile: DispatchProfile,
+    requester_user_id: &str,
+    restrict_org: Option<&str>,
+    min_credit_score: i32,
+    required_types: &[String],
+    capacity: i32,
+    center: Option<(f64, f64)>,
+    radius_m: Option<f64>,
+    region: Option<&str>,
+    exclude_worker_ids: &[String],
+    now: &str,
+) -> Result<Option<ScoredCandidate>, CommerceServiceError> {
+    let heartbeat_floor = timestamps_after_seconds(now, -120);
+    let (delta_lat, delta_lng) = match (center, radius_m) {
+        (Some((lat, _)), Some(radius)) => {
+            let dlat = radius / 111_320.0;
+            let dlng = radius / (111_320.0 * lat.to_radians().cos().max(0.2));
+            (dlat, dlng)
+        }
+        _ => (0.0, 0.0),
+    };
+    let has_geo = center.is_some() && radius_m.unwrap_or(0.0) > 0.0;
+    let geo_clause = if has_geo {
+        "AND last_lat IS NOT NULL AND last_lng IS NOT NULL \
+         AND last_lat BETWEEN $7 - $9 AND $7 + $9 \
+         AND last_lng BETWEEN $8 - $10 AND $8 + $10"
+    } else {
+        ""
+    };
+    let region_clause = if region.is_some() {
+        "AND $11::text = ANY(service_area_codes)"
+    } else {
+        ""
+    };
+    let sql = format!(
+        r#"
+        SELECT id, user_id, organization_id, CAST(rating AS TEXT) AS rating,
+               completed_count, decline_count, cancel_count, credit_score, capacity,
+               CAST(last_lat AS TEXT) AS last_lat, CAST(last_lng AS TEXT) AS last_lng
+        FROM commerce_dispatch_worker
+        WHERE tenant_id = $1 AND status = 'active' AND online_status = 'online'
+          AND last_heartbeat_at IS NOT NULL AND last_heartbeat_at > CAST($12 AS TIMESTAMPTZ)
+          AND $2 = ANY(service_types)
+          AND user_id <> $3
+          AND credit_score >= $4
+          AND ($5::text IS NULL OR organization_id = $5)
+          AND NOT (id = ANY($6::text[]))
+          {geo_clause}
+          {region_clause}
+        ORDER BY rating DESC, completed_count DESC, id ASC
+        LIMIT 50
+        "#
+    );
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(tenant_id)
+        .bind(service_type)
+        .bind(requester_user_id)
+        .bind(min_credit_score)
+        .bind(restrict_org)
+        .bind(exclude_worker_ids);
+    if has_geo {
+        let (lat, lng) = center.unwrap_or_default();
+        query = query.bind(lat).bind(lng).bind(delta_lat).bind(delta_lng);
+    } else {
+        query = query.bind(0.0_f64).bind(0.0_f64).bind(0.0_f64).bind(0.0_f64);
+    }
+    query = query.bind(region).bind(&heartbeat_floor);
+    let rows = query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|e| map_sqlx_store_error("pick scored dispatch candidate", e))?;
+
+    let (w_distance, w_acceptance, w_ontime, w_rating, w_load) = match profile {
+        DispatchProfile::Instant => (0.40, 0.20, 0.20, 0.10, 0.10),
+        DispatchProfile::Professional => (0.0, 0.25, 0.30, 0.20, 0.25),
+    };
+    let mut best: Option<ScoredCandidate> = None;
+    for row in &rows {
+        let worker_id = string_cell(row, "id");
+        if !worker_credentials_satisfied(connection, tenant_id, &worker_id, required_types).await? {
+            continue;
+        }
+        let worker_capacity = row.try_get::<i32, _>("capacity").unwrap_or(1);
+        let effective_capacity = worker_capacity.min(capacity.max(1));
+        let active = count_active_worker_tasks(connection, tenant_id, &worker_id).await?;
+        if active >= i64::from(effective_capacity.max(1)) {
+            continue;
+        }
+        let completed = row.try_get::<i64, _>("completed_count").unwrap_or(0);
+        let declined = row.try_get::<i64, _>("decline_count").unwrap_or(0);
+        let cancelled = row.try_get::<i64, _>("cancel_count").unwrap_or(0);
+        let acceptance_rate = if completed + declined > 0 {
+            completed as f64 / (completed + declined) as f64
+        } else {
+            0.5
+        };
+        let ontime_rate = if completed + cancelled > 0 {
+            1.0 - cancelled as f64 / (completed + cancelled) as f64
+        } else {
+            0.5
+        };
+        let rating: f64 = string_cell(row, "rating").trim().parse().unwrap_or(0.0);
+        let rating_score = (rating / 5.0).clamp(0.0, 1.0);
+        let load_score = (1.0 - active as f64 / effective_capacity.max(1) as f64).clamp(0.0, 1.0);
+        let (distance_score, distance_meters) = match (center, radius_m) {
+            (Some((clat, clng)), Some(radius)) if radius > 0.0 => {
+                let worker_lat: Option<f64> = optional_cell(row, "last_lat")
+                    .and_then(|value| value.trim().parse().ok());
+                let worker_lng: Option<f64> = optional_cell(row, "last_lng")
+                    .and_then(|value| value.trim().parse().ok());
+                match (worker_lat, worker_lng) {
+                    (Some(wlat), Some(wlng)) => {
+                        let distance = haversine_meters(clat, clng, wlat, wlng);
+                        ((1.0 - distance / radius).clamp(0.0, 1.0), Some(distance.round() as i64))
+                    }
+                    _ => (0.0, None),
+                }
+            }
+            _ => (0.5, None),
+        };
+        let total = w_distance * distance_score
+            + w_acceptance * acceptance_rate
+            + w_ontime * ontime_rate
+            + w_rating * rating_score
+            + w_load * load_score;
+        let candidate = ScoredCandidate {
+            worker: WorkerFacts {
+                id: worker_id,
+                organization_id: string_cell(row, "organization_id"),
+            },
+            score: total,
+            breakdown: serde_json::json!({
+                "distanceScore": distance_score,
+                "distanceMeters": distance_meters,
+                "acceptanceRate": acceptance_rate,
+                "onTimeRate": ontime_rate,
+                "ratingScore": rating_score,
+                "loadScore": load_score,
+                "totalScore": total,
+            }),
+        };
+        if best.as_ref().is_none_or(|current| candidate.score > current.score) {
+            best = Some(candidate);
+        }
+    }
+    Ok(best)
 }
 
 fn timestamps_after_seconds(base: &str, seconds: i64) -> String {
@@ -1275,20 +1477,25 @@ async fn create_task_within_transaction(
     // Professional track: instantiate stage rows (cumulative due dates) and
     // seed the material checklist from the template snapshot.
     if let Some(template_data) = &template {
-        let mut cumulative_days: i64 = 0;
+        let holidays = business_day_holidays();
+        let mut cursor = now.to_owned();
         let mut material_seed: Vec<(String, String)> = Vec::new();
         for item in &template_data.items {
-            cumulative_days += i64::from(item.default_duration_days.max(1));
             let stage_id = sdkwork_utils_rust::uuid();
-            let due_at = timestamps_after_seconds(now, cumulative_days * 86_400);
+            let due_at = if item.duration_is_business_days {
+                add_business_days_after(&cursor, i64::from(item.default_duration_days.max(1)), &holidays)
+            } else {
+                timestamps_after_seconds(&cursor, i64::from(item.default_duration_days.max(1)) * 86_400)
+            };
+            cursor = due_at.clone();
             sqlx::query(
                 r#"
                 INSERT INTO commerce_dispatch_task_stage (
                     id, tenant_id, task_id, template_version, stage_code, name, seq,
                     status, due_at, earning_weight_bp, required_material_codes,
-                    created_at, updated_at)
+                    duration_is_business_days, created_at, updated_at)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', CAST($8 AS TIMESTAMPTZ), $9, $10,
-                        CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
+                        $12, CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
                 "#,
             )
             .bind(&stage_id)
@@ -1302,6 +1509,7 @@ async fn create_task_within_transaction(
             .bind(item.earning_weight_bp)
             .bind(serde_json::to_string(&item.required_material_codes).unwrap_or_else(|_| "[]".to_owned()))
             .bind(now)
+            .bind(item.duration_is_business_days)
             .execute(&mut **transaction)
             .await
             .map_err(|e| map_sqlx_store_error("insert dispatch task stage", e))?;
@@ -1445,6 +1653,135 @@ async fn create_task_within_transaction(
             None => {
                 // Professional assign with no candidate yet: the scheduler
                 // re-picks on each tick until the round expires.
+            }
+        }
+    }
+
+    // Auto mode: weighted candidate pick with persisted score breakdown.
+    // Instant tasks without any eligible candidate downgrade to the grab
+    // hall; professional tasks wait for scheduler repicks.
+    if initial_status == "offering" && mode == "auto" {
+        let restrict_org = if policy.restrict_to_merchant_org {
+            order.merchant_organization_id.clone()
+        } else {
+            None
+        };
+        let center = match (snapshot.pickup_lat, snapshot.pickup_lng) {
+            (Some(lat), Some(lng)) => Some((lat, lng)),
+            _ => None,
+        };
+        let radius = if center.is_some() && policy.radius_meters > 0 {
+            Some(f64::from(policy.radius_meters))
+        } else {
+            None
+        };
+        let region = if profile == DispatchProfile::Professional {
+            snapshot.service_region_code.as_deref()
+        } else {
+            None
+        };
+        let picked = pick_scored_candidate(
+            transaction,
+            &context.tenant_id,
+            &service_type,
+            profile,
+            &context.owner_user_id,
+            restrict_org.as_deref(),
+            policy.min_credit_score,
+            &policy.required_credential_types,
+            policy.max_concurrent_tasks,
+            center,
+            radius,
+            region,
+            &[],
+            now,
+        )
+        .await?;
+        match picked {
+            Some(candidate) => {
+                let offer_id = sdkwork_utils_rust::uuid();
+                let expires_at = timestamps_after_seconds(now, i64::from(policy.assign_ttl_seconds));
+                sqlx::query(
+                    r#"
+                    INSERT INTO commerce_dispatch_offer (
+                        id, tenant_id, task_id, offer_no, round_no, worker_id, worker_org_id,
+                        channel, status, score, score_breakdown_json, expires_at,
+                        created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, 1, $5, $6, 'push', 'offered', $7, $8,
+                            CAST($9 AS TIMESTAMPTZ), CAST($10 AS TIMESTAMPTZ), CAST($10 AS TIMESTAMPTZ))
+                    "#,
+                )
+                .bind(&offer_id)
+                .bind(&context.tenant_id)
+                .bind(&task_id)
+                .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                .bind(&candidate.worker.id)
+                .bind(&candidate.worker.organization_id)
+                .bind(candidate.score)
+                .bind(serde_json::to_string(&candidate.breakdown).unwrap_or_else(|_| "{}".to_owned()))
+                .bind(&expires_at)
+                .bind(now)
+                .execute(&mut **transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("insert auto dispatch offer", e))?;
+                insert_event_tx(
+                    transaction,
+                    &context.tenant_id,
+                    &task_id,
+                    "dispatch.offer.pushed",
+                    Some("pending"),
+                    "offering",
+                    DispatchActorType::System,
+                    None,
+                    None,
+                    serde_json::json!({
+                        "workerId": candidate.worker.id,
+                        "offerId": offer_id,
+                        "score": candidate.score,
+                        "breakdown": candidate.breakdown,
+                    }),
+                    &format!("{task_id}:offer:1:{}", candidate.worker.id),
+                    now,
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE commerce_dispatch_task SET offer_expires_at = CAST($3 AS TIMESTAMPTZ), updated_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2",
+                )
+                .bind(&context.tenant_id)
+                .bind(&task_id)
+                .bind(&expires_at)
+                .execute(&mut **transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("tighten auto offer expiry", e))?;
+            }
+            None if profile == DispatchProfile::Instant => {
+                sqlx::query(
+                    "UPDATE commerce_dispatch_task SET mode = 'grab', updated_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2",
+                )
+                .bind(&context.tenant_id)
+                .bind(&task_id)
+                .bind(now)
+                .execute(&mut **transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("downgrade auto dispatch to grab", e))?;
+                insert_event_tx(
+                    transaction,
+                    &context.tenant_id,
+                    &task_id,
+                    "dispatch.mode_changed",
+                    Some("offering"),
+                    "offering",
+                    DispatchActorType::System,
+                    None,
+                    Some("no eligible auto candidate; opened to grab hall"),
+                    serde_json::json!({ "mode": "grab" }),
+                    &format!("{task_id}:mode:grab:auto"),
+                    now,
+                )
+                .await?;
+            }
+            None => {
+                // Professional auto with no candidate yet: scheduler repicks.
             }
         }
     }
@@ -1897,6 +2234,8 @@ struct SnapshotPolicy {
     max_concurrent_tasks: i32,
     allow_grab: bool,
     cancellation_fee_minor: i128,
+    assign_ttl_seconds: i32,
+    radius_meters: i32,
 }
 
 fn snapshot_policy(facts: &TaskFacts) -> SnapshotPolicy {
@@ -1925,6 +2264,8 @@ fn snapshot_policy(facts: &TaskFacts) -> SnapshotPolicy {
         max_concurrent_tasks: value.get("maxConcurrentTasks").and_then(serde_json::Value::as_i64).unwrap_or(1) as i32,
         allow_grab: value.get("allowGrab").and_then(serde_json::Value::as_bool).unwrap_or(true),
         cancellation_fee_minor: value.get("cancellationFeeMinor").and_then(serde_json::Value::as_i64).unwrap_or(0) as i128,
+        assign_ttl_seconds: value.get("assignTtlSeconds").and_then(serde_json::Value::as_i64).unwrap_or(120) as i32,
+        radius_meters: value.get("radiusMeters").and_then(serde_json::Value::as_i64).unwrap_or(3000) as i32,
     }
 }
 
@@ -2354,6 +2695,127 @@ impl PostgresDispatchRepository {
                 &format!("{task_id}:mode:grab:decline"), &now,
             )
             .await?;
+        }
+        if facts.mode == "auto" && facts.status == "offering" {
+            // Auto mode repicks the next scored candidate in the same round.
+            let profile = if facts.profile == "professional" {
+                DispatchProfile::Professional
+            } else {
+                DispatchProfile::Instant
+            };
+            let policy = load_policy_facts(
+                &mut transaction,
+                tenant_id,
+                facts.requester_org_id.as_deref(),
+                &facts.service_type,
+                profile,
+            )
+            .await?;
+            let snapshot = snapshot_policy(&facts);
+            let restrict_org = if snapshot.restrict_to_merchant_org {
+                snapshot.merchant_organization_id.clone()
+            } else {
+                None
+            };
+            let excluded: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT worker_id FROM commerce_dispatch_offer WHERE tenant_id = $1 AND task_id = $2",
+            )
+            .bind(tenant_id)
+            .bind(task_id)
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("list offered workers on decline", e))?;
+            let geo_row = sqlx::query(
+                "SELECT CAST(pickup_lat AS TEXT) AS pickup_lat, CAST(pickup_lng AS TEXT) AS pickup_lng, service_region_code FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2",
+            )
+            .bind(tenant_id)
+            .bind(task_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("load task geo on decline repick", e))?;
+            let center = geo_row.as_ref().and_then(|row| {
+                let lat: f64 = optional_cell(row, "pickup_lat")?.trim().parse().ok()?;
+                let lng: f64 = optional_cell(row, "pickup_lng")?.trim().parse().ok()?;
+                Some((lat, lng))
+            });
+            let region = if profile == DispatchProfile::Professional {
+                geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+            } else {
+                None
+            };
+            let radius = if center.is_some() && snapshot.radius_meters > 0 {
+                Some(f64::from(snapshot.radius_meters))
+            } else {
+                None
+            };
+            if let Some(candidate) = pick_scored_candidate(
+                &mut transaction,
+                tenant_id,
+                &facts.service_type,
+                profile,
+                &facts.requester_user_id,
+                restrict_org.as_deref(),
+                snapshot.min_credit_score,
+                &snapshot.required_credential_types,
+                snapshot.max_concurrent_tasks,
+                center,
+                radius,
+                region.as_deref(),
+                &excluded,
+                &now,
+            )
+            .await?
+            {
+                let offer_id = sdkwork_utils_rust::uuid();
+                let expires_at = timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
+                sqlx::query(
+                    r#"
+                    INSERT INTO commerce_dispatch_offer (
+                        id, tenant_id, task_id, offer_no, round_no, worker_id, worker_org_id,
+                        channel, status, score, score_breakdown_json, expires_at,
+                        created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, 'push', 'offered', $8, $9,
+                            CAST($10 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
+                    ON CONFLICT (tenant_id, task_id, worker_id, round_no) DO NOTHING
+                    "#,
+                )
+                .bind(&offer_id)
+                .bind(tenant_id)
+                .bind(task_id)
+                .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                .bind(facts.round_no)
+                .bind(&candidate.worker.id)
+                .bind(&candidate.worker.organization_id)
+                .bind(candidate.score)
+                .bind(serde_json::to_string(&candidate.breakdown).unwrap_or_else(|_| "{}".to_owned()))
+                .bind(&expires_at)
+                .bind(&now)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("insert auto repick offer", e))?;
+                insert_event_tx(
+                    &mut transaction, tenant_id, task_id, "dispatch.offer.pushed",
+                    Some("offering"), "offering",
+                    DispatchActorType::System, None, None,
+                    serde_json::json!({
+                        "workerId": candidate.worker.id,
+                        "offerId": offer_id,
+                        "score": candidate.score,
+                        "breakdown": candidate.breakdown,
+                    }),
+                    &format!("{task_id}:offer:{}:{}", facts.round_no, candidate.worker.id), &now,
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE commerce_dispatch_task SET offer_expires_at = CAST($3 AS TIMESTAMPTZ), version = version + 1, updated_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2 AND status = 'offering'",
+                )
+                .bind(tenant_id)
+                .bind(task_id)
+                .bind(&expires_at)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("extend auto repick expiry", e))?;
+            }
         }
         transaction.commit().await.map_err(|e| map_sqlx_store_error("commit decline", e))?;
         // The declining worker is no longer a participant, so load without
@@ -4343,7 +4805,7 @@ impl PostgresDispatchRepository {
         };
         let item_rows = sqlx::query(
             r#"
-            SELECT id, stage_code, name, seq, description, default_duration_days,
+            SELECT id, stage_code, name, seq, description, default_duration_days, duration_is_business_days,
                    deliverable_required, client_confirm_required, auto_confirm_days,
                    earning_weight_bp, required_material_codes
             FROM commerce_dispatch_stage_template_item
@@ -4370,6 +4832,9 @@ impl PostgresDispatchRepository {
                     seq: item.try_get::<i32, _>("seq").unwrap_or(0),
                     description: optional_cell(item, "description"),
                     default_duration_days: item.try_get::<i32, _>("default_duration_days").unwrap_or(1),
+                    duration_is_business_days: item
+                        .try_get::<bool, _>("duration_is_business_days")
+                        .unwrap_or(false),
                     deliverable_required: item.try_get::<bool, _>("deliverable_required").unwrap_or(true),
                     client_confirm_required: item.try_get::<bool, _>("client_confirm_required").unwrap_or(true),
                     auto_confirm_days: item.try_get::<Option<i32>, _>("auto_confirm_days").ok().flatten(),
@@ -5251,11 +5716,11 @@ async fn insert_template_items(
             r#"
             INSERT INTO commerce_dispatch_stage_template_item (
                 id, tenant_id, template_id, stage_code, name, seq, description,
-                default_duration_days, deliverable_required, client_confirm_required,
+                default_duration_days, duration_is_business_days, deliverable_required, client_confirm_required,
                 auto_confirm_days, earning_weight_bp, required_material_codes,
                 created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                    CAST($14 AS TIMESTAMPTZ), CAST($14 AS TIMESTAMPTZ))
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                    CAST($15 AS TIMESTAMPTZ), CAST($15 AS TIMESTAMPTZ))
             "#,
         )
         .bind(sdkwork_utils_rust::uuid())
@@ -5266,6 +5731,7 @@ async fn insert_template_items(
         .bind(item.seq)
         .bind(item.description.as_deref())
         .bind(item.default_duration_days)
+        .bind(item.duration_is_business_days)
         .bind(item.deliverable_required)
         .bind(item.client_confirm_required)
         .bind(item.auto_confirm_days)
@@ -5602,6 +6068,92 @@ impl PostgresDispatchRepository {
                     pushed_worker = Some(worker_id);
                 }
             }
+            if next_mode == "auto" {
+                let snapshot = snapshot_policy(&facts);
+                let restrict_org = if snapshot.restrict_to_merchant_org {
+                    snapshot.merchant_organization_id.clone()
+                } else {
+                    None
+                };
+                let excluded: Vec<String> = sqlx::query_scalar(
+                    "SELECT DISTINCT worker_id FROM commerce_dispatch_offer WHERE tenant_id = $1 AND task_id = $2",
+                )
+                .bind(tenant_id)
+                .bind(task_id)
+                .fetch_all(&mut *transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("list previously offered workers", e))?;
+                let geo_row = sqlx::query(
+                    "SELECT CAST(pickup_lat AS TEXT) AS pickup_lat, CAST(pickup_lng AS TEXT) AS pickup_lng, service_region_code FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2",
+                )
+                .bind(tenant_id)
+                .bind(task_id)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("load task geo for auto repick", e))?;
+                let center = geo_row.as_ref().and_then(|row| {
+                    let lat: f64 = optional_cell(row, "pickup_lat")?.trim().parse().ok()?;
+                    let lng: f64 = optional_cell(row, "pickup_lng")?.trim().parse().ok()?;
+                    Some((lat, lng))
+                });
+                let region = if profile == DispatchProfile::Professional {
+                    geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+                } else {
+                    None
+                };
+                let radius = if center.is_some() && policy.radius_meters > 0 {
+                    Some(f64::from(policy.radius_meters))
+                } else {
+                    None
+                };
+                if let Some(candidate) = pick_scored_candidate(
+                    &mut transaction,
+                    tenant_id,
+                    &facts.service_type,
+                    profile,
+                    &facts.requester_user_id,
+                    restrict_org.as_deref(),
+                    snapshot.min_credit_score,
+                    &snapshot.required_credential_types,
+                    snapshot.max_concurrent_tasks,
+                    center,
+                    radius,
+                    region.as_deref(),
+                    &excluded,
+                    &now,
+                )
+                .await?
+                {
+                    let offer_id = sdkwork_utils_rust::uuid();
+                    offer_expires_at = timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
+                    sqlx::query(
+                        r#"
+                        INSERT INTO commerce_dispatch_offer (
+                            id, tenant_id, task_id, offer_no, round_no, worker_id, worker_org_id,
+                            channel, status, score, score_breakdown_json, expires_at,
+                            created_at, updated_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, 'push', 'offered', $8, $9,
+                                CAST($10 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
+                        ON CONFLICT (tenant_id, task_id, worker_id, round_no) DO NOTHING
+                        "#,
+                    )
+                    .bind(&offer_id)
+                    .bind(tenant_id)
+                    .bind(task_id)
+                    .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                    .bind(facts.round_no + 1)
+                    .bind(&candidate.worker.id)
+                    .bind(&candidate.worker.organization_id)
+                    .bind(candidate.score)
+                    .bind(serde_json::to_string(&candidate.breakdown).unwrap_or_else(|_| "{}".to_owned()))
+                    .bind(&offer_expires_at)
+                    .bind(&now)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|e| map_sqlx_store_error("insert auto redispatch offer", e))?;
+                    pushed_worker = Some(candidate.worker.id.clone());
+                }
+            }
             sqlx::query(
                 r#"
                 UPDATE commerce_dispatch_task SET
@@ -5895,7 +6447,7 @@ impl PostgresDispatchRepository {
             profile,
         )
         .await?;
-        let ttl = if facts.mode == "assign" { policy.assign_ttl_seconds } else { policy.offer_ttl_seconds };
+        let ttl = if facts.mode == "assign" || facts.mode == "auto" { policy.assign_ttl_seconds } else { policy.offer_ttl_seconds };
         let offer_expires_at = timestamps_after_seconds(&now, i64::from(ttl));
         let updated = sqlx::query(
             r#"
@@ -5958,6 +6510,82 @@ impl PostgresDispatchRepository {
                 .execute(&mut *transaction)
                 .await
                 .map_err(|e| map_sqlx_store_error("insert scheduled publish offer", e))?;
+            }
+        }
+        if facts.mode == "auto" {
+            let snapshot = snapshot_policy(&facts);
+            let restrict_org = if snapshot.restrict_to_merchant_org {
+                snapshot.merchant_organization_id.clone()
+            } else {
+                None
+            };
+            let geo_row = sqlx::query(
+                "SELECT CAST(pickup_lat AS TEXT) AS pickup_lat, CAST(pickup_lng AS TEXT) AS pickup_lng, service_region_code FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2",
+            )
+            .bind(tenant_id)
+            .bind(task_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|e| map_sqlx_store_error("load task geo for auto publish", e))?;
+            let center = geo_row.as_ref().and_then(|row| {
+                let lat: f64 = optional_cell(row, "pickup_lat")?.trim().parse().ok()?;
+                let lng: f64 = optional_cell(row, "pickup_lng")?.trim().parse().ok()?;
+                Some((lat, lng))
+            });
+            let region = if profile == DispatchProfile::Professional {
+                geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+            } else {
+                None
+            };
+            let radius = if center.is_some() && policy.radius_meters > 0 {
+                Some(f64::from(policy.radius_meters))
+            } else {
+                None
+            };
+            if let Some(candidate) = pick_scored_candidate(
+                &mut transaction,
+                tenant_id,
+                &facts.service_type,
+                profile,
+                &facts.requester_user_id,
+                restrict_org.as_deref(),
+                snapshot.min_credit_score,
+                &snapshot.required_credential_types,
+                snapshot.max_concurrent_tasks,
+                center,
+                radius,
+                region.as_deref(),
+                &[],
+                &now,
+            )
+            .await?
+            {
+                let offer_id = sdkwork_utils_rust::uuid();
+                sqlx::query(
+                    r#"
+                    INSERT INTO commerce_dispatch_offer (
+                        id, tenant_id, task_id, offer_no, round_no, worker_id, worker_org_id,
+                        channel, status, score, score_breakdown_json, expires_at,
+                        created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, 'push', 'offered', $8, $9,
+                            CAST($10 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ), CAST($11 AS TIMESTAMPTZ))
+                    ON CONFLICT (tenant_id, task_id, worker_id, round_no) DO NOTHING
+                    "#,
+                )
+                .bind(&offer_id)
+                .bind(tenant_id)
+                .bind(task_id)
+                .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                .bind(facts.round_no)
+                .bind(&candidate.worker.id)
+                .bind(&candidate.worker.organization_id)
+                .bind(candidate.score)
+                .bind(serde_json::to_string(&candidate.breakdown).unwrap_or_else(|_| "{}".to_owned()))
+                .bind(&offer_expires_at)
+                .bind(&now)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| map_sqlx_store_error("insert auto publish offer", e))?;
             }
         }
         insert_event_tx(

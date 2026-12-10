@@ -20,6 +20,7 @@ const MIGRATION_0033: &str = include_str!("../../../database/migrations/postgres
 const MIGRATION_0034: &str = include_str!("../../../database/migrations/postgres/0034_order_status_enum_constraints.up.sql");
 const MIGRATION_0035: &str = include_str!("../../../database/migrations/postgres/0035_dispatch_tasks.up.sql");
 const MIGRATION_0036: &str = include_str!("../../../database/migrations/postgres/0036_dispatch_professional.up.sql");
+const MIGRATION_0037: &str = include_str!("../../../database/migrations/postgres/0037_dispatch_business_days.up.sql");
 
 const TENANT: &str = "100001";
 
@@ -47,7 +48,7 @@ async fn dispatch_pool() -> sqlx::PgPool {
         .await
         .expect("lock dispatch migration bootstrap");
     let apply_result: Result<(), sqlx::Error> = async {
-        for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036] {
+        for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036, MIGRATION_0037] {
             sqlx::raw_sql(migration).execute(&mut *connection).await?;
         }
         Ok(())
@@ -422,6 +423,7 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
                         seq: 1,
                         description: None,
                         default_duration_days: 2,
+                        duration_is_business_days: false,
                         deliverable_required: true,
                         client_confirm_required: true,
                         auto_confirm_days: None,
@@ -434,6 +436,7 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
                         seq: 2,
                         description: None,
                         default_duration_days: 5,
+                        duration_is_business_days: false,
                         deliverable_required: true,
                         client_confirm_required: true,
                         auto_confirm_days: None,
@@ -446,6 +449,7 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
                         seq: 3,
                         description: None,
                         default_duration_days: 3,
+                        duration_is_business_days: false,
                         deliverable_required: true,
                         client_confirm_required: true,
                         auto_confirm_days: None,
@@ -1014,4 +1018,205 @@ async fn postgres_dispatch_earnings_pagination_is_server_side() {
     let (page2, _total2) = repo.list_my_earnings(TENANT, user, 2, 2).await.expect("earnings page 2");
     assert_eq!(page2.len(), 1);
     assert!(page1.iter().all(|e| !page2.iter().any(|other| other.id == e.id)));
+}
+
+#[tokio::test]
+async fn postgres_dispatch_auto_mode_scores_candidates_and_repicks_on_decline() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    repo.upsert_policy(
+        TENANT,
+        &DispatchPolicyUpsertCommand {
+            organization_id: Some("0".to_owned()),
+            service_type: "errand_auto".to_owned(),
+            profile: "instant".to_owned(),
+            default_mode: Some("auto".to_owned()),
+            radius_meters: Some(5000),
+            max_rounds: Some(3),
+            offer_ttl_seconds: Some(300),
+            assign_ttl_seconds: Some(120),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("upsert auto policy");
+    let near = "dispatch-auto-near";
+    let far = "dispatch-auto-far";
+    let offline = "dispatch-auto-offline";
+    approve_worker(&repo, near, &["errand_auto"], &[]).await;
+    approve_worker(&repo, far, &["errand_auto"], &[]).await;
+    approve_worker(&repo, offline, &["errand_auto"], &[]).await;
+    repo.set_worker_online(TENANT, offline, false).await.expect("offline worker");
+    repo.update_worker_location(TENANT, near, &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 })
+        .await
+        .expect("near location");
+    repo.update_worker_location(TENANT, far, &DispatchWorkerLocationCommand { lat: 31.260, lng: 121.500 })
+        .await
+        .expect("far location");
+    repo.update_worker_location(TENANT, offline, &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 })
+        .await
+        .expect("offline location");
+
+    let order_id = "dispatch-order-auto-1";
+    let owner = "dispatch-requester-auto";
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "2400",
+        r#"{"fulfillment_type":"local_service","serviceType":"errand_auto","pickupAddress":"上海市黄浦区南京东路100号","pickupContactName":"李四","pickupContactPhone":"13900000000","pickupLat":31.235,"pickupLng":121.475}"#,
+    )
+    .await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior auto task");
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-auto".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create auto task");
+    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load auto task").expect("auto task");
+    assert_eq!(task.mode, "auto");
+    // Offline worker at the same spot is filtered out by the online gate.
+    let near_offers = repo.list_my_offers(TENANT, near).await.expect("near offers");
+    assert!(near_offers.iter().any(|o| o.task_id == outcome.task_id), "near worker scored the offer");
+    let offline_offers = repo.list_my_offers(TENANT, offline).await.expect("offline offers");
+    assert!(offline_offers.iter().all(|o| o.task_id != outcome.task_id));
+    // Score breakdown persisted on the offer row.
+    let (score_text, breakdown): (Option<String>, String) = sqlx::query_as(
+        "SELECT CAST(score AS TEXT), score_breakdown_json FROM commerce_dispatch_offer WHERE tenant_id = $1 AND task_id = $2 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(TENANT)
+    .bind(&outcome.task_id)
+    .fetch_one(&pool)
+    .await
+    .expect("offer score row must exist");
+    let score_value: f64 = score_text.expect("score present").trim().parse().expect("score numeric");
+    assert!(score_value > 0.0, "near worker score must be positive, got {score_value}");
+    assert!(breakdown.contains("totalScore"), "breakdown persisted: {breakdown}");
+
+    // Decline repicks the next scored candidate in the same round.
+    repo.decline_offer(TENANT, &outcome.task_id, near, Some("too busy")).await.expect("near declines");
+    let far_offers = repo.list_my_offers(TENANT, far).await.expect("far offers after decline");
+    assert!(
+        far_offers.iter().any(|o| o.task_id == outcome.task_id),
+        "decline repicks the next auto candidate"
+    );
+    let near_offers_after = repo.list_my_offers(TENANT, near).await.expect("near offers after decline");
+    assert!(near_offers_after.iter().all(|o| o.task_id != outcome.task_id));
+}
+
+#[tokio::test]
+async fn postgres_dispatch_business_day_stage_deadlines() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let template = repo
+        .create_stage_template(
+            TENANT,
+            Some("0"),
+            "test-operator",
+            &DispatchStageTemplateCreateCommand {
+                service_type: "patent_biz".to_owned(),
+                items: vec![
+                    DispatchStageTemplateItemCommand {
+                        stage_code: "prepare".to_owned(),
+                        name: "准备材料".to_owned(),
+                        seq: 1,
+                        description: None,
+                        default_duration_days: 2,
+                        duration_is_business_days: true,
+                        deliverable_required: true,
+                        client_confirm_required: true,
+                        auto_confirm_days: None,
+                        earning_weight_bp: 4000,
+                        required_material_codes: vec![],
+                    },
+                    DispatchStageTemplateItemCommand {
+                        stage_code: "file".to_owned(),
+                        name: "提交申请".to_owned(),
+                        seq: 2,
+                        description: None,
+                        default_duration_days: 1,
+                        duration_is_business_days: false,
+                        deliverable_required: true,
+                        client_confirm_required: true,
+                        auto_confirm_days: None,
+                        earning_weight_bp: 6000,
+                        required_material_codes: vec![],
+                    },
+                ],
+            },
+        )
+        .await
+        .expect("create biz template");
+    repo.activate_stage_template(TENANT, &template.id).await.expect("activate biz template");
+
+    let order_id = "dispatch-order-bizdays-1";
+    let owner = "dispatch-requester-biz";
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "professional_service",
+        "50000",
+        r#"{"fulfillment_type":"professional_service","serviceType":"patent_biz","serviceRegionCode":"310000"}"#,
+    )
+    .await;
+    sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior biz task");
+    let outcome = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some("0".to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: owner.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "test-req-biz".to_owned(),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Professional,
+        })
+        .await
+        .expect("create biz task");
+    let stages = repo.list_stages(TENANT, &outcome.task_id, owner).await.expect("list biz stages");
+    assert_eq!(stages.len(), 2);
+    // Expected: start today, +2 business days (skip Sat/Sun), then +1 calendar day.
+    use chrono::Datelike as _;
+    let start = chrono::Utc::now().date_naive();
+    let mut expected = start;
+    let mut remaining = 2;
+    while remaining > 0 {
+        expected += chrono::Duration::days(1);
+        if !matches!(expected.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
+            remaining -= 1;
+        }
+    }
+    let due1 = stages[0].due_at.clone().expect("stage1 due");
+    assert!(
+        due1.starts_with(&expected.format("%Y-%m-%d").to_string()),
+        "business-day due {due1} must start with {}",
+        expected.format("%Y-%m-%d")
+    );
+    let expected2 = expected + chrono::Duration::days(1);
+    let due2 = stages[1].due_at.clone().expect("stage2 due");
+    assert!(
+        due2.starts_with(&expected2.format("%Y-%m-%d").to_string()),
+        "calendar stage due {due2} must start with {}",
+        expected2.format("%Y-%m-%d")
+    );
 }
