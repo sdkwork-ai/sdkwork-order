@@ -1,8 +1,22 @@
 import { appApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { DispatchCredential, DispatchCredentialCreateCommand, DispatchTaskActionCommand, DispatchWorker, DispatchWorkerApplyCommand, DispatchWorkerLocationCommand, DispatchWorkerUpdateCommand, PageInfo } from '../types';
+import type { DispatchCredential, DispatchCredentialCreateCommand, DispatchOffer, DispatchTaskActionCommand, DispatchWorker, DispatchWorkerApplyCommand, DispatchWorkerLocationCommand, DispatchWorkerUpdateCommand, PageInfo } from '../types';
 
+
+export class OrderDispatchWorkersDispatchWorkersOffersApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** List my outstanding dispatch offers */
+  async list(requestOptions?: ApiRequestOptions): Promise<{ items: DispatchOffer[]; pageInfo: PageInfo; }> {
+    return this.client.request<{ items: DispatchOffer[]; pageInfo: PageInfo; }>(appApiPath(`/orders/dispatch_workers/me/offers`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
+  }
+}
 
 export interface OrderDispatchWorkersDispatchWorkersCredentialsCreateParams {
   idempotencyKey: string;
@@ -126,11 +140,13 @@ export class OrderDispatchWorkersDispatchWorkersApi {
   private client: HttpClient;
   public readonly me: OrderDispatchWorkersDispatchWorkersMeApi;
   public readonly credentials: OrderDispatchWorkersDispatchWorkersCredentialsApi;
+  public readonly offers: OrderDispatchWorkersDispatchWorkersOffersApi;
 
   constructor(client: HttpClient) {
     this.client = client;
     this.me = new OrderDispatchWorkersDispatchWorkersMeApi(client);
     this.credentials = new OrderDispatchWorkersDispatchWorkersCredentialsApi(client);
+    this.offers = new OrderDispatchWorkersDispatchWorkersOffersApi(client);
   }
 
 

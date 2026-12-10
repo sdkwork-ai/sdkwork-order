@@ -239,8 +239,8 @@ const result = await client.orderDispatchWorkers.dispatchWorkers.me.retrieve();
 ### order_dispatch_earnings
 
 ```typescript
-// List my dispatch earnings
-const result = await client.orderDispatchEarnings.dispatchEarnings.list();
+// Dispatch earning summary
+const result = await client.orderDispatchEarnings.dispatchEarnings.summary.retrieve();
 ```
 
 ## Error Handling

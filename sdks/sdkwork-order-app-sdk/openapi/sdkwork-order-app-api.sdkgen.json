@@ -11610,7 +11610,29 @@
         ],
         "summary": "List my dispatch earnings",
         "operationId": "dispatchEarnings.list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "List my dispatch earnings",
@@ -11807,6 +11829,110 @@
         "x-sdkwork-api-authority": "sdkwork-order-app-api",
         "x-sdkwork-domain": "commerce",
         "x-sdkwork-resource": "dispatchEarnings",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api"
+      }
+    },
+    "/app/v3/api/orders/dispatch_workers/me/offers": {
+      "get": {
+        "tags": [
+          "orderDispatchWorkers"
+        ],
+        "summary": "List my outstanding dispatch offers",
+        "operationId": "dispatchWorkers.offers.list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Outstanding offers page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchOfferListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-order",
+        "x-sdkwork-api-authority": "sdkwork-order-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "dispatchWorkers",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "app-api"
       }
@@ -16764,6 +16890,107 @@
                 "properties": {
                   "item": {
                     "$ref": "#/components/schemas/DispatchEarning"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "DispatchOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "taskId",
+          "dispatchNo",
+          "orderId",
+          "profile",
+          "serviceType",
+          "amount",
+          "workerEarning",
+          "currency",
+          "roundNo",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "dispatchNo": {
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "instant",
+              "professional"
+            ]
+          },
+          "serviceType": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "workerEarning": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "pickupArea": {
+            "type": "string"
+          },
+          "serviceRegionCode": {
+            "type": "string"
+          },
+          "roundNo": {
+            "type": "integer"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DispatchOfferListResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "items",
+                  "pageInfo"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/DispatchOffer"
+                    }
+                  },
+                  "pageInfo": {
+                    "$ref": "#/components/schemas/PageInfo"
                   }
                 }
               }

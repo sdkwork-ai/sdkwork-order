@@ -111,6 +111,8 @@ export type { DispatchMaterialListResponse } from './dispatch-material-list-resp
 export type { DispatchMaterialActionResponse } from './dispatch-material-action-response';
 export type { DispatchEarningListResponse } from './dispatch-earning-list-response';
 export type { DispatchEarningSummaryResponse } from './dispatch-earning-summary-response';
+export type { DispatchOffer } from './dispatch-offer';
+export type { DispatchOfferListResponse } from './dispatch-offer-list-response';
 export type { OrdersListResponse } from './orders-list-response';
 export type { OrdersDiscountCreateRequest } from './orders-discount-create-request';
 export type { AfterSalesRequestsCreateResponse201 } from './after-sales-requests-create-response201';
