@@ -2,6 +2,7 @@ pub mod api_response;
 pub mod backend_acl;
 pub mod backend_command_headers;
 pub mod backend_commerce_admin_router;
+pub mod backend_dispatch_router;
 pub mod backend_management_lifecycle;
 pub mod backend_order_admin_router;
 pub mod http_route_manifest;
@@ -11,6 +12,7 @@ pub mod routes;
 pub mod subject;
 pub mod web_bootstrap;
 
+pub use backend_dispatch_router::backend_dispatch_router_with_postgres_pool;
 pub use backend_commerce_admin_router::{
     backend_commerce_admin_router_with_postgres_pool,
     backend_commerce_admin_router_with_postgres_pool_and_ports,

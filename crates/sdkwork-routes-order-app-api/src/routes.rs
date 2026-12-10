@@ -1,6 +1,6 @@
 use axum::Router;
 use sdkwork_database_sqlx::DatabasePool;
-use sdkwork_order_service_host::OrderServiceHost;
+use sdkwork_order_service_host::{order_dispatch_notify_registry, OrderServiceHost};
 use std::sync::Arc;
 
 use crate::openapi_contract::mount_app_openapi;
@@ -9,11 +9,12 @@ use crate::web_bootstrap::wrap_router_with_web_framework_from_env;
 use crate::{
     app_after_sales_router_with_postgres_pool, app_app_template_order_router_with_postgres_pool,
     app_cart_router_with_postgres_pool, app_demand_claim_router_with_postgres_pool,
+    app_dispatch_task_router_with_postgres_pool,
     app_fulfillment_router_with_postgres_pool,
     app_membership_order_router_with_postgres_pool_and_payments,
     app_order_discount_router_with_postgres_pool,
     app_order_router_with_postgres_pool_and_inventory_and_promotion,
-    app_payment_webhook_router_with_postgres_pool_and_integrations,
+    app_payment_webhook_router_with_postgres_pool_and_integrations_and_registries,
     app_shipment_router_with_postgres_pool, build_app_checkout_router_with_integrations_and_cart,
     build_app_recharge_checkout_router_with_integrations,
 };
@@ -101,10 +102,11 @@ pub fn build_order_app_business_router(host: Arc<OrderServiceHost>) -> Router {
         ))
         .merge(app_fulfillment_router_with_postgres_pool(pool.clone()))
         .merge(app_demand_claim_router_with_postgres_pool(pool.clone()))
+        .merge(app_dispatch_task_router_with_postgres_pool(pool.clone()))
         .merge(app_shipment_router_with_postgres_pool(pool.clone()))
         .merge(app_after_sales_router_with_postgres_pool(pool.clone()))
         .merge(
-            app_payment_webhook_router_with_postgres_pool_and_integrations(
+            app_payment_webhook_router_with_postgres_pool_and_integrations_and_registries(
                 pool.clone(),
                 credit_port,
                 account_value_ledger_port.clone(),
@@ -114,6 +116,8 @@ pub fn build_order_app_business_router(host: Arc<OrderServiceHost>) -> Router {
                 physical_goods,
                 virtual_goods,
                 promotion_discount_port,
+                Some(order_dispatch_notify_registry(&pool)),
+                None,
             ),
         )
         .merge(app_refund_webhook_router_with_postgres_pool_and_handlers(

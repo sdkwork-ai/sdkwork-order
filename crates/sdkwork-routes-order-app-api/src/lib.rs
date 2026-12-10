@@ -6,6 +6,7 @@ pub mod cashier_router;
 pub mod checkout_router;
 pub mod command_headers;
 pub mod demand_claim_router;
+pub mod dispatch_task_router;
 pub mod fulfillment_router;
 pub mod http_route_manifest;
 pub mod membership_router;
@@ -51,6 +52,7 @@ pub use checkout_router::{
     CommerceCheckoutStore,
 };
 pub use demand_claim_router::app_demand_claim_router_with_postgres_pool;
+pub use dispatch_task_router::app_dispatch_task_router_with_postgres_pool;
 pub use fulfillment_router::{
     app_fulfillment_router_with_postgres_pool, build_app_fulfillment_router,
     CommerceFulfillmentFuture, CommerceFulfillmentStore,

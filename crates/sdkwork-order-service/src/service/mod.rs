@@ -26,7 +26,8 @@ pub use order_payment_settlement::{
     OwnerOrderSettlementPorts,
 };
 pub use payment_notify::{
-    default_payment_notify_handler_registry, dispatch_payment_notify_handler,
+    composed_payment_notify_registry_with_dispatch, default_payment_notify_handler_registry,
+    dispatch_payment_notify_handler,
     AccountValueNotifyHandler, AppTemplateNotifyHandler, CouponRechargeNotifyHandler,
     DefaultPaymentNotifyHandlerRegistry, ExternalFulfillmentNotifyHandler, MembershipNotifyHandler,
     PaymentNotifyContext, PaymentNotifyHandler, PaymentNotifyHandlerFuture,
@@ -146,6 +147,7 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "backend.dispatchWorkers.suspend",
             "backend.dispatchCredentials.verify",
             "backend.dispatchCredentials.reject",
+            "backend.dispatchPolicies.create",
             "backend.dispatchPolicies.update",
             "backend.dispatchStageTemplates.create",
             "backend.dispatchStageTemplates.update",
@@ -202,6 +204,7 @@ pub fn order_service_contract() -> CommerceServiceContract {
             "backend.dispatchTasks.list",
             "backend.dispatchTasks.retrieve",
             "backend.dispatchWorkers.list",
+            "backend.dispatchCredentials.list",
             "backend.dispatchPolicies.list",
             "backend.dispatchStageTemplates.list",
             "backend.dispatchEarnings.list",

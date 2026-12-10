@@ -31,11 +31,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdkwork_contract_service::CommerceServiceError;
-use sdkwork_order_repository_sqlx::PostgresCommerceOrderStore;
+use sdkwork_order_repository_sqlx::{PostgresCommerceOrderStore, PostgresDispatchRepository};
 use sdkwork_order_service::{
-    default_payment_notify_handler_registry, default_refund_notify_handler_registry,
-    process_payment_notify_verified, process_refund_notify_verified, OwnerOrderSettlementPorts,
-    PaymentNotifyEvent, PaymentNotifyHandlerRegistry, RefundNotifyHandlerRegistry,
+    composed_payment_notify_registry_with_dispatch, default_refund_notify_handler_registry,
+    process_payment_notify_verified, process_refund_notify_verified, DispatchTaskStore,
+    OwnerOrderSettlementPorts, PaymentNotifyEvent, PaymentNotifyHandlerRegistry,
+    RefundNotifyHandlerRegistry,
 };
 use sdkwork_payment_providers::{
     capture_provider_payment, provider_payment_awaits_capture, query_provider_payment_intent,
@@ -115,11 +116,14 @@ pub async fn run_payment_compensation_pass(
     settlement_ports: OwnerOrderSettlementPorts<'_>,
     config: &PaymentCompensationPassConfig,
 ) -> Result<PaymentCompensationRunSummary, CommerceServiceError> {
+    let dispatch_store: Arc<dyn DispatchTaskStore> =
+        Arc::new(PostgresDispatchRepository::new(pool.clone()));
+    let payment_registry = composed_payment_notify_registry_with_dispatch(dispatch_store);
     run_payment_compensation_pass_with_registries(
         pool,
         credentials,
         settlement_ports,
-        default_payment_notify_handler_registry().as_ref(),
+        payment_registry.as_ref(),
         default_refund_notify_handler_registry().as_ref(),
         config,
     )

@@ -3572,6 +3572,31 @@ impl PostgresDispatchRepository {
         Ok(rows.iter().map(map_policy_view).collect())
     }
 
+    pub async fn find_policy_by_id(
+        &self,
+        tenant_id: &str,
+        policy_id: &str,
+    ) -> Result<Option<DispatchPolicyView>, CommerceServiceError> {
+        let row = sqlx::query(
+            r#"
+            SELECT id, organization_id, service_type, profile, default_mode, radius_meters,
+                   max_rounds, offer_ttl_seconds, assign_ttl_seconds, commission_rate_bp,
+                   min_credit_score, max_concurrent_tasks, allow_grab, required_credential_types,
+                   restrict_to_merchant_org, stage_overdue_warn_hours, status, version,
+                   TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_policy
+            WHERE tenant_id = $1 AND id = $2
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(policy_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("find dispatch policy by id", e))?;
+        Ok(row.map(|row| map_policy_view(&row)))
+    }
+
     /// Backend policy upsert by (tenant, org, service_type, profile).
     pub async fn upsert_policy(
         &self,
@@ -4941,6 +4966,7 @@ pub struct EarningSettlementRow {
     pub earning_id: String,
     pub tenant_id: String,
     pub worker_user_id: String,
+    pub worker_organization_id: String,
     pub net_amount_minor: String,
     pub currency: String,
     pub order_id: String,
@@ -5910,6 +5936,7 @@ impl PostgresDispatchRepository {
         let rows = sqlx::query(
             r#"
             SELECT e.id AS earning_id, e.tenant_id, w.user_id AS worker_user_id,
+                   w.organization_id AS worker_organization_id,
                    CAST(e.net_amount_minor AS TEXT) AS net_amount_minor,
                    e.currency, e.order_id
             FROM commerce_dispatch_earning e
@@ -5931,6 +5958,7 @@ impl PostgresDispatchRepository {
                 earning_id: string_cell(row, "earning_id"),
                 tenant_id: string_cell(row, "tenant_id"),
                 worker_user_id: string_cell(row, "worker_user_id"),
+                worker_organization_id: string_cell(row, "worker_organization_id"),
                 net_amount_minor: string_cell(row, "net_amount_minor"),
                 currency: string_cell(row, "currency"),
                 order_id: string_cell(row, "order_id"),

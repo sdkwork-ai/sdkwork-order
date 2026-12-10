@@ -166,6 +166,9 @@ async fn start_runtime_workers(host: &Arc<OrderServiceHost>) -> OrderRuntimeWork
     {
         workers.handles.push(handle);
     }
+    if let Some(handle) = sdkwork_order_service_host::spawn_dispatch_scheduler(host.clone()) {
+        workers.handles.push(handle);
+    }
     if let Some(handle) =
         sdkwork_order_service_host::spawn_course_entitlement_relay(host.clone()).await
     {

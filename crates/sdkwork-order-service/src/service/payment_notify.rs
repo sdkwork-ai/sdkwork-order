@@ -175,9 +175,29 @@ impl PaymentNotifyHandlerRegistry for DefaultPaymentNotifyHandlerRegistry {
 
 /// Factory for the standard registry: every built-in `OrderSubjectKind`
 /// handler plus the documented fallbacks for external and unknown subjects.
+/// Dispatch subjects (`local_service` / `professional_service`) are NOT
+/// registered here because their handler needs the dispatch task store;
+/// production assemblies must use
+/// [`composed_payment_notify_registry_with_dispatch`] so paid dispatch
+/// orders never fall through to the unknown-subject deferral.
 pub fn default_payment_notify_handler_registry() -> Arc<dyn PaymentNotifyHandlerRegistry> {
-    Arc::new(
-        DefaultPaymentNotifyHandlerRegistry::new()
+    Arc::new(build_payment_notify_registry(None))
+}
+
+/// Composed registry: the standard handlers plus the dual-track dispatch
+/// handlers bound to the given task store. This is the ONLY registry
+/// production settlement entry points (webhook intake, payment
+/// compensation, backend payment confirmation) may use.
+pub fn composed_payment_notify_registry_with_dispatch(
+    store: Arc<dyn crate::DispatchTaskStore>,
+) -> Arc<dyn PaymentNotifyHandlerRegistry> {
+    Arc::new(build_payment_notify_registry(Some(store)))
+}
+
+fn build_payment_notify_registry(
+    dispatch_store: Option<Arc<dyn crate::DispatchTaskStore>>,
+) -> DefaultPaymentNotifyHandlerRegistry {
+    let registry = DefaultPaymentNotifyHandlerRegistry::new()
             .with(Arc::new(PointsRechargeNotifyHandler))
             .with(Arc::new(AccountValueNotifyHandler {
                 business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE,
@@ -201,8 +221,21 @@ pub fn default_payment_notify_handler_registry() -> Arc<dyn PaymentNotifyHandler
             .with(Arc::new(PhysicalGoodsNotifyHandler))
             .with(Arc::new(VirtualGoodsNotifyHandler))
             .with(Arc::new(ExternalFulfillmentNotifyHandler))
-            .with(Arc::new(UnknownSubjectNotifyHandler)),
-    )
+            .with(Arc::new(UnknownSubjectNotifyHandler));
+    match dispatch_store {
+        Some(store) => registry
+            .with(Arc::new(crate::service::dispatch_notify::DispatchNotifyHandler::new(
+                PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE,
+                crate::DispatchProfile::Instant,
+                store.clone(),
+            )))
+            .with(Arc::new(crate::service::dispatch_notify::DispatchNotifyHandler::new(
+                PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
+                crate::DispatchProfile::Professional,
+                store,
+            ))),
+        None => registry,
+    }
 }
 
 /// Dispatches the fulfillment of a confirmed successful payment to the
