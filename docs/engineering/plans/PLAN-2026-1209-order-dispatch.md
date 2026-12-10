@@ -1,6 +1,6 @@
 # 订单派单 / 抢单能力完整设计方案（评审稿）
 
-Status: draft v2（待审核，未实施）
+Status: draft v3（待审核，未实施；双轨版）
 Owner: SDKWork order capability
 Application: order
 Domain: commerce
@@ -11,7 +11,15 @@ Specs: REQUIREMENTS_SPEC.md、DOCUMENTATION_SPEC.md、API_SPEC.md、PAGINATION_S
 >
 > 1. 本文只是方案设计，**没有修改任何代码、OpenAPI、迁移或客户端**；文中"新增/改为/将"都是审核通过后的实施动作。
 > 2. 方案以滴滴、Uber 的"支付后把订单分配给服务者"为参照，但落地对象是 **sdkwork-order 现有的 commerce_order 订单体系**，优先覆盖同城跑腿、即时配送、上门服务等固定价服务；网约车计价、人车证合规、动态调价不在本期。
-> 3. 第 14 节列出 12 个必须由你拍板的问题；第 4、8 节是最需要重点审核的表结构与路由命名。
+> 3. 第 14 节列出 15 个必须由你拍板的问题（Q1 已于 2026-12-10 拍板为双轨）；第 4、8 节是最需要重点审核的表结构与路由命名。
+>
+> **v3 修订记录（2026-12-10，业务拍板双轨后）**
+>
+> 1. 明确**双轨**：即时任务轨（跑腿/配送/上门服务：位置、抢单、到达、交付）与企业专业服务轨（法务、公司注册、商标/专利/软著、算法备案、地址服务等：专业资质匹配、材料流转、分阶段办理、期限与交付物）。两轨共用 task/offer/event/earning 主干，履约子模型分开（§2.2.1、§3）。
+> 2. 专业轨新增四组表：阶段模板+任务阶段实例、任务材料流转、服务者资质证件、区域服务范围（§4.4）；task 新增 `profile` 列区分双轨（§4.2）。
+> 3. 与 `demand_claim` 对齐修订（对照 `specs/DEMAND_CLAIM_SPEC.md` §4.6/§9）：其预留的订单交接 `subject='demand_claim'` 即专业轨的投标来源；交接时点（award 时还是验收后）为 Q13，Phase 0 spike 核实，§3.6 已按两种时点都可落地写。
+> 4. 兼容性写实：部分退款有结构基础（`commerce_order_refund_request.amount` 为退款金额列）；固定价专业 SKU 以商户组织为供给池的限制条件进入 policy（§6.1）；checkout 库存预留天然排除两轨（§5.5）。
+> 5. 收益分账候选：按阶段确认分 tranche 结算 vs 终验一次结算（Q14），表结构已预留 `earning.stage_id`，两种都可落。
 >
 > **v2 修订记录（2026-12-10，对照当前代码核验后修正）**
 >
@@ -38,8 +46,10 @@ Specs: REQUIREMENTS_SPEC.md、DOCUMENTATION_SPEC.md、API_SPEC.md、PAGINATION_S
 | D8 | 结算 | 订单支付即完成收款；服务者收益单独记账，争议期后经 `AccountValueLedgerPort`（`Credit` + `cash` 资产）入账服务者账户，再走既有 `cash_withdrawal`；真实打款仍受 `PaymentPayoutExecutorPort` 当前 **fail-closed** 限制 | 仓库明确 payout 没有具体执行器，方案不能假设"平台能自动打款给骑手"；但账户入账不需要新执行器 |
 | D9 | 供给数据 | 用 `DispatchSupplyPort` 抽象候选与在线状态；MVP 内置 `commerce_dispatch_worker` 注册表，规模化后迁独立供给域 / Redis / PostGIS | 服务者资质、位置、评分不在 order 域内；先用端口隔离，避免派单强耦合供给系统 |
 | D10 | 与 demand_claim 关系 | 两者是**不同语义**：`demand_claim` 是支付前企业需求投标，dispatch 是支付后履约承接；本期不改 demand_claim，按订单 subject 做 one-of 隔离 | 两套"赢家"索引若同时生效会产生双赢家；先隔离，再评估收敛 |
+| D11 | 双轨履约 | 即时轨与专业轨**共用 task/offer/event/earning 主干**，履约子模型分开：即时轨用到达/交付里程碑，专业轨用阶段实例+材料流转+期限；`arrive` 动作对专业轨禁用 | Uber 式里程碑套到法务/注册上是错位语义；拆子模型但不拆主干，避免两套仲裁/结算逻辑 |
+| D12 | 专业轨来源 | 固定价专业 SKU 订单（subject=`professional_service`）与投标交接订单（subject=`demand_claim`，DEMAND_CLAIM_SPEC §9 预留）**都汇入同一专业轨任务**，后者以 `source='demand_claim'` 标记、阶段不与 claim 交付重复建设 | 企业客户既可以买标准品（注册公司套餐），也可以发需求招投标；下游履约/结算只维护一套 |
 
-**一句话方案**：支付成功后为服务类订单创建一张 `commerce_dispatch_task`；任务以"指派单条邀约 / 抢单大厅 / 自动逐轮邀约"三种方式寻找服务者；任何人接单都通过一条带 `WHERE status='offering'` 的条件 UPDATE 完成任务行仲裁，赢家写接单记录与事件；接单后走 `arrived → in_service → delivered → completed` 履约，完成时生成服务者收益并推进订单；超时由内嵌 scheduler 自动重派，轮次耗尽转人工或退款。
+**一句话方案**：支付成功后为服务类订单创建一张 `commerce_dispatch_task`（`profile` 区分双轨）；以"指派邀约 / 抢单大厅 / 自动逐轮邀约"寻找服务者，任何人接单都通过 `WHERE status='offering'` 的条件 UPDATE 完成任务行仲裁（同事务复核专业轨证件）；履约分轨——即时轨走 `arrived → in_service → delivered → completed` 并按轮次自动重派，专业轨按模板阶段实例推进（材料齐套→办理→交付物→逐阶段确认→终验）并以期限提醒/升级替代自动过期；收益即时轨完成结算、专业轨按阶段 tranche 结算入账服务者现金账户。
 
 ## 1. 现状与差距
 
@@ -89,6 +99,10 @@ checkout session / recharge / membership
 | 履约里程碑 | 只有发货/收货 | 需要到达、开始服务、交付凭证、验收、返工 |
 | 服务者收益 | 无 | 需要佣金快照、收益记账、争议冻结 |
 | 位置能力 | 无 | 需要经纬度、geohash、距离排序 |
+| 专业资质 | 无 | 需要证件登记/审核/过期、执业品类与区域匹配 |
+| 分阶段履约 | 无（仅发货/收货两段） | 需要阶段模板、阶段实例、阶段确认/返工、阶段分账 |
+| 材料流转 | 无（仅附件 URL 习惯） | 需要材料清单、提交/审核/补正状态机、双向附件 |
+| 期限管理 | 仅支付过期（30min） | 需要阶段到期、任务总期限、逾期提醒与升级（无自动过期，专业长周期不可自动关单） |
 
 ## 2. 产品方案
 
@@ -98,6 +112,8 @@ checkout session / recharge / membership
 | --- | --- | --- |
 | 下单人（requester） | 订单 `owner_user_id` 的登录主体 | 查看派单进度、取消（受状态限制）、验收/返工、评价 |
 | 服务者（worker） | `commerce_dispatch_worker.user_id`，状态 `active` | 上线/下线、上报位置、看大厅、抢单、接受指派、到达、开始、交付、放弃 |
+| 专业服务者（practitioner） | 同为 worker，但须持有 `verified` 资质证件（§4.4） | 接受匹配邀约、收发材料、按阶段提交交付物、查看期限看板；不走到达打卡 |
+| 企业客户（requester org） | 订单 owner 为组织成员 | 提交办理材料、确认阶段交付物、查看进度与期限、评价 |
 | 服务商组织（provider org） | `commerce_dispatch_worker.organization_id` | 二期：组织接单池、成员派单、分账 |
 | 平台运营（operator） | backend API + 权限 | 监控积压、人工指派/改派、取消、审核服务者、处理争议、配置策略 |
 
@@ -115,6 +131,22 @@ checkout session / recharge / membership
 - 服务者接单、到达、开始、交付、下单人验收/返工；
 - 运营后台：任务列表、人工指派/改派、取消、服务者审核、策略配置；
 - 服务者收益记账（平台代收、争议期 T+7 后可结算），提现走既有提现入口。
+
+### 2.2.1 双轨模型（2026-12-10 拍板）
+
+两轨共用同一 task 主干（建单、仲裁、事件、收益、取消/退款），只在"谁能接、怎么履约、怎么验收"上分叉。`commerce_dispatch_task.profile` 区分，policy 按 `(service_type)` 分别配置，互不串扰：即时大厅永远看不到专业任务，专业匹配永远不会把任务派给无对应资质证件的服务者。
+
+| 维度 | 即时任务轨 `profile='instant'` | 企业专业服务轨 `profile='professional'` |
+|---|---|---|
+| service_type 示例 | `errand` 跑腿、`delivery` 配送、`home_service` 上门服务 | `legal` 法务、`company_registration` 公司注册、`trademark` 商标、`patent` 专利、`software_copyright` 软著、`algorithm_filing` 算法备案、`address_service` 地址服务 |
+| 订单 subject 来源 | `local_service`（固定价 SKU） | `professional_service`（固定价 SKU）或 `demand_claim`（投标交接，DEMAND_CLAIM_SPEC §9 预留） |
+| 匹配依据 | 位置/距离、在线、品类、容量、信用 | **资质证件（有效期内）**、执业品类、执业区域、容量（在办阶段数）、历史准时率；位置仅作区域字段不用打卡 |
+| 默认模式 | `grab` 大厅 + `assign` 熟客优先 | `assign`/auto 按策略邀约（评分排序）；标准化品类（地址服务、标品注册套餐）policy 可开 `grab`，但大厅只对持证者可见 |
+| 履约里程碑 | 接单→到达→开始→交付凭证→验收 | 阶段实例推进（见 §3.7）：每阶段 材料齐套检查 → 办理 → 提交交付物 → 客户确认/返工 |
+| 验收 | 下单人一次验收或 24h 自动 | 阶段级确认（可配auto-confirm超时）+ 终验；长周期不设"24h未操作自动验收"全局规则，按阶段 policy |
+| 期限 | offer TTL（分钟级） | 阶段 `due_at` + 任务 `service_deadline_at`（天/周级）：到期前提醒、逾期事件+运营升级，**不自动关单/过期** |
+| 材料 | 无（取送地址与联系方式即可） | 双向材料流转：客户交证件/执照等材料，服务者审核/补正，交付物回传（§3.7） |
+| 收益 | 完成一次结算 | 按阶段 tranche 结算（Q14），每 tranche 独立 `earning` 行（`stage_id` 非空） |
 
 **非目标（本期不做）**
 
@@ -141,6 +173,8 @@ assign（TTL 内未接） -> grab（开放大厅） -> auto（抢单轮次耗尽
 ```
 
 一单同一时刻只有一种模式；模式切换写 `task.mode` 与事件，不删除历史 offer。
+
+双轨模式默认值（policy 按 service_type 配置）：即时轨默认 `grab`（有 `preferredWorkerId` 时 `assign`）；专业轨默认策略邀约（`auto` 的前身在 MVP 以运营/系统按 §6.2 专业权重生成 `assign` 邀约实现，不建自动调度轮次），标准化专业品类可开 `grab` 大厅但过滤条件含证件校验。专业轨不走"扩半径重派"，轮次耗尽的处置是扩大区域范围/升级到运营人工匹配（§6.3 的半径表仅即时轨适用）。
 
 下单时可在服务快照里指定 `preferredWorkerId`（熟客、VIP、企业固定供应商）：有值时任务以 `assign` 创建，只邀约该服务者；无值时按 policy 的 `default_mode` 创建（默认 `grab`）。服务者不能是下单人本人。
 
@@ -182,6 +216,9 @@ sequenceDiagram
 | PC 运营 | 派单监控 | 积压、超时、轮次分布、区域热力、人工指派/改派/取消 |
 | PC 运营 | 服务者管理 | 审核、停用、容量、评分、违规记录 |
 | PC 运营 | 策略配置 | 模式、半径、TTL、轮次、佣金、取消规则 |
+| H5/PC（企业客户） | 专业服务进度页 | 阶段时间线、材料清单（上传/补正）、交付物查看与逐阶段确认、期限提醒 |
+| Flutter/PC（专业服务者） | 专业办理台 | 资质证件维护、材料审核、阶段交付提交、到期/逾期看板、在办案件列表 |
+| PC 运营 | 资质与模板管理 | 证件审核队列、阶段模板维护（按品类版本化）、逾期工单队列 |
 
 ### 2.6 边界规则
 
@@ -197,6 +234,10 @@ sequenceDiagram
 | 爽约 | 服务者未到达且无报备：全额退 + 扣信用；下单人爽约：收空驶费（二期） |
 | 重复抢单 | 同一 worker 对同一 task 同一轮只允许一条 offer（跨轮可再邀约）；抢输返回 409，客户端刷新大厅，不回滚本地订单状态 |
 | 预约单 | MVP 只做即时单（`scheduled_at` 为空或已到窗）：支付成功即发布。预约单（`scheduled_at` 在未来）保持 `pending`，scheduler 在 `scheduled_at - lead_seconds`（policy 配置，默认 30min）进入 `offering`；MVP 不支持"提前数天挂大厅" |
+| 专业阶段确认 | 客户可逐阶段确认/驳回（驳回必填理由，回退本阶段重办，不影响已确认阶段）；阶段 policy 可配"提交后 N 天未操作视为确认"（auto-confirm），默认关闭（法务类默认关，标品类可开） |
+| 专业材料缺失 | 启动首阶段前材料未齐套：任务停留在 `assigned` + 首阶段 `blocked`，事件提醒双方，运营可催办；服务者不得跳过必交材料直接提交阶段交付物（硬校验或运营豁免留痕） |
+| 专业期限逾期 | 阶段 `due_at` 过后只产生逾期事件与运营升级（提醒→加急→介入），**永不自动取消/自动退款**；`service_deadline_at` 仅为内部 SLA 与提醒基准，不得向客户承诺为法定时限结果（商标审查、注册核准等政府周期不在平台可控范围） |
+| 资质过期 | 办理中证件到期：进行中任务不强制中断（产生风险事件告警运营），新邀约/新抢单立即禁止；续证审核通过后恢复派单 |
 | 跨区 | 超出服务半径不可见；下单人显式允许跨区时加价（二期） |
 | 交付争议 | 完成后 7 天争议期，收益 `frozen`；运营 48h 内仲裁，超时自动解冻 |
 | 支付后迟到 | 沿用现有"终态订单迟到支付"策略，不重新打开派单 |
@@ -212,6 +253,9 @@ sequenceDiagram
 | 履约争议率 | ≤ 1% |
 | 抢单冲突率（409 / 抢单请求） | 观测项，突增告警 |
 | 支付成功到任务创建成功的补偿时延 | ≤ 5min |
+| 专业轨：阶段准时提交率（`submitted_at <= due_at`） | ≥ 90%（内部 SLA 口径） |
+| 专业轨：材料一次通过率、阶段驳回率 | 观测项，突增告警 |
+| 专业轨：资质过期拦截次数 | 观测项 >0 即告警（说明匹配或续证提醒失效） |
 
 ## 3. 领域设计
 
@@ -219,12 +263,16 @@ sequenceDiagram
 
 ```text
 commerce_order（商业与资金事实）
-  └── commerce_dispatch_task（1 单 1 个任务；派单聚合根）
+  └── commerce_dispatch_task（1 单 1 个任务；派单聚合根；profile 区分即时/专业双轨）
         ├── commerce_dispatch_offer（邀约/接单记录）
         ├── commerce_dispatch_event（只追加时间线）
-        └── commerce_dispatch_earning（完成后收益，1 任务 1 条）
+        ├── commerce_dispatch_earning（收益；即时轨 1 任务 1 条，专业轨按阶段 tranche 多条）
+        ├── commerce_dispatch_task_stage（专业轨：阶段实例，建单时按模板快照生成）【0036】
+        └── commerce_dispatch_material（专业轨：材料流转项）【0036】
 
 commerce_dispatch_worker（服务者注册与在线状态，MVP 内置；对外由 SupplyPort 抽象）
+  └── commerce_dispatch_worker_credential（专业轨：资质证件与审核状态）【0036】
+commerce_dispatch_stage_template（专业轨：按品类版本化的阶段模板）+ _item【0036】
 commerce_dispatch_policy（按租户/组织/品类的派单策略）
 ```
 
@@ -254,6 +302,8 @@ stateDiagram-v2
     cancelled --> [*]
     settled --> [*]
 ```
+
+> 双轨共用上图状态机，但专业轨只使用子集：`assigned` 后直接进入 `in_service`（表示"办理中"，阶段推进期间保持该状态），`arrived` 不使用（调用 `arrive` 接口对专业任务返回 409）；`delivered` 在专业轨的语义是"全部阶段已提交/已确认待终验"。即时轨的阶段子模型§3.7 不生成任何 stage 行。
 
 | 状态 | 含义 | 允许进入方式 |
 | --- | --- | --- |
@@ -297,6 +347,8 @@ stateDiagram-v2
 | 验收完成 | `completed` | `fulfilled` | `completed` |
 
 回写责任（v2 写实）：`delivered` 由服务者 `deliver` 动作在 task 事务内同写 `commerce_order.status/fulfillment_status`；`completed` 由下单人 `complete`（或 24h 自动验收 scheduler）同写。`order.status` 的合法值域由 0034 的 CHECK 约束保证（`paid/fulfilled/completed` 均已在白名单内）；`dispatch_status` 投影失败即整事务回滚，不允许出现 task 与订单状态漂移。
+
+双轨投影差异（v3）：建任务时两轨都写 `fulfillment_status='processing'`（0034 白名单已有该值）+ `dispatch_status='offering'`；即时轨 `deliver` → `fulfillment_status='delivered'`、`status='fulfilled'`，验收 → `status='completed'`（同上表）；专业轨阶段推进期间 `fulfillment_status` 保持 `'processing'` 不变，全部阶段确认 → `fulfillment_status='fulfilled'`、`status='fulfilled'`，终验 `complete` → `status='completed'`。即专业轨在全部阶段确认前，订单对外始终是"处理中"，与实物订单"支付后处理中"的既有语义一致，不新增枚举值。
 | 取消/无人接单 | 保持 `paid`（退款成功后由退款链路推进） | 不变 | `cancelled` / `expired` |
 
 > 注意：`0034_order_status_enum_constraints.up.sql` 对 `commerce_order.fulfillment_status` 有 CHECK 白名单。本方案不新增该列的枚举值，只在新列 `dispatch_status` 上新增 CHECK 约束，避免改动既有约束。
@@ -311,12 +363,50 @@ stateDiagram-v2
 6. 服务者不能接自己下的单；同一 worker 不能同时超过 `capacity` 个活跃任务。
 7. 订单 `owner_user_id` 只能查看/操作自己的任务；worker 只能操作分配给自己的任务；运营按权限操作。
 8. 所有时间以 UTC 存储，wire 用 RFC 3339；所有金额以 minor unit 存储，wire 用十进制字符串。
+9. 专业轨任务必须在建单事务内按"模板版本快照"实例化全部阶段行（模板缺失/active 版本不存在 → 建单失败转运营工单，禁止无阶段裸单）；阶段只能按 `seq` 顺序推进（前一阶段 `confirmed` 后下一阶段才可 `submit`，模板显式允许并行组除外，MVP 不做并行组）。
+10. 专业轨接单/邀约的资格判定必须在仲裁事务内复核证件有效性（存在 `verified` 且未过期对应品类证件），不得仅依赖邀约生成时的快照。
+11. 即时任务与专业任务互不可见：大厅查询、候选生成、worker 容量计数均按 `profile` 隔离。
 
 ### 3.6 与 `demand_claim` 的 one-of 规则
 
-- 订单 `subject='local_service'` 走 dispatch。当前代码中 awarded claim 的交接以 `commerce_demand_claim.order_id` 预留字段表示、尚无 claim→order 的写入路径（已核查：service 层无对应代码），因此本期以"守卫查询"隔离：建 task 前若存在 `order_id = 本单 AND status IN ('accepted','in_delivery','delivered','completed')` 的 awarded claim，拒绝建 task 并告警（fail-closed）。若未来交接路径落地，同样适用此守卫。
-- 一个 company demand 不允许同时存在 `accepted` claim 和开放中的 dispatch task；近期先靠 subject + 上述守卫隔离，长期在 company 域加互斥校验。
+- 订单 `subject='local_service'`（即时轨）与 `subject='professional_service'`（专业轨标品）走 dispatch 正常建单。若订单已关联 awarded claim（`commerce_demand_claim.order_id = 本单 AND status IN ('accepted','in_delivery','delivered','completed')`）且 subject 不是 `demand_claim`，拒绝建 task 并告警（fail-closed，防止双轨双履约）。
+- `subject='demand_claim'` 是 DEMAND_CLAIM_SPEC §4.6/§9 预留的交接 subject（当前代码中 `order_id` 恒空、无交接写入路径，已核查）。其时点决定 task 形态（二选一，Q13+Phase 0 spike 定）：(a) 交接在验收后（claim 交付闭环不变）：订单支付后建一条**记录型任务**（`source='demand_claim'`、`profile='professional'`、状态直接 `completed`、不生成阶段行——阶段履约已发生在 claim 上，重复建模必漂移），收益按 claim 报价生成 earning 走结算。(b) 交接前移到 award 时：任务以 `assigned` 建单、绑定中标人、按模板生成阶段行，claim 生命周期止于 `accepted` 后续由 task 接管（需同步改 DEMAND_CLAIM_SPEC Step 4-6，独立评审）。**Q13 未定前，demand_claim 交接不实现建单逻辑，只在 handler 中识别并告警留痕**，不阻塞两轨标品单上线。
+- 一个 company demand 不允许同时存在 `accepted` claim 和开放中的 dispatch task（`source='order'`）；交接型任务（`source='demand_claim'`）与其 claim 一一对应不受此限。
 - 若未来把 claim 收敛为 dispatch 的 `mode='bid'`，必须单独出 ADR 与数据迁移，不在本期。
+
+### 3.7 专业轨子模型：阶段、材料、期限（v3 新增）
+
+专业轨的履约不是"一次交付"，而是**模板驱动的分阶段办理**。以公司注册为例，模板阶段序列为：材料收集 → 名称核准 → 提交登记 → 领取执照 → 银行开户 → 税务登记；商标为：检索评估 → 提交申请 → 受理通知 → 实质审查 → 公告 → 注册证交付。各阶段的政府侧周期不可控，系统期限只是内部 SLA（见 §2.6 期限规则）。
+
+**阶段实例状态机**（`commerce_dispatch_task_stage.status`）：
+
+```text
+pending ──(前序 confirmed)──► active ──服务者 submit（交付物）──► submitted ──客户 confirm──► confirmed
+                                ▲                                   │
+                                └────── 客户 reject（必填理由）───┘
+active ──材料未齐阻断──► blocked ──材料齐套──► active
+任意未终态 ──运营 skip（留痕）──► skipped
+```
+
+- `submit` 时可同时登记阶段交付物（`deliverable_note + deliverable_attachment_urls`，复用既有附件 URL 数组习惯，如 demand_claim 的 `delivery_attachment_urls`）。附件本体由外部文件能力托管（Phase 0 确认 sdkwork-assets 或既有上传表面；order 只存 URL 与清单，不自建文件存储）。
+- `reject` 回 `active` 并递增 `rework_count`；rework 次数与驳回率进 worker 质量分。
+- 阶段确认触发该阶段 earning tranche（§7.3）；全部阶段 `confirmed/skipped` 后任务进入 `delivered`（待终验），客户 `complete` → `completed`，未确认阶段的 tranche 在终验前不结算。
+
+**模板**：`commerce_dispatch_stage_template`（按 `tenant_id + organization_id + service_type + version`，`status=draft/active/retired`，同一范围至多一个 active 版本——部分唯一索引）+ `_item`（`stage_code/name/seq/description/default_duration_days/deliverable_required/client_confirm_required/auto_confirm_days/earning_weight_bp[] 之和=10000`、所需材料码清单）。模板由平台运营维护（Q15：是否开放租户自维护），建单时复制生成阶段实例与 `template_version` 快照，后续模板改版不影响在办任务。
+
+**材料流转**（`commerce_dispatch_material`，隶属 task、可选隶属 stage）：
+
+| 状态 | 含义 |
+|---|---|
+| `pending` | 待提交（客户或服务者发起补充请求时创建） |
+| `submitted` | 已提交附件，待审核方确认 |
+| `accepted` | 审核通过（齐套检查按此口径） |
+| `rejected` | 驳回待补正（必填驳回说明，可重复提交，递增 `submit_count`） |
+| `waived` | 豁免（服务者/运营操作，必填理由） |
+
+材料方向不限定：客户交执照/证件扫描件是主流，服务者回传受理通知书、电子证书等也登记为材料行（`source='worker'`）。必交材料未 `accepted/waived` 时其所属阶段不能 `submit`（除非运营豁免并留痕事件）。算法备案、软著等含涉密材料的品类，附件访问走登录态 + 任务参与方鉴权 + 下载审计（§10）。
+
+**期限**：阶段实例化时 `due_at = max(建单/前序完成, ...) + default_duration_days`（MVP 按自然日，工作日历二期）；policy 配 `stage_overdue_warn_hours`，scheduler 在到期前窗口与逾期后分别发事件（`dispatch.stage.due_soon` / `dispatch.stage.overdue`），升级到运营逾期队列，**不自动变更任务状态**。任务级 `service_deadline_at` 取模板总工期推算或订单快照约定，不可达时仅告警。
 
 ## 4. 数据模型
 
@@ -329,7 +419,12 @@ stateDiagram-v2
 | `commerce_dispatch_event` | 只追加时间线 | 每任务 5~20 条 |
 | `commerce_dispatch_worker` | 服务者注册、在线、位置、容量 | 万级 |
 | `commerce_dispatch_policy` | 租户/组织/品类策略 | 百级 |
-| `commerce_dispatch_earning` | 服务者收益与结算状态 | 每完成任务 1 条 |
+| `commerce_dispatch_earning` | 服务者收益与结算状态 | 即时轨每任务 1 条；专业轨每任务每阶段 1 条（tranche） |
+| `commerce_dispatch_task_stage`【0036】 | 专业轨阶段实例（模板快照生成） | 每专业任务 = 模板阶段数（3~8） |
+| `commerce_dispatch_material`【0036】 | 专业轨材料流转项 | 每专业任务 5~30 条 |
+| `commerce_dispatch_worker_credential`【0036】 | 专业轨资质证件与审核 | 每专业服务者 1~5 条 |
+| `commerce_dispatch_stage_template`【0036】 | 阶段模板主表（按品类版本化） | 百级 |
+| `commerce_dispatch_stage_template_item`【0036】 | 阶段模板明细 | 每模板 3~8 条 |
 
 ### 4.2 `commerce_dispatch_task`
 
@@ -340,8 +435,12 @@ stateDiagram-v2
 | `dispatch_no` | TEXT | `DP` + 时间戳 + 短 id |
 | `order_id` / `order_no` | TEXT | 关联订单（快照单号） |
 | `source` | TEXT | `order` / `demand_claim` / `manual` |
-| `service_type` | TEXT | `errand` / `delivery` / `home_service` / `installation` / `repair` / `cleaning`，可扩展 token |
-| `mode` | TEXT | `assign` / `grab` / `auto` |
+| `profile` | TEXT | **v3 新增**：`instant` 即时轨 / `professional` 专业轨；由订单 subject 推导（`local_service→instant`，`professional_service`/`demand_claim→professional`），建单后不可变，CHECK 约束 |
+| `service_type` | TEXT | 即时：`errand` / `delivery` / `home_service` / `installation` / `repair` / `cleaning`；专业：`legal` / `company_registration` / `trademark` / `patent` / `software_copyright` / `algorithm_filing` / `address_service`，可扩展 token |
+| `mode` | TEXT | `assign` / `grab` / `auto`（默认值按 profile 的 policy，§2.3） |
+| `service_region_code` | TEXT | **专业轨区域维度**：办理地行政区代码（如公司注册地、商标代理区域），nullable；即时轨用经纬度/geohash，本列空 |
+| `claim_id` | TEXT | `source='demand_claim'` 时回填来源 claim id（PROJ/审计），其余为空 |
+| `stage_template_version` | INT | 专业轨建单快照的模板版本；即时轨为空 |
 | `status` | TEXT | 见 3.2 |
 | `priority` | INT | 越大越优先 |
 | `requester_user_id` / `requester_org_id` | TEXT | 下单人/组织 |
@@ -419,7 +518,73 @@ stateDiagram-v2
 
 `id, tenant_id, task_id, order_id, worker_id, worker_org_id, gross_amount_minor, platform_fee_minor, net_amount_minor, currency, status(pending|available|frozen|settled|reversed), available_at, dispute_deadline_at, settled_at, account_entry_id, created_at, updated_at`
 
-唯一键：`(tenant_id, task_id, worker_id)`。
+唯一键：即时轨 `(tenant_id, task_id)`；专业轨 `(tenant_id, task_id, stage_id)`。实现上加 `stage_id` 列（即时轨为 NULL）并建表达式唯一索引：
+
+```sql
+CREATE UNIQUE INDEX uk_dispatch_earning_task_stage
+    ON commerce_dispatch_earning(tenant_id, task_id, COALESCE(stage_id, ''));
+```
+
+earning 主表其余列同 v2：`id, tenant_id, task_id, order_id, worker_id, worker_org_id, gross_amount_minor, platform_fee_minor, net_amount_minor, currency, status(pending|available|frozen|settled|reversed), available_at, dispute_deadline_at, settled_at, account_entry_id, stage_id, created_at, updated_at`。
+
+### 4.4.1 【0036】专业轨新表
+
+**`commerce_dispatch_stage_template` + `_item`**
+
+| 列（template） | 说明 |
+|---|---|
+| `id, tenant_id, organization_id(默认'0'), service_type, version INT, status(draft/active/retired), created_by, created_at, updated_at` | 版本化模板主表；部分唯一索引保证 `(tenant, org, service_type)` 至多一个 `active` |
+
+| 列（item） | 说明 |
+|---|---|
+| `id, tenant_id, template_id, stage_code, name, seq INT, description` | 阶段定义 |
+| `default_duration_days INT, deliverable_required BOOL, client_confirm_required BOOL, auto_confirm_days INT(nullable=不自动确认)` | 工期与确认规则 |
+| `earning_weight_bp INT` | 该阶段收益权重（基点），同模板合计须 = 10000（service 层校验 + CHECK 约束兜底） |
+| `required_material_codes TEXT` | JSON 数组：该阶段开工前必备材料码 |
+
+唯一键：`(tenant_id, template_id, stage_code)`、`(tenant_id, template_id, seq)`。
+
+**`commerce_dispatch_task_stage`**（建单事务内按模板快照批量生成）
+
+| 列 | 说明 |
+|---|---|
+| `id, tenant_id, task_id, template_version, stage_code, name, seq` | 快照字段（不随模板改版变化） |
+| `status` | `pending/active/blocked/submitted/confirmed/skipped`（§3.7） |
+| `worker_id` | 冗余承办人（=任务 assigned），供服务者工作台按人查询 |
+| `due_at, started_at, submitted_at, confirmed_at` | 期限与里程碑（TIMESTAMPTZ） |
+| `deliverable_note, deliverable_attachment_urls` | 交付物（最新一次提交） |
+| `rework_count INT, last_reject_reason, earning_weight_bp` | 返工与分账权重快照 |
+| `version BIGINT, created_at, updated_at` | 乐观并发与审计 |
+
+唯一键：`(tenant_id, task_id, seq)`。
+
+**`commerce_dispatch_material`**
+
+| 列 | 说明 |
+|---|---|
+| `id, tenant_id, task_id, stage_id(nullable=任务级)` | 归属 |
+| `material_code, name, required BOOL` | 清单项；`required` 材料阻断所属阶段 submit |
+| `source` | `requester`（客户提交）/ `worker`（服务者回传） |
+| `status` | `pending/submitted/accepted/rejected/waived`（§3.7） |
+| `attachment_urls TEXT` | JSON 数组（外部文件 URL；order 不存文件本体） |
+| `submitted_by, submitted_at, submit_count, reviewed_by, reviewed_at, review_note` | 流转审计 |
+| `created_at, updated_at` | 审计 |
+
+唯一键：`(tenant_id, task_id, material_code)`——同任务同材料码仅一行，补正走状态回退不新开行。
+
+**`commerce_dispatch_worker_credential`**
+
+| 列 | 说明 |
+|---|---|
+| `id, tenant_id, worker_id, credential_type` | 证件类型 token（如 `lawyer_license` 律师执业证、`patent_agent` 专利代理师、`trademark_agent` 商标代理、`firm_license` 律所/机构执业许可证、`business_license` 营业执照） |
+| `cert_no, issuing_authority, issued_at, expires_at` | 证件事实（`expires_at` 可空=长期有效） |
+| `status` | `pending/verified/rejected/expired`（`expired` 由 scheduler 按 `expires_at` 翻转） |
+| `attachment_urls, verified_by, verified_at, reject_reason` | 审核留痕 |
+| `created_at, updated_at` | 审计 |
+
+唯一键：`(tenant_id, worker_id, credential_type, cert_no)`。
+
+**policy 增列**（v3，`commerce_dispatch_policy` 表）：`allow_grab BOOL(专业标准化品类可开)、required_credential_types TEXT(JSON 数组，空=不要求）、restrict_to_merchant_org BOOL（标品单仅派单给订单商户组织内的服务者）、stage_overdue_warn_hours INT、default_mode` 按 profile 分轨配置即已由 service_type 行天然隔离。
 
 ### 4.5 关键索引与约束
 
@@ -459,11 +624,43 @@ CREATE UNIQUE INDEX uk_dispatch_offer_task_worker_round
 
 CREATE UNIQUE INDEX uk_dispatch_event_idem
     ON commerce_dispatch_event(tenant_id, idempotency_key);
+
+-- v3 专业轨【0036】
+CREATE UNIQUE INDEX uk_dispatch_template_active
+    ON commerce_dispatch_stage_template(tenant_id, COALESCE(organization_id,'0'), service_type)
+    WHERE status = 'active';
+
+CREATE UNIQUE INDEX uk_dispatch_task_stage_seq
+    ON commerce_dispatch_task_stage(tenant_id, task_id, seq);
+
+-- 服务者工作台：我的在办阶段（按人+状态+到期）
+CREATE INDEX idx_dispatch_stage_worker
+    ON commerce_dispatch_task_stage(tenant_id, worker_id, status, due_at, id);
+
+-- 运营逾期队列：未终态且到期（部分索引，只含活跃行）
+CREATE INDEX idx_dispatch_stage_overdue
+    ON commerce_dispatch_task_stage(tenant_id, due_at, id)
+    WHERE status IN ('active','blocked','submitted');
+
+CREATE UNIQUE INDEX uk_dispatch_material_task_code
+    ON commerce_dispatch_material(tenant_id, task_id, material_code);
+
+CREATE INDEX idx_dispatch_material_task_status
+    ON commerce_dispatch_material(tenant_id, task_id, status);
+
+-- 匹配复核：有效证件（部分索引只放 verified）
+CREATE INDEX idx_dispatch_credential_valid
+    ON commerce_dispatch_worker_credential(tenant_id, worker_id, credential_type, expires_at)
+    WHERE status = 'verified';
+
+-- 双轨隔离：大厅/任务列表按 profile 分索引（即时大厅走既有 idx_dispatch_task_hall 且加 profile 条件）
+CREATE INDEX idx_dispatch_task_profile_status
+    ON commerce_dispatch_task(tenant_id, profile, service_type, status, updated_at DESC, id DESC);
 ```
 
 ### 4.6 迁移与契约
 
-- 新增 `database/migrations/postgres/0035_dispatch_tasks.up.sql`（当前最新为 `0034`），按仓库基线折叠流程同步 `database/ddl/baseline/postgres/0001_order_baseline.sql`。
+- 新增两条迁移（当前最新为 `0034`）：`0035_dispatch_tasks.up.sql`（双轨共用主干：task/offer/event/worker/policy/earning + `commerce_order.dispatch_status` 投影列与 CHECK）、`0036_dispatch_professional.up.sql`（专业轨：stage_template/item、task_stage、material、worker_credential + earning.stage_id/tranche 唯一索引）。按仓库基线折叠流程同步 `database/ddl/baseline/postgres/0001_order_baseline.sql`；0036 对 0035 的新表加列，必须在同一发布窗口按序执行（迁移编号即依赖序）。
 - 同步 `database/contract/table-registry.json` 与 `database/contract/schema.yaml`。
 - 同步 `database/migrations/postgres/metadata.json`（按实际 `reversible`/`transactional`/lock/backfill/recovery 填写）。
 - 新增投影列与约束：
@@ -585,17 +782,18 @@ FOR UPDATE SKIP LOCKED;
 
 ### 5.5 支付成功 → 建派单任务
 
-1. 新增 `OrderSubjectKind::LocalService`（`subject='local_service'`），同步改三处：`parse`、`business_type`（映射 `local_service`）、`is_fulfillment_implemented`（纳入，表示 order 拥有该履约流）。
-2. 新增 `LocalServiceNotifyHandler`：**构造时捕获 `Arc<dyn DispatchTaskStore>`**（不给 `OwnerOrderSettlementPorts` 加字段——该结构体有十余个构造点，加字段会大面积改测试与 host）。支付成功时读取订单与 SKU/服务快照（`serviceType`、取送地址、联系人、预约时间必须齐全，缺失则 fail-closed 并告警），创建 task（`pending → offering`），写订单投影；handler outcome 的 `status='dispatch_pending'` 只是结算返回值，**不写入** `commerce_order.fulfillment_status` 列（0034 白名单无此值，写入即被 CHECK 拒绝）。
-3. 注册方式（v2 写实）：新增 service-host 工厂 `order_payment_notify_registry(dispatch_store) = default_payment_notify_handler_registry().with(LocalServiceNotifyHandler)`，并审计全部生产调用点逐一替换——已核查的调用点：`sdkwork-order-service-host/src/compensation.rs`（补偿 worker）、`sdkwork-order-integration-payment/src/payment_compensation.rs`、app-api webhook router 与 backend `payment_confirmations` 的注入注册表（由 gateway 装配传入 composed registry）。仅测试代码可继续用 default registry。注意：若某部署路径漏注册，结算走 unknown-subject 兜底（`awaiting_external_fulfillment`）静默不建单——启动时必须断言 registry 可 resolve `local_service`，且补偿扫描（第 5 点）兜底发现未派单的 `local_service` paid 订单。
+1. 新增两个 subject 枚举并同步改三处（`parse`、`business_type`、`is_fulfillment_implemented`）：`OrderSubjectKind::LocalService`（`local_service`，即时轨）、`OrderSubjectKind::ProfessionalService`（`professional_service`，专业轨标品）；`demand_claim` 交接 subject 的枚举登记在本期只加解析与识别（建单行为待 Q13），不映射到双轨 handler 而走识别告警分支。分工：`dispatch_payment_notify_handler` 的 match 增加两个臂；`is_fulfillment_implemented` 纳入 ProfessionalService、暂不纳入 DemandClaim（交接未落地前不冒充已实现）。
+2. 新增 `DispatchNotifyHandler`（一个实现、两个实例，构造参数 `business_type`+`profile` 分别为 `local_service/instant`、`professional_service/professional`）：**构造时捕获 `Arc<dyn DispatchTaskStore>`**（不给 `OwnerOrderSettlementPorts` 加字段——该结构体有十余个构造点，加字段会大面积改测试与 host）。支付成功时按 profile 分支读取订单与 SKU/服务快照：即时轨校验 `serviceType`、取送地址、联系人、预约时间；专业轨校验 `serviceType`、办理区域、模板存在性（无 active 模板 → fail-closed 转运营工单），两者缺失均告警不静默放行。创建 task（`pending → offering`；专业轨同事务实例化阶段行与初始材料清单），写订单投影（`dispatch_status` + `fulfillment_status='processing'`）；handler outcome 的 `status='dispatch_pending'` 只是结算返回值，**不写入** `commerce_order.fulfillment_status` 列（0034 白名单无此值，写入即被 CHECK 拒绝）。若 Q13 选方案 (a)，`demand_claim` 识别分支只建记录型任务（§3.6），不实例化阶段行。
+3. 注册方式（v2 写实）：新增 service-host 工厂 `order_payment_notify_registry(dispatch_store) = default_payment_notify_handler_registry().with(DispatchNotifyHandler::new("local_service", Instant)).with(DispatchNotifyHandler::new("professional_service", Professional))`，并审计全部生产调用点逐一替换——已核查的调用点：`sdkwork-order-service-host/src/compensation.rs`（补偿 worker）、`sdkwork-order-integration-payment/src/payment_compensation.rs`、app-api webhook router 与 backend `payment_confirmations` 的注入注册表（由 gateway 装配传入 composed registry）。仅测试代码可继续用 default registry。注意：若某部署路径漏注册，结算走 unknown-subject 兜底（`awaiting_external_fulfillment`）静默不建单——启动时必须断言 registry 可 resolve `local_service` 与 `professional_service`，且补偿扫描（第 5 点，条件加 `OR subject='professional_service'`）兜底发现未派单的双轨 paid 订单。
 4. 任务创建与订单投影在同一 PostgreSQL 事务内完成；支付 webhook 重放由 `(tenant_id, order_id)` 唯一索引与幂等键吸收。
-5. 补偿：扫描 `subject='local_service' AND status='paid'` 且（`dispatch_status IS NULL`，或 `dispatch_status='pending'` 已超过 2 分钟）的订单，5 分钟窗口补建/推进；幂等创建。
-6. checkout 侧：服务 SKU 的 `fulfillment_type` 使用 `local_service`，订单 subject 由 `stable_checkout_order_subject` 解析为 `local_service`（已核查：`normalized_machine_subject` 接受该机器值）；**不预留库存、不创建 shipment** 的依据是 `physical_inventory_lines_postgres` 只认 `physical/physical_shipment`，`local_service` 天然不在预留集合内。服务字段（取送地址、联系人、预约时间）写入 SKU/服务快照，此扩展点需 Phase 0 spike 确认 merchandise 域快照字段（见 §12.1）。
+5. 补偿：扫描 `subject IN ('local_service','professional_service') AND status='paid'` 且（`dispatch_status IS NULL`，或 `dispatch_status='pending'` 已超过 2 分钟）的订单，5 分钟窗口补建/推进；幂等创建。专业轨补建同事务实例化阶段行；模板缺失的单走告警工单不自动降级。
+6. checkout 侧：即时 SKU 的 `fulfillment_type='local_service'`、专业 SKU 的 `fulfillment_type='professional_service'`，订单 subject 由 `stable_checkout_order_subject` 解析为对应机器值（已核查：`normalized_machine_subject` 接受该机器值）；**不预留库存、不创建 shipment** 的依据是 `physical_inventory_lines_postgres` 只认 `physical/physical_shipment`，两轨天然不在预留集合内。快照字段分轨约定：即时轨 `{serviceType, pickup*, dropoff*, scheduledAt, preferredWorkerId}`；专业轨 `{serviceType, serviceRegionCode, subjectMatter(商标名/公司名等业务标的文本), merchantOrgId}`。`commerce_order.merchant_organization_id/shop_id` 照常保留（专业 SKU 仍是 catalog 商品，Phase 11 的 catalog 校验对两轨同样生效，仅跳过库存）；标品单的供给池可被 policy 的 `restrict_to_merchant_org` 收窄到订单商户组织（§6.1）。此扩展点需 Phase 0 spike 确认 merchandise 域快照字段（见 §12.1）。
 
 ### 5.6 防刷与容量
 
 - 每 worker 抢单请求 10 次/分钟（网关/服务层限流），同一 worker 对同一 task 只允许 1 次抢单尝试；
-- 每 worker 活跃任务数 ≤ `capacity`（默认 1，服务商成员可配 3~5）。执行方式（v2 写实）：抢单/接受事务内先 `SELECT ... FOR UPDATE` 锁 `commerce_dispatch_worker` 行，再 `COUNT` 该 worker 在 `assigned/arrived/in_service` 的任务数，超限拒绝。不维护易漂移的 `active_task_count` 计数器列（该列仅作冗余展示，由对账任务修复）；
+- 每 worker 活跃任务数 ≤ `capacity`（默认 1，服务商成员可配 3~5）。执行方式（v2 写实）：抢单/接受事务内先 `SELECT ... FOR UPDATE` 锁 `commerce_dispatch_worker` 行，再 `COUNT` 该 worker 在 `assigned/arrived/in_service` 的任务数，超限拒绝。不维护易漂移的 `active_task_count` 计数器列（该列仅作冗余展示，由对账任务修复）；专业轨的容量口径为"同时在办任务数"（政策 `capacity` 按品类行配置），阶段数仅作展示指标不计入容量闸门；
+- 专业轨抢单/接受额外复核：对应品类证件存在 `verified` 行且 `expires_at IS NULL OR expires_at > now`（不满足直接 403），`service_region_code` 与证件/区域声明的覆盖范围相容（证件表无区域列时以 worker.service_area_codes 校验）；
 - 连续拒单/接单后取消进入冷却与信用扣分；
 - 黑名单、暂停状态、跨区、资质不符在资格校验阶段直接拒绝；
 - 下单人不能抢自己的单；同一设备/同一用户多账号刷单由风控二期处理。
@@ -622,6 +820,9 @@ FOR UPDATE SKIP LOCKED;
 6. `credit_score >= policy.min_credit_score`；
 7. 未被该下单人/该品类拉黑；
 8. 与已有任务时间不冲突（预约单）。
+9. （专业轨）policy.`required_credential_types` 的每类证件都存在 `verified` 且未过期证件；证件类型与 `service_type` 的品类映射由 policy 行声明（如 `trademark→[trademark_agent]`）。
+10. （专业轨）`service_region_code` 在服务者 `service_area_codes` 覆盖内；非标品单（`restrict_to_merchant_org=true`）时其 `organization_id` 等于订单商户组织。
+11. （专业轨）`worker.status='active'` 且无未处理重大违规（驳回率/逾期率超 policy 阈值降权或排除，阈值进 policy）。
 
 ### 6.2 排序权重（auto 模式，二期启用）
 
@@ -634,6 +835,8 @@ FOR UPDATE SKIP LOCKED;
 | 当前负载 | 10% | 均衡分配 |
 
 MVP 抢单模式不排序，只按大厅列表的距离/价格/时间排序；定向指派不计算分数。
+
+专业轨邀约排序（MVP 即用，权重进 policy）：证件齐备且临近到期降权 → 区域匹配 → 历史阶段准时率 → 驳回率（越低越好）→ 评分 → 当前在办任务数（越少越好）。价格因子只在投标模式存在（demand_claim 域），标品单价格固定不进排序。
 
 ### 6.3 抢单轮次的半径与 TTL
 
@@ -650,6 +853,7 @@ MVP 抢单模式不排序，只按大厅列表的距离/价格/时间排序；�
 - 存储 `NUMERIC(9,6)` 经纬度 + geohash 前缀（6~7 位）；
 - 大厅查询用 geohash 邻域前缀集合（`= ANY($prefixes)`）走索引，再对候选集做 Haversine 精算与距离排序；
 - MVP 不引入 PostGIS；若单城市任务量或轨迹查询成为瓶颈，三期评估 `geography(Point,4326)` + GiST（需 DATABASE_SPEC 批准扩展）；
+- 专业轨不使用 geohash：区域维度是行政区代码（`service_region_code` 与 worker `service_area_codes` 做精确匹配/前缀匹配到市级），地址服务等含实体地址的品类，其街道地址只是办理材料字段，不进地理索引；
 - 位置心跳写库频率：MVP 单 worker 30s 一次；在线 worker 超过 1 万时迁移 Redis GEO，DB 只保留最后位置快照。
 
 ### 6.5 供给端口
@@ -690,6 +894,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 
 > 明确不做"派单子域直接调支付退款"。所有退款必须创建 `commerce_order_refund_request` 并走现有审核/执行链路；系统自动退款是否允许，取决于退款中心能否由系统审批（Q7）。
 
+**专业轨部分退款（v3）**：已有阶段确认的长周期订单取消时，按未确认阶段的权重计算可退金额（`refundable = amount_minor × Σ(未确认阶段 earning_weight_bp)/10000 − 已结算 tranche`，下取整到分），以该金额创建退款请求（`commerce_order_refund_request.amount` 本即退款金额列，结构支持部分退款；"仅已支付订单可发起、金额不得超过已支付"等校验在 Phase 0 核实 service 层口径）。已确认未结算的 tranche 同步 `reversed`；已结算 tranche 不可冲回，走售后仲裁负向流水。接单前（无任何阶段确认）与即时轨同规则全额退。
+
 ### 7.3 收益与提现
 
 | 状态 | 触发 | 说明 |
@@ -701,6 +907,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | `reversed` | 退款/仲裁冲正 | 负向流水（`Reversal` operation，幂等键关联原入账） |
 
 **入账路径（v2 写实）**：争议期结束的 scheduler 结算任务对每条 `available` earning 发起 `AccountValueLedgerCommand{ operation: Credit, asset: Cash, owner_user_id: worker.user_id, amount: net_amount_minor, business_type: "dispatch_earning", resource_id: earning_id, idempotency_key: "dispatch-earning:{earning_id}" }`，成功后回写 earning `settled` 与 `account_entry_id`；失败保持 `available` 下一 tick 重试（幂等保证不重复入账）。对象是服务者**自己的现金账户**，与下单人无关。入账后服务者走既有 `cash_withdrawal`（`/app/v3/api/...` 提现申请 → backend 审核 → account hold）。
+
+**专业轨分账（v3，Q14 二选一）**：(a) 按阶段 tranche（推荐）：建单时按模板权重预生成阶段 earning 行（`pending`）；阶段 `confirmed` → 该行转 `available`（争议窗按阶段配，默认终验前 3 天 / 终验后 7 天全局规则二选一进 policy），到期入账服务者现金账户。未确认阶段的 tranche 在取消时随部分退款一并冲销。(b) 终验一次结算：模板权重仍快照但 earning 只在 `completed` 后生成一行全额。表结构（`stage_id` 可空、权重列）两种共用，选型不改表。
 
 **关键约束**：仓库现有 `PaymentPayoutExecutorPort` 默认 fail-closed，`cash_withdrawal` 也没有真实打款执行器。因此 MVP 能做到"收益入账到账户 + 提现申请"，真实打款必须等支付能力提供 payout executor；方案不假设骑手能即时到账。UI 文案必须明确"到账时间以提现审核为准"，禁止承诺即时提现。
 
@@ -749,6 +957,15 @@ pub trait DispatchSupplyPort: Send + Sync {
 | PUT | `/app/v3/api/orders/dispatch_workers/me/location` | `dispatchWorkers.me.location.update` | 服务者 | 上报位置（限频） |
 | GET | `/app/v3/api/orders/dispatch_earnings` | `dispatchEarnings.list` | 服务者 | 收益明细 |
 | GET | `/app/v3/api/orders/dispatch_earnings/summary` | `dispatchEarnings.summary.retrieve` | 服务者 | 待结算/可提现/冻结 |
+| GET | `/app/v3/api/orders/dispatch_tasks/{taskId}/stages` | `dispatchTasks.stages.list` | 相关方 | 专业轨阶段实例列表（seq 序，含 dueAt 与状态） |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/stages/{stageId}/submit` | `dispatchTasks.stages.submit` | 服务者 | 提交阶段交付物（`deliverableNote`、`attachmentUrls`；必交材料未齐套 422） |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/stages/{stageId}/confirm` | `dispatchTasks.stages.confirm` | 下单人 | 确认阶段（触发 tranche available） |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/stages/{stageId}/reject` | `dispatchTasks.stages.reject` | 下单人 | 驳回返工（`reason` 必填） |
+| GET | `/app/v3/api/orders/dispatch_tasks/{taskId}/materials` | `dispatchTasks.materials.list` | 相关方 | 材料清单（按 stage 分组语义返回平表，前端分组） |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/materials/{materialId}/submit` | `dispatchTasks.materials.submit` | 相关方（按 source 限定提交方） | 提交/补正材料附件（`attachmentUrls`） |
+| POST | `/app/v3/api/orders/dispatch_tasks/{taskId}/materials/{materialId}/review` | `dispatchTasks.materials.review` | 审核方（与提交方对侧） | `action=accept/reject`，reject 必填 `reviewNote` |
+| GET | `/app/v3/api/orders/dispatch_workers/me/credentials` | `dispatchWorkers.credentials.list` | 服务者 | 我的证件与状态 |
+| POST | `/app/v3/api/orders/dispatch_workers/me/credentials` | `dispatchWorkers.credentials.create` | 服务者 | 提交证件（`201`，`pending` 待审） |
 
 字段裁剪：
 
@@ -772,6 +989,12 @@ pub trait DispatchSupplyPort: Send + Sync {
 | POST | `/backend/v3/api/orders/dispatch_workers/{workerId}/suspend` | `backend.dispatchWorkers.suspend` | 同上 |
 | GET | `/backend/v3/api/orders/dispatch_policies` | `backend.dispatchPolicies.list` | `commerce.dispatch.policies.read` |
 | PUT | `/backend/v3/api/orders/dispatch_policies/{policyId}` | `backend.dispatchPolicies.update` | `commerce.dispatch.policies.manage` |
+| GET | `/backend/v3/api/orders/dispatch_stage_templates` | `backend.dispatchStageTemplates.list` | `commerce.dispatch.templates.read` |
+| POST | `/backend/v3/api/orders/dispatch_stage_templates` | `backend.dispatchStageTemplates.create` | `commerce.dispatch.templates.manage`（含 items 一并创建，`201`） |
+| PUT | `/backend/v3/api/orders/dispatch_stage_templates/{templateId}` | `backend.dispatchStageTemplates.update` | 同上（仅 draft 可改；active 改版走新建版本 + activate） |
+| POST | `/backend/v3/api/orders/dispatch_stage_templates/{templateId}/activate` | `backend.dispatchStageTemplates.activate` | 同上（激活时置旧 active 为 retired，部分唯一索引兜底） |
+| POST | `/backend/v3/api/orders/dispatch_workers/{workerId}/credentials/{credentialId}/verify` | `backend.dispatchCredentials.verify` | `commerce.dispatch.workers.manage` |
+| POST | `/backend/v3/api/orders/dispatch_workers/{workerId}/credentials/{credentialId}/reject` | `backend.dispatchCredentials.reject` | 同上（`reason` 必填） |
 | GET | `/backend/v3/api/orders/dispatch_earnings` | `backend.dispatchEarnings.list` | `commerce.dispatch.earnings.read` |
 | POST | `/backend/v3/api/orders/dispatch_earnings/{earningId}/settle` | `backend.dispatchEarnings.settle` | `commerce.dispatch.earnings.manage` |
 | POST | `/backend/v3/api/orders/dispatch_earnings/{earningId}/freeze` | `backend.dispatchEarnings.freeze` | 同上 |
@@ -858,6 +1081,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | Flutter `apps/sdkwork-order-flutter-mobile` | 新增 `packages/sdkwork_order_flutter_mobile_dispatch` | 服务者大厅、任务详情、到达/交付、收益；Dart SDK/服务层按现有结构生成 |
 | PC `apps/sdkwork-order-pc` | 新增 `packages/sdkwork-order-pc-admin-dispatch` | 运营监控、人工指派/改派、服务者审核、策略配置 |
 | 小程序 `apps/sdkwork-order-mini-program` | 新增 `pages/dispatch/*` | 下单人状态页、验收；订阅消息提醒 |
+| H5/PC 企业端 | 新增 `packages/sdkwork-order-h5-professional`（或并入 order 包） | 专业进度时间线、材料中心（上传/补正轮次提示）、阶段交付确认、期限倒计时（服务端时间） |
+| Flutter/PC 专业端 | 新增 `packages/sdkwork_order_flutter_mobile_professional` | 资质证件维护与审核状态、材料审核台、阶段交付提交、逾期看板 |
 
 前端约束：
 
@@ -875,6 +1100,7 @@ pub trait DispatchSupplyPort: Send + Sync {
 | 身份 | 服务者必须 `active`；下单人必须是订单 owner；运营走 backend 权限 |
 | 权限 | `commerce.dispatch.tasks.read/manage/assign`、`commerce.dispatch.workers.read/manage`、`commerce.dispatch.policies.read/manage`、`commerce.dispatch.earnings.read/manage` |
 | PII | 接单前隐藏完整地址/电话；接单后按需展示；日志不打印手机号/坐标原文 |
+| 材料敏感件 | 身份证/执照等附件仅任务参与方+运营可读（URL 为不可猜测的外部存储地址时仍须服务端鉴权后返回，禁止拼裸 URL 下发）；下载记审计事件；保留期与删除策略由租户政策定（默认任务终态后 3 年，算法备案等含密钥材料品类可更短），实现为标记+离线清理作业，不在本期自动删 |
 | 位置 | 仅任务进行中采集；任务结束停止；保留期默认 90 天 |
 | 防刷 | 抢单限频、容量上限、拒单冷却、信用分、黑名单 |
 | 审计 | 每次状态迁移写事件；运营操作记录 actor、原因、before/after |
@@ -893,6 +1119,10 @@ pub trait DispatchSupplyPort: Send + Sync {
 - `dispatch_cancel_total{reason,actor}`
 - `dispatch_earning_frozen_total`
 - `dispatch_scheduler_lag_seconds`
+- `dispatch_stage_overdue_total{service_type}` / `dispatch_stage_due_soon_total`
+- `dispatch_material_rejected_total{task_profile}`
+- `dispatch_credential_expired_total` / `dispatch_credential_rejected_total`
+- `dispatch_stage_rework_total` / `dispatch_partial_refund_total`（专业轨按权重部分退款的次数与金额）
 
 **日志/tracing**：target `order.dispatch`，字段 `tenant_id`、`task_id`、`order_id`、`from_status`、`to_status`、`round_no`、`trace_id`。
 
@@ -912,9 +1142,9 @@ pub trait DispatchSupplyPort: Send + Sync {
 
 | 阶段 | 周期 | 交付 |
 | --- | --- | --- |
-| Phase 0 决策与 spike | 3~5 天 | 确认 Q1~Q5；验证 geohash 大厅查询、固定价 SKU 携带服务快照、退款自动审批可行性 |
-| Phase 1 MVP | 6~8 周 | 表/迁移、状态机、抢单+指派、大厅、任务流转、超时重派、接单前退款、运营后台、H5+Flutter 页面、SDK 重生成、测试 |
-| Phase 2 增强 | 4~6 周 | auto 派单与权重、推送、改派、服务商组织与成员、收益结算、取消计费规则、争议冻结 |
+| Phase 0 决策与 spike | 3~5 天 | 确认 Q2~Q5、Q13~Q15；验证 geohash 大厅查询、固定价 SKU 双轨快照字段、退款自动审批与部分退款口径、demand_claim 交接时点（Q13）、外部文件附件表面 |
+| Phase 1 MVP（双轨） | 8~11 周 | 0035/0036 迁移与表契约、双轨状态机、抢单+指派（即时）/策略邀约（专业）、阶段实例化与材料流转、资质审核、超时重派（即时）+期限提醒（专业）、接单前全退+专业部分退款、运营后台（含模板/资质）、双轨客户端页面、SDK 重生成、测试 |
+| Phase 2 增强 | 4~6 周 | auto 自动派单与权重、推送、改派、服务商组织与成员、收益结算、取消计费规则、争议冻结、工作日历期限 |
 | Phase 3 规模化 | 按需 | 距离计价/预授权、PostGIS、实时通道、多段履约、demand_claim 收敛、风控模型 |
 
 ### 12.2 代码落点
@@ -926,7 +1156,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | 仓储 | `crates/sdkwork-order-repository-sqlx/src/postgres_dispatch_task.rs`、`postgres_dispatch_offer.rs`、`postgres_dispatch_worker.rs`、`postgres_dispatch_policy.rs`、`postgres_dispatch_earning.rs` |
 | App 路由 | `crates/sdkwork-routes-order-app-api/src/dispatch_task_router.rs`、`dispatch_hall_router.rs`、`dispatch_worker_router.rs` |
 | Backend 路由 | `crates/sdkwork-routes-order-backend-api/src/backend_dispatch_router.rs` |
-| 调度 | `crates/sdkwork-order-service-host/src/dispatch_timeout.rs` |
+| 调度 | `crates/sdkwork-order-service-host/src/dispatch_timeout.rs`（即时重派/自动验收）、同文件或 `dispatch_deadline.rs`（专业阶段到期提醒、auto-confirm、证件过期翻转、tranche 结算） |
+| 专业子域 | 领域 `domain/dispatch/stage.rs`、`material.rs`、`credential.rs`；端口 `ports/dispatch_professional.rs`；仓储 `postgres_dispatch_stage.rs`、`postgres_dispatch_material.rs`、`postgres_dispatch_credential.rs`、`postgres_dispatch_template.rs`；路由 `dispatch_professional_router.rs`（app）+ 并入 backend 路由的模板/证件审核段 |
 | 支付接入 | `order_payment_settlement.rs`（`OrderSubjectKind::LocalService` 三处）、`payment_notify.rs`（`LocalServiceNotifyHandler` 捕获 store）、`sdkwork-order-service-host` 新增 composed registry 工厂并替换全部生产调用点（`compensation.rs`、integration-payment 补偿、gateway 装配、backend payment_confirmations 注入） |
 | 装配 | `crates/sdkwork-routes-order-app-api/src/routes.rs`、`crates/sdkwork-api-order-assembly/`、`http_route_manifest.rs` |
 | 迁移 | `database/migrations/postgres/0035_dispatch_tasks.up.sql` |
@@ -944,7 +1175,8 @@ pub trait DispatchSupplyPort: Send + Sync {
 | 支付 | webhook 重放、补偿 worker 补建任务、终态订单迟到支付 |
 | 退款 | 接单前取消全额退；退款失败可重试；收益冲正 |
 | 契约 | OpenAPI 路由挂载、manifest、信封、分页、int64、SDK 导入 |
-| 端到端 | 下单→支付→抢单→到达→交付→验收→收益；5 个边界场景 |
+| 专业轨 | 阶段顺序推进（跳阶段被拒）、必交材料未齐套 submit 被拒、证件过期匹配被拒、阶段 reject 返工闭环、权重合计≠10000 的模板建单被拒、部分退款金额按权重计算、逾期事件只告警不关单、demand_claim 记录型建单（Q13a 时）不生成阶段行 |
+| 端到端 | 即时：下单→支付→抢单→到达→交付→验收→收益；专业：下单→支付→邀约→接单→材料→逐阶段确认→终验→tranche 入账；5 个边界场景 |
 | 压测 | 大厅 1 万 QPS 查询；单任务 1000 并发抢单；scheduler 10 万积压 |
 
 ### 12.4 验收标准
@@ -978,12 +1210,16 @@ pub trait DispatchSupplyPort: Send + Sync {
 | 位置/电话泄露 | 隐私合规 | 接单前脱敏、最小化返回、保留期 |
 | payout 未就绪 | 服务者无法真实提现 | MVP 只做记账与可提现余额；上线前明确沟通 |
 | 大厅查询热点 | 高并发下 DB 压力 | geohash 索引 + 只查摘要字段 + 分页；规模化迁 Redis GEO |
+| 资质造假/过期续用 | 无证办理法律服务、过期证件接单 | 接单事务内复核 verified+未过期；证件图片审核留痕；办理中过期只告警不中断（在办权益优先），新单硬拦截 |
+| 政府周期不可控被误读为平台违约 | 商标审查/注册核准超期引发客诉与自动退款误判 | 期限只是内部 SLA 文案；逾期不自动关单/退款；合同与 UI 明示"结果以主管部门为准"；按阶段事实沟通 |
+| 模板无人维护导致裸单 | 新品类上线无 active 模板 | 建单 fail-closed 转运营工单 + 告警；品类上线清单含模板激活检查（§3.5 不变量 9） |
+| demand_claim 交接时点未定（Q13） | 阶段双写（claim 与 task 各一套交付） | Q13 定案前 demand_claim 不建阶段行；选 (a) 则 task 仅记录型，选 (b) 同步改 claim 规格并回归其测试 |
 
 ## 14. 待你审核拍板的问题
 
 | 编号 | 问题 | 选项 | 推荐 |
 | --- | --- | --- | --- |
-| Q1 | 业务形态是什么？ | A 同城跑腿/即时配送；B 上门服务（维修/安装/保洁）；C 网约车 | A+B 先做，C 单独立项（计价/合规差异大） |
+| Q1 | 业务形态是什么？ | A 同城跑腿/即时配送；B 上门服务；C 企业专业服务；D 网约车 | ~~已拍板（2026-12-10）~~：A+B+C 双轨同方案（即时轨+专业轨，§2.2.1）；D 单独立项 |
 | Q2 | 定价方式？ | A 固定价 SKU；B 距离/时长计价；C 服务者报价 | A（复用 checkout，最快落地）；B 二期 |
 | Q3 | 支付时点？ | A 先支付后派单；B 预授权后结算；C 服务后付 | A（与现有链路一致）；B/C 需支付改造 |
 | Q4 | 供给主体？ | A 个人服务者；B 服务商组织；C 两者 | A 先做，B 字段预留、二期开放 |
@@ -995,6 +1231,9 @@ pub trait DispatchSupplyPort: Send + Sync {
 | Q10 | `demand_claim` 是否收敛？ | A 保持两套；B 合并为 `mode='bid'` | 本期 A；B 单独立项，避免影响存量 |
 | Q11 | 预约单何时挂大厅？ | A 支付后立即挂（提前数天）；B 到窗前 `lead_seconds` 才发布（默认 30min） | 推荐 B（§2.6）：大厅堆满远期单会稀释即时单；A 需任务列表按预约时间过滤，改动面更大 |
 | Q12 | 下单人评价是否进 MVP？ | A 不做，评分仅运营维护；B 验收时可带 1~5 星 + 评语，回写 worker 评分 | 推荐 B 的最小版（仅星级）：成本低、无 UGC 审核压力；评语文本二期 |
+| Q13 | demand_claim 交接时点？ | A 验收后交接（记录型任务，§3.6a）；B award 时交接（task 接管阶段，改 claim 规格，§3.6b） | 推荐 A（改动最小、不动存量 claim 生命周期）；B 长期更干净但需 claim 规格与回归评审 |
+| Q14 | 专业收益结算方式？ | A 按阶段 tranche 结算；B 终验一次结算 | 推荐 A（与阶段确认绑定，服务者现金流与客户风险都更平滑）；表结构两者兼容 |
+| Q15 | 阶段模板谁维护？ | A 平台运营统一维护（全租户共用品类模板库）；B 租户自维护（模板带 tenant 维度） | 推荐 A 起步、表结构保留 tenant/org 维度可演进 B；法务地域差异大时 B 的需求会出现 |
 
 ## 附录 A：事件类型
 
@@ -1037,10 +1276,12 @@ pub trait DispatchSupplyPort: Send + Sync {
 | `commerce_demand_claim` 支付前投标 | 新增支付后 `commerce_dispatch_*`，两者 one-of |
 | `permission` 列表无派单域 | 新增 `commerce.dispatch.*` 权限 |
 | `expiration.rs` 只处理订单过期 | 新增同构 `dispatch_timeout.rs` |
-| 无位置/服务者表 | 新增 worker 注册表 + geohash |
+| 无位置/服务者表 | 新增 worker 注册表 + geohash（即时轨） |
+| 无专业资质/阶段/材料表 | 新增 credential、stage_template(+item)、task_stage、material（专业轨，0036） |
+| 订单以实物/虚拟两类履约 | 新增 `local_service`/`professional_service` 两 subject，库存/shipment 路径天然排除，`demand_claim` 交接按 Q13 接入 |
 | 无服务者收益 | 新增 earning 记账，提现复用现有入口 |
 | 前端只有订单中心/钱包 | 新增下单人派单页、服务者端、运营派单台 |
 
 ---
 
-**审核建议**：先确认 Q1~Q5（决定数据模型是否要改），再确认第 4 节表结构和第 8 节路由命名；这两块冻结后，Phase 1 的迁移、领域和契约可以并行开工。Q6~Q10 可以在 Phase 1 实施期间再定，不阻塞建表和抢单主链路。
+**审核建议**：Q1 已拍板双轨；先确认 Q2~Q5（定价/支付/供给/数据归属，决定数据模型是否要改）与 Q13~Q15（交接时点/分账/模板归属），再确认第 4 节表结构和第 8 节路由命名；这两块冻结后，Phase 1 的迁移、领域和契约可以并行开工。Q6~Q12 可以在 Phase 1 实施期间再定，不阻塞建表和双轨主链路；唯 Q13 未定前 `demand_claim` 交接建单逻辑不启动（§3.6），不影响两轨标品单。
