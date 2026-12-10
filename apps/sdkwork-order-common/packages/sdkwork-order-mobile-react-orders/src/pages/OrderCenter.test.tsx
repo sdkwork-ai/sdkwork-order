@@ -20,6 +20,7 @@ function buildOrder(overrides: Partial<Order> = {}): Order {
     totalAmount: "1000",
     currencyCode: "CNY",
     quantity: 1,
+    tags: [],
     createdAt: "2026-10-01T00:00:00Z",
     items: [
       {

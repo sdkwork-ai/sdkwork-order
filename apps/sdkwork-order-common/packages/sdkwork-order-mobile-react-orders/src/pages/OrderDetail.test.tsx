@@ -19,6 +19,7 @@ const detailOrder: Order = {
   totalAmount: "5000",
   currencyCode: "CNY",
   quantity: 1,
+  tags: [],
   createdAt: "2026-10-02T00:00:00Z",
   items: [
     {

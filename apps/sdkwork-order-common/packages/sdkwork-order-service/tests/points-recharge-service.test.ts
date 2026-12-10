@@ -64,6 +64,10 @@ function createAppService(overrides: {
         },
       },
       withdrawals: {} as SdkworkOrderAppService["withdrawals"],
+      orderDispatchEarnings: {} as SdkworkOrderAppService["orderDispatchEarnings"],
+      orderDispatchHall: {} as SdkworkOrderAppService["orderDispatchHall"],
+      orderDispatchTasks: {} as SdkworkOrderAppService["orderDispatchTasks"],
+      orderDispatchWorkers: {} as SdkworkOrderAppService["orderDispatchWorkers"],
     },
     create,
   };
