@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { sdkworkOrderPcRuntimeIdentity } from "@sdkwork/order-pc-core";
 import { SdkworkOrderAdminOrdersPage } from "@sdkwork/order-pc-admin-orders";
+import { SdkworkOrderAdminDispatchPage } from "@sdkwork/order-pc-admin-dispatch";
 import {
   SdkworkOrderAfterSalesPage,
   SdkworkOrderRefundsPage,
@@ -20,6 +21,9 @@ function resolveStandaloneSurface(): "app" | "backend-admin" {
 }
 
 export function resolveAdminScreen(pathname: string): string {
+  if (pathname.startsWith("/admin/dispatch")) {
+    return "dispatch";
+  }
   if (pathname.startsWith("/admin/trade/orders")) {
     return "trade-orders";
   }
@@ -100,6 +104,8 @@ export function OrderAppShell({
   const adminPage = useMemo(() => {
     const screen = resolveAdminScreen(window.location.pathname);
     switch (screen) {
+      case "dispatch":
+        return <SdkworkOrderAdminDispatchPage />;
       case "trade-orders":
         return <SdkworkOrderAdminOrdersPage capabilities={{ canManageOrders: true }} />;
       case "trade-after-sales":
@@ -144,6 +150,7 @@ export function OrderAppShell({
             <a href="/admin/trade/shipments">发货管理</a>
             <a href="/admin/trade/refunds">退款单</a>
             <a href="/admin/trade/withdrawals">提现单</a>
+            <a href="/admin/dispatch">派单运营台</a>
           </nav>
         </header>
         <section className="order-shell-body" role="main">

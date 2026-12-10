@@ -388,6 +388,9 @@ importers:
       '@sdkwork/appbase-pc-react':
         specifier: workspace:*
         version: link:../../../../../sdkwork-appbase/packages/pc-react/foundation/sdkwork-appbase-pc-react
+      '@sdkwork/auth-runtime-pc-react':
+        specifier: workspace:*
+        version: link:../sdkwork-auth-runtime-pc-react
       '@sdkwork/i18n-pc-react':
         specifier: workspace:*
         version: link:../../../../../sdkwork-appbase/packages/pc-react/foundation/sdkwork-i18n-pc-react
@@ -467,6 +470,9 @@ importers:
       '@sdkwork/iam-runtime':
         specifier: workspace:*
         version: link:../../../sdkwork-iam-common/packages/sdkwork-iam-runtime
+      '@sdkwork/iam-sdk-ports':
+        specifier: workspace:*
+        version: link:../../../sdkwork-iam-common/packages/sdkwork-iam-sdk-ports
       '@sdkwork/sdk-common':
         specifier: workspace:*
         version: link:../../../../../sdkwork-sdk-commons/sdkwork-sdk-common-typescript
@@ -502,6 +508,9 @@ importers:
         specifier: '>=18.2.0 <20.0.0'
         version: 19.2.4(react@19.2.4)
     devDependencies:
+      '@sdkwork/iam-sdk-ports':
+        specifier: workspace:*
+        version: link:../../../sdkwork-iam-common/packages/sdkwork-iam-sdk-ports
       '@types/react':
         specifier: ^19.3.0
         version: 19.3.0
@@ -1102,6 +1111,43 @@ importers:
         specifier: workspace:*
         version: link:../../../sdkwork-order-common/packages/sdkwork-order-service
 
+  apps/sdkwork-order-pc/packages/sdkwork-order-pc-admin-dispatch:
+    dependencies:
+      '@sdkwork/order-backend-sdk':
+        specifier: workspace:*
+        version: link:../../../../sdks/sdkwork-order-backend-sdk/sdkwork-order-backend-sdk-typescript
+      '@sdkwork/order-pc-admin-core':
+        specifier: workspace:*
+        version: link:../sdkwork-order-pc-admin-core
+      '@sdkwork/order-pc-core':
+        specifier: workspace:*
+        version: link:../sdkwork-order-pc-core
+      '@sdkwork/order-service':
+        specifier: workspace:*
+        version: link:../../../sdkwork-order-common/packages/sdkwork-order-service
+      '@sdkwork/utils':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-utils/packages/sdkwork-utils-typescript
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.49.0(@types/react@19.2.14)(react@19.3.0)
+    devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.2.3(@types/react@19.2.14)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.0(react@19.3.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   apps/sdkwork-order-pc/packages/sdkwork-order-pc-admin-orders:
     dependencies:
       '@sdkwork/order-pc-admin-core':
@@ -1304,6 +1350,9 @@ importers:
 
   apps/sdkwork-order-pc/packages/sdkwork-order-pc-shell:
     dependencies:
+      '@sdkwork/order-pc-admin-dispatch':
+        specifier: workspace:*
+        version: link:../sdkwork-order-pc-admin-dispatch
       '@sdkwork/order-pc-admin-orders':
         specifier: workspace:*
         version: link:../sdkwork-order-pc-admin-orders
