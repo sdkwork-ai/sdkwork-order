@@ -57,6 +57,14 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
   const [templateForm, setTemplateForm] = useState({ serviceType: "", lines: "" });
   const [claimId, setClaimId] = useState("");
   const [handoffNotice, setHandoffNotice] = useState("");
+  const [policyForm, setPolicyForm] = useState({
+    serviceType: "",
+    profile: "instant",
+    defaultMode: "grab",
+    maxRounds: "3",
+    offerTtlSeconds: "300",
+    commissionRateBp: "1000",
+  });
 
   const reportError = useCallback((cause: unknown) => {
     setError(cause instanceof Error ? cause.message : "派单操作失败，请稍后重试。");
@@ -494,7 +502,90 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
             ))}
           </tbody>
         </table>
-        <p>策略通过后端 API（dispatch_policies）按品类维护；本页只读展示，变更走配置流程。</p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(() =>
+              resolvedService.upsertPolicy(
+                {
+                  organizationId: "0",
+                  serviceType: policyForm.serviceType.trim(),
+                  profile: policyForm.profile as "instant" | "professional",
+                  defaultMode: policyForm.defaultMode as "assign" | "grab" | "auto",
+                  maxRounds: Number(policyForm.maxRounds) || undefined,
+                  offerTtlSeconds: Number(policyForm.offerTtlSeconds) || undefined,
+                  commissionRateBp: Number(policyForm.commissionRateBp) || undefined,
+                },
+                uuid(),
+              ),
+            );
+          }}
+          aria-label="新建或更新派单策略"
+        >
+          <h3>新建 / 更新策略（按品类+轨道 upsert）</h3>
+          <label>
+            品类{" "}
+            <input
+              aria-label="策略品类"
+              value={policyForm.serviceType}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, serviceType: event.target.value }))}
+              placeholder="如 errand / trademark"
+            />
+          </label>{" "}
+          <label>
+            轨道{" "}
+            <select
+              aria-label="策略轨道"
+              value={policyForm.profile}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, profile: event.target.value }))}
+            >
+              <option value="instant">即时任务</option>
+              <option value="professional">企业专业服务</option>
+            </select>
+          </label>{" "}
+          <label>
+            默认模式{" "}
+            <select
+              aria-label="策略默认模式"
+              value={policyForm.defaultMode}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, defaultMode: event.target.value }))}
+            >
+              <option value="grab">抢单</option>
+              <option value="assign">指派</option>
+              <option value="auto">自动</option>
+            </select>
+          </label>{" "}
+          <label>
+            轮次{" "}
+            <input
+              aria-label="最大轮次"
+              value={policyForm.maxRounds}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, maxRounds: event.target.value }))}
+              size={4}
+            />
+          </label>{" "}
+          <label>
+            TTL秒{" "}
+            <input
+              aria-label="邀约TTL秒"
+              value={policyForm.offerTtlSeconds}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, offerTtlSeconds: event.target.value }))}
+              size={5}
+            />
+          </label>{" "}
+          <label>
+            佣金基点{" "}
+            <input
+              aria-label="佣金基点"
+              value={policyForm.commissionRateBp}
+              onChange={(event) => setPolicyForm((prev) => ({ ...prev, commissionRateBp: event.target.value }))}
+              size={6}
+            />
+          </label>{" "}
+          <button type="submit" disabled={busy || !policyForm.serviceType.trim()}>
+            保存策略
+          </button>
+        </form>
       </section>
 
       <section aria-labelledby="dispatch-earnings-title">

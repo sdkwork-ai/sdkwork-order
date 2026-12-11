@@ -146,7 +146,8 @@ apply/retrieve/update/online/offline/location, `me/credentials`
 list/create, `dispatch_earnings` list/summary.
 
 Backend (`/backend/v3/api/orders/...`): `dispatch_tasks` list/retrieve/
-create-for-order/assign/reassign/reopen/cancel, `dispatch_workers`
+create-for-order/assign/reassign/reopen/cancel, `dispatch_claim_handoffs`
+create (demand-claim → order handoff, idempotent by claim), `dispatch_workers`
 list/approve/suspend, `dispatch_workers/credentials` review queue +
 verify/reject, `dispatch_policies` list/create/update,
 `dispatch_stage_templates` list/create/update/activate,
