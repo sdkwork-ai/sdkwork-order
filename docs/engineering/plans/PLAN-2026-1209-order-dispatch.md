@@ -1364,3 +1364,13 @@ pub trait DispatchSupplyPort: Send + Sync {
 - `cargo fmt --check` 全仓干净：派单相关 13 个文件已按 rustfmt 格式化并回归测试（派单 PG 15/15、挂载测试、结算测试全过）。
 - `db:drift:check` 在本机连错 live 库（无任何 order 表），契约侧 11 张派单表齐备，属环境问题非代码漂移；限流为平台框架默认策略（全仓 manifest 无 tier 声明，与既有路由一致），抢单端点另有鉴权+资格+容量门禁。
 - 运维 runbook 补调度环境变量表（开关/间隔/批大小/租户范围/节假日）。
+
+**商业化回归第五轮（完整性补齐）**：
+
+- Flutter 服务者端补位置共享（手动经纬度输入 + 校验，上报后大厅按距离排序；未接定位插件，文档注明）——此前 Flutter 服务者无法共享位置，auto 新鲜度与距离排序对其恒失效。
+- PC 运营台补需求认领交接操作区（claimId 输入 → 幂等建单 → 结果提示）与派单策略 upsert 表单（此前策略只读、交接仅有后端端点无界面）。
+- 小程序服务者端补资质证件列表与提交（专业轨服务者在该端此前无法提交证件、永远过不了资格门禁）。
+- 四端补收益明细列表（PC/H5/Flutter/小程序；Flutter core 新增 `DispatchEarning` model 与 `listEarnings`）。
+- 测试基础设施：100 并发抢单已单次验证单赢家，但与全套并行时共享库死锁，故套件保留 20 并发并在注释留证；引导 DDL 增加 40P01/55P03 死锁重试，派单套件三连跑 15/15。
+- 装配复核：standalone gateway 与全部 assembly 入口均启动 runtime workers（含调度器单例守卫）；支付回调四入口均使用 composed registry（默认 registry 的无参包装无生产调用方）。
+- `docs/INDEX.yaml` 补派单规格/运维手册/计划索引。
