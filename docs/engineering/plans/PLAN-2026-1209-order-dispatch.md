@@ -1381,3 +1381,9 @@ pub trait DispatchSupplyPort: Send + Sync {
 - 0037 down/up 往返已在真实 PG 验证（基线之上 down 两列消失、再 up 恢复）；临时验证集群与测试文件已清理。
 - 100 并发抢单单赢家已单独验证；套件内保留 20 并发（共享库并行死锁教训见第五轮），引导 DDL 死锁重试后三连跑全过。
 - 限流由平台框架默认策略承担（全仓 manifest 无 tier 声明），抢单端点另有鉴权+资格+容量门禁；调度多实例靠守卫更新与唯一索引幂等（非 SKIP LOCKED 设计的等价实现），tick 失败下 tick 重试。
+
+**商业化回归第七轮（全链复验与文档完备）**：
+
+- 最近全部改动后完整 `pnpm verify` 再次退出码 0（typecheck、vitest 290/290、cargo workspace、app-composition、governance、cors 均在真实 PG 下执行）；`test:node`、`db:validate`、fmt 复跑全过。
+- 补 ADR-20261212（双轨派单七项决策、备选方案与验证方式）并在 TECH_ARCHITECTURE §7.1 链接；修正该节 registry 接线描述为四入口。
+- clippy 复查：派单文件仅风格类警告（参数过多等既有风格，非阻断）；7 处 `unimplemented` 均在既有 cancel 测试替身；调度 pass 非 PG 池由 panic 改为错误返回（循环记录并下 tick 重试），host 测试 15/15。
