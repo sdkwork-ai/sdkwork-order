@@ -20,8 +20,15 @@ entries:
     topic: payment-callback-notification-standard
   - path: docs/guides/operations/PRODUCTION.md
     topic: production-operations
+  - path: specs/DISPATCH_SPEC.md
+    topic: order-dispatch
+  - path: docs/runbooks/dispatch.md
+    topic: dispatch-operations
+  - path: docs/engineering/plans/PLAN-2026-1209-order-dispatch.md
+    topic: order-dispatch-plan
 domains:
   - commerce
   - checkout
   - payment
   - notifications
+  - dispatch

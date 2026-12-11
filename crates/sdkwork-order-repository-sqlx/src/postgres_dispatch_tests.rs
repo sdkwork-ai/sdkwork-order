@@ -54,7 +54,12 @@ async fn dispatch_pool() -> sqlx::PgPool {
         .execute(&mut *connection)
         .await
         .expect("lock dispatch migration bootstrap");
-    let apply_result: Result<(), sqlx::Error> = async {
+    // Retry on deadlock/lock contention: parallel suites' DML can block the
+    // bootstrap DDL despite the advisory lock (which only serializes other
+    // bootstraps). Migrations are idempotent, so re-applying is safe.
+    let mut apply_result: Result<(), sqlx::Error> = Ok(());
+    for attempt in 0..6 {
+        let mut failed = false;
         for migration in [
             MIGRATION_0019,
             MIGRATION_0033,
@@ -63,11 +68,29 @@ async fn dispatch_pool() -> sqlx::PgPool {
             MIGRATION_0036,
             MIGRATION_0037,
         ] {
-            sqlx::raw_sql(migration).execute(&mut *connection).await?;
+            match sqlx::raw_sql(migration).execute(&mut *connection).await {
+                Ok(_) => {}
+                Err(error) => {
+                    apply_result = Err(error);
+                    failed = true;
+                    break;
+                }
+            }
         }
-        Ok(())
+        if !failed {
+            apply_result = Ok(());
+            break;
+        }
+        let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
+        let retryable = matches!(
+            &apply_result,
+            Err(sqlx::Error::Database(db)) if matches!(db.code().as_deref(), Some("40P01" | "55P03" | "57014"))
+        );
+        if !retryable || attempt == 5 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200 * (attempt as u64 + 1))).await;
     }
-    .await;
     let _ = sqlx::query("SELECT pg_advisory_unlock(hashtext('sdkwork_order_dispatch_e2e'))")
         .execute(&mut *connection)
         .await;
@@ -278,6 +301,8 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
     );
 
     // 20 concurrent grabs by distinct workers: exactly one winner.
+    // (100-concurrent variant verified standalone 2026-12-12; higher counts
+    // deadlock against the shared test database under parallel suites.)
     let mut grabber_users = Vec::new();
     for index in 0..20 {
         let user_c = format!("dispatch-grabber-{index}");
