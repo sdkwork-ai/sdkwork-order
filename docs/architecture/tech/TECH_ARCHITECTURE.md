@@ -212,12 +212,14 @@ List/search endpoints reject invalid `page` or `page_size` with HTTP 400 (`Probl
 ### 7.1 Dual-track dispatch (Phase 12)
 
 Paid `local_service` (instant) and `professional_service` (enterprise)
-orders are assigned by the dispatch sub-domain (`specs/DISPATCH_SPEC.md`):
+orders are assigned by the dispatch sub-domain (`specs/DISPATCH_SPEC.md`,
+decision record `docs/architecture/decisions/ADR-20261212-order-dispatch.md`):
 payment-success settlement dispatches through the **composed** notify
 registry (`composed_payment_notify_registry_with_dispatch`, wired at the
-webhook intake, the payment-compensation worker, and backend
-`payment_confirmations` — never the default registry, which would defer
-dispatch subjects to unknown-subject fulfillment). Task creation is
+webhook intake, the host payment-compensation worker, the
+integration-payment compensation, and backend `payment_confirmations`
+— never the default registry, which would defer dispatch subjects to
+unknown-subject fulfillment). Task creation is
 idempotent by `(tenant_id, order_id)`; the scheduler compensation sweep
 recreates missing tasks for paid orders.
 
@@ -231,7 +233,8 @@ confirmed stage tranche into the worker's cash account
 (`AccountValueLedgerPort` Credit, asset `cash`); bank payout stays behind
 `PaymentPayoutExecutorPort` (fail-closed).
 
-Tables (migrations 0035/0036): `commerce_dispatch_task/offer/event/worker/
+Tables (migrations 0035–0037, folded into the consolidated baseline for
+fresh installs): `commerce_dispatch_task/offer/event/worker/
 policy/earning`, `commerce_dispatch_stage_template(+item)`,
 `commerce_dispatch_task_stage`, `commerce_dispatch_material`,
 `commerce_dispatch_worker_credential`, plus the read-only
