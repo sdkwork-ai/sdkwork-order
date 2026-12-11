@@ -1,7 +1,9 @@
 import type {
   BackendDispatchAssignCommand,
   BackendDispatchCancelCommand,
+  BackendDispatchClaimHandoffCommand,
   BackendDispatchRejectCommand,
+  DispatchClaimHandoff,
   DispatchCredential,
   DispatchEarning,
   DispatchPolicy,
@@ -43,6 +45,7 @@ export interface DispatchAdminService {
   reopenTask(taskId: string, idempotencyKey: string): Promise<DispatchTask>;
   cancelTask(taskId: string, reason: string | undefined, idempotencyKey: string): Promise<DispatchTask>;
   createTaskForOrder(orderId: string, idempotencyKey: string): Promise<DispatchTask>;
+  createClaimHandoff(claimId: string, idempotencyKey: string): Promise<DispatchClaimHandoff>;
   listWorkers(query: { page?: number; pageSize?: number; status?: string }): Promise<DispatchAdminPageResult<DispatchWorker>>;
   approveWorker(workerId: string, idempotencyKey: string): Promise<DispatchWorker>;
   suspendWorker(workerId: string, idempotencyKey: string): Promise<DispatchWorker>;
@@ -128,6 +131,14 @@ export function createDispatchAdminService(
         createSdkworkIdempotencyParams(idempotencyKey),
       );
       return unwrapSdkworkOrderResource<DispatchTask>(raw);
+    },
+    async createClaimHandoff(claimId, idempotencyKey) {
+      const body: BackendDispatchClaimHandoffCommand = { claimId };
+      const raw = await client.orderDispatchTasks.backend.dispatchTasks.claimHandoffs.create(
+        body,
+        createSdkworkIdempotencyParams(idempotencyKey),
+      );
+      return unwrapSdkworkOrderResource<DispatchClaimHandoff>(raw);
     },
     async listWorkers(query) {
       const page = query.page ?? 1;

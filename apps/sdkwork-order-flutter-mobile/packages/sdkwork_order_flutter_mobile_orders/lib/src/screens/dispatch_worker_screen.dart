@@ -5,8 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:sdkwork_order_flutter_mobile_core/sdkwork_order_flutter_mobile_core.dart';
 
 /// 服务者工作台：注册/上线、资质提交、抢单大厅、履约里程碑、专业阶段提交
-/// 与材料审核、收益概览。位置通过系统定位能力上报（无定位插件时仅走
-/// 无位置模式，服务端按区域/品类继续派单）。
+/// 与材料审核、收益概览。位置经纬度手动输入上报（本应用未接入定位
+/// 插件）；未共享位置时仅走无位置模式，服务端按区域/品类继续派单，
+/// 大厅不展示距离排序。
 class DispatchWorkerScreen extends StatefulWidget {
   const DispatchWorkerScreen({super.key, required this.dispatchService});
 
@@ -35,6 +36,9 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   final TextEditingController _credNo = TextEditingController();
   final TextEditingController _credAuthority = TextEditingController();
   final TextEditingController _credUrl = TextEditingController();
+  final TextEditingController _latInput = TextEditingController();
+  final TextEditingController _lngInput = TextEditingController();
+  ({double lat, double lng})? _coords;
   final Map<String, TextEditingController> _stageNotes =
       <String, TextEditingController>{};
   String? _failure;
@@ -57,6 +61,8 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
     _credNo.dispose();
     _credAuthority.dispose();
     _credUrl.dispose();
+    _latInput.dispose();
+    _lngInput.dispose();
     for (final controller in _stageNotes.values) {
       controller.dispose();
     }
@@ -70,7 +76,11 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
     });
     try {
       final worker = await widget.dispatchService.myWorker();
-      final hall = await widget.dispatchService.listHall(pageSize: 50);
+      final hall = await widget.dispatchService.listHall(
+        pageSize: 50,
+        lat: _coords?.lat,
+        lng: _coords?.lng,
+      );
       final tasks = await widget.dispatchService.listMyTasks(role: 'worker');
       List<DispatchCredential> credentials = const <DispatchCredential>[];
       DispatchEarningSummary? summary;
@@ -189,7 +199,11 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
 
   Future<void> _refreshHall() async {
     try {
-      final hall = await widget.dispatchService.listHall(pageSize: 50);
+      final hall = await widget.dispatchService.listHall(
+        pageSize: 50,
+        lat: _coords?.lat,
+        lng: _coords?.lng,
+      );
       if (mounted) {
         setState(() => _hall = hall);
       }
@@ -301,6 +315,48 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
                   child: const Text('下线'),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _latInput,
+                    keyboardType: TextInputType.numberWithOptions(decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: '纬度（如 31.2304）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _lngInput,
+                    keyboardType: TextInputType.numberWithOptions(decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: '经度（如 121.4737）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final lat = double.tryParse(_latInput.text.trim());
+                      final lng = double.tryParse(_lngInput.text.trim());
+                      if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) {
+                        setState(() => _failure = '请输入有效的经纬度坐标');
+                        return;
+                      }
+                      setState(() => _coords = (lat: lat, lng: lng));
+                      _act(() => widget.dispatchService.updateLocation(lat: lat, lng: lng));
+                    },
+              child: const Text('共享位置'),
             ),
             const SizedBox(height: 16),
             const Text('专业资质证件', style: TextStyle(fontWeight: FontWeight.bold)),

@@ -55,6 +55,8 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
   const [assignInputs, setAssignInputs] = useState<Record<string, string>>({});
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [templateForm, setTemplateForm] = useState({ serviceType: "", lines: "" });
+  const [claimId, setClaimId] = useState("");
+  const [handoffNotice, setHandoffNotice] = useState("");
 
   const reportError = useCallback((cause: unknown) => {
     setError(cause instanceof Error ? cause.message : "派单操作失败，请稍后重试。");
@@ -163,6 +165,39 @@ export function SdkworkOrderAdminDispatchPage({ service }: SdkworkOrderAdminDisp
         </p>
       ) : null}
       {loading ? <p aria-live="polite">加载中…</p> : null}
+
+      <section aria-labelledby="dispatch-claim-handoff-title">
+        <h2 id="dispatch-claim-handoff-title">需求认领交接</h2>
+        <p>为已授予的需求认领创建交接订单（幂等：重复提交返回既有订单）。订单付款成功后自动生成记录型派单任务。</p>
+        <label>
+          认领 ID{" "}
+          <input
+            aria-label="认领 ID"
+            value={claimId}
+            onChange={(event) => setClaimId(event.target.value)}
+            placeholder="demand claim id"
+          />
+        </label>{" "}
+        <button
+          type="button"
+          disabled={busy || !claimId.trim()}
+          onClick={() =>
+            void act(async () => {
+              const handoff = await resolvedService.createClaimHandoff(claimId.trim(), uuid());
+              setHandoffNotice(
+                `交接订单 ${handoff.orderNo}（${handoff.status}）${handoff.reused ? "，既有订单复用" : "，已创建"}`,
+              );
+            })
+          }
+        >
+          创建交接订单
+        </button>
+        {handoffNotice ? (
+          <p role="status" className="dispatch-admin-notice">
+            {handoffNotice}
+          </p>
+        ) : null}
+      </section>
 
       <section aria-labelledby="dispatch-tasks-title">
         <h2 id="dispatch-tasks-title">派单任务</h2>
