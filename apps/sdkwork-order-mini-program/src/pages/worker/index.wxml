@@ -19,6 +19,23 @@
     </block>
   </view>
 
+  <view class="mp-card" wx:if="{{worker}}">
+    <view class="mp-card-title">专业资质证件</view>
+    <view wx:if="{{credentials.length === 0}}" class="mp-muted">暂未提交证件；接专业轨任务所需证件类型请向运营确认</view>
+    <view wx:for="{{credentials}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>{{item.credentialType}} · {{item.certNo}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <view class="mp-muted" wx:if="{{item.rejectReason}}">驳回原因：{{item.rejectReason}}</view>
+    </view>
+    <input class="worker-input" placeholder="证件类型（如 trademark_agent）" value="{{credType}}" bindinput="onCredTypeInput" />
+    <input class="worker-input" placeholder="证件编号" value="{{credNo}}" bindinput="onCredNoInput" />
+    <input class="worker-input" placeholder="发证机关" value="{{credAuthority}}" bindinput="onCredAuthorityInput" />
+    <input class="worker-input" placeholder="证件附件链接 https://…" value="{{credUrl}}" bindinput="onCredUrlInput" />
+    <button class="mp-btn mp-btn-primary dispatch-inline-btn" disabled="{{busy}}" bindtap="submitCredential">提交证件（待审核）</button>
+  </view>
+
   <view class="mp-card" wx:if="{{offers.length > 0}}">
     <view class="mp-card-title">我的邀约</view>
     <view class="worker-offer" wx:for="{{offers}}" wx:key="id">

@@ -256,6 +256,43 @@ async function updateLocation(lat, lng) {
   return mapWorker(item);
 }
 
+function mapCredential(record) {
+  const source = record && typeof record === "object" ? record : {};
+  return {
+    id: String(source.id ?? ""),
+    credentialType: String(source.credentialType ?? ""),
+    certNo: String(source.certNo ?? ""),
+    issuingAuthority: String(source.issuingAuthority ?? ""),
+    status: String(source.status ?? "pending"),
+    expiresAt: String(source.expiresAt ?? ""),
+    rejectReason: String(source.rejectReason ?? ""),
+  };
+}
+
+async function listCredentials() {
+  const page = unwrapList(
+    await request({ path: "/orders/dispatch_workers/me/credentials" }),
+  );
+  return page.items.map(mapCredential);
+}
+
+async function createCredential(input) {
+  const item = unwrapResource(
+    await request({
+      path: "/orders/dispatch_workers/me/credentials",
+      method: "POST",
+      body: {
+        credentialType: input.credentialType,
+        certNo: input.certNo,
+        issuingAuthority: input.issuingAuthority || undefined,
+        attachmentUrls: input.attachmentUrls || [],
+      },
+      headers: { "Idempotency-Key": uuid() },
+    }),
+  );
+  return mapCredential(item);
+}
+
 async function earningSummary() {
   const item = unwrapResource(
     await request({ path: "/orders/dispatch_earnings/summary" }),
@@ -333,5 +370,7 @@ module.exports = {
   applyWorker,
   setWorkerOnline,
   updateLocation,
+  listCredentials,
+  createCredential,
   earningSummary,
 };

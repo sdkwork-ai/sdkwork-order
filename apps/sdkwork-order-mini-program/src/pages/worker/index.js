@@ -18,6 +18,11 @@ Page({
     deliverUrl: "",
     stageNotes: {},
     coords: null,
+    credentials: [],
+    credType: "",
+    credNo: "",
+    credAuthority: "",
+    credUrl: "",
   },
 
   _heartbeatTimer: null,
@@ -40,16 +45,18 @@ Page({
     this.setData({ loading: true, error: "" });
     try {
       const worker = await dispatchService.myWorker().catch(() => null);
-      const [taskResult, offers, summary] = await Promise.all([
+      const [taskResult, offers, summary, credentials] = await Promise.all([
         dispatchService.listMyTasks({ role: "worker", page: 1, pageSize: 50 }).catch(() => ({ items: [] })),
         worker ? dispatchService.listMyOffers().catch(() => []) : Promise.resolve([]),
         worker ? dispatchService.earningSummary().catch(() => null) : Promise.resolve(null),
+        worker ? dispatchService.listCredentials().catch(() => []) : Promise.resolve([]),
       ]);
       this.setData({
         worker,
         tasks: taskResult.items,
         offers,
         earnings: summary,
+        credentials,
         loading: false,
         selectedId: this.data.selectedId || (taskResult.items[0] && taskResult.items[0].id) || "",
       });
@@ -105,6 +112,37 @@ Page({
 
   onDeliverUrlInput(event) {
     this.setData({ deliverUrl: event.detail.value });
+  },
+
+  onCredTypeInput(event) {
+    this.setData({ credType: event.detail.value });
+  },
+
+  onCredNoInput(event) {
+    this.setData({ credNo: event.detail.value });
+  },
+
+  onCredAuthorityInput(event) {
+    this.setData({ credAuthority: event.detail.value });
+  },
+
+  onCredUrlInput(event) {
+    this.setData({ credUrl: event.detail.value });
+  },
+
+  submitCredential() {
+    if (!this.data.credType.trim() || !this.data.credNo.trim()) {
+      this.setData({ error: "请填写证件类型与证件编号" });
+      return;
+    }
+    this.runAction(() =>
+      dispatchService.createCredential({
+        credentialType: this.data.credType.trim(),
+        certNo: this.data.credNo.trim(),
+        issuingAuthority: this.data.credAuthority.trim() || undefined,
+        attachmentUrls: this.data.credUrl ? [this.data.credUrl] : [],
+      }),
+    );
   },
 
   onStageNoteInput(event) {
