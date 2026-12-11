@@ -1374,3 +1374,10 @@ pub trait DispatchSupplyPort: Send + Sync {
 - 测试基础设施：100 并发抢单已单次验证单赢家，但与全套并行时共享库死锁，故套件保留 20 并发并在注释留证；引导 DDL 增加 40P01/55P03 死锁重试，派单套件三连跑 15/15。
 - 装配复核：standalone gateway 与全部 assembly 入口均启动 runtime workers（含调度器单例守卫）；支付回调四入口均使用 composed registry（默认 registry 的无参包装无生产调用方）。
 - `docs/INDEX.yaml` 补派单规格/运维手册/计划索引。
+
+**商业化回归第六轮（隔离与可逆性复核）**：
+
+- 端点隔离复核：app 路由全部以服务端解析的 subject 租户/用户作用域执行，阶段/材料列表在仓储层 `require_participant`，收益/邀约/证件均为本人作用域；生产 `gateway_mount` 与测试组合均挂载派单路由（挂载测试以真实 PG 通过）。
+- 0037 down/up 往返已在真实 PG 验证（基线之上 down 两列消失、再 up 恢复）；临时验证集群与测试文件已清理。
+- 100 并发抢单单赢家已单独验证；套件内保留 20 并发（共享库并行死锁教训见第五轮），引导 DDL 死锁重试后三连跑全过。
+- 限流由平台框架默认策略承担（全仓 manifest 无 tier 声明），抢单端点另有鉴权+资格+容量门禁；调度多实例靠守卫更新与唯一索引幂等（非 SKIP LOCKED 设计的等价实现），tick 失败下 tick 重试。
