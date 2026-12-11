@@ -3527,3 +3527,791 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_idempotency
     WHERE idempotency_key IS NOT NULL;
 
 COMMIT;
+
+-- folded migration: migrations/postgres/0033_order_late_payment_disposition.up.sql
+-- sdkwork:migration
+-- id: 0033_order_late_payment_disposition
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Give a late payment a durable owner.
+--   A payment can be confirmed after its order already reached a negative
+--   terminal state (cancelled / closed / expired). Today the order keeps its
+--   terminal status, fulfillment is suppressed, and one audit event is written
+--   as `payment_succeeded_after_terminal`. Nothing then owns the collected
+--   money: the compensation claim selects candidates by
+--   `order.payment_status <> 'success'`, which that order has just stopped
+--   satisfying, so no worker can ever pick it up again. The funds sit outside
+--   any reconciliation loop until a human notices.
+--   This table is the durable disposition queue for exactly those orders. A
+--   row is inserted in the same transaction that confirms the late payment, so
+--   the queue can never disagree with the order state. A claimer leases a row
+--   with `FOR UPDATE SKIP LOCKED`, a worker resolves it (`refund_required` or
+--   `fulfillment_required`), and the row reaches a terminal `resolved` /
+--   `abandoned` state only with evidence recorded on the row.
+-- reversible: true
+-- rollback: forward-fix preferred. Restoring the pre-0033 behaviour means
+--   dropping commerce_order_late_payment, which touches no order or payment row
+--   (the table is a side ledger keyed by an order that still carries its own
+--   terminal status), but it reopens the silent gap in which late payments have
+--   no owner. Export the queue first:
+--     COPY (SELECT * FROM commerce_order_late_payment) TO '/dev/stdout' CSV HEADER;
+--   then DROP TABLE commerce_order_late_payment; only after operations accepts
+--   that late payments need no automated escalation again.
+-- transactional: true
+-- lock: CREATE TABLE and CREATE INDEX take no lock on commerce_order; the new
+--   table is empty at creation.
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- rewrite: none; new table only.
+-- write_impact: one extra INSERT in the payment-settlement transaction for the
+--   rare late-payment case only; normal settlement is unaffected.
+-- replication_impact: ordinary table DDL.
+-- backfill: none. Existing exposure is verified separately:
+--     SELECT COUNT(*) FROM commerce_order
+--     WHERE LOWER(COALESCE(status,'')) IN ('cancelled','canceled','closed','expired')
+--       AND LOWER(COALESCE(payment_status,'')) IN ('success','succeeded','paid');
+--   a non-zero result must be reconciled by hand before relying on the queue.
+-- observability: alert on any non-terminal row older than one hour, and on any
+--   growth of `commerce_order_event.event_type = 'payment_succeeded_after_terminal'`.
+-- cancellation: the migration is a single transaction; an interrupted run leaves
+--   no partial table.
+-- recovery: rerun this idempotent migration (all statements are guarded).
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS commerce_order_late_payment (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    out_trade_no TEXT,
+    payment_status TEXT NOT NULL,
+    -- Status the order held when the late payment arrived.
+    order_status TEXT NOT NULL,
+    -- Collected amount in integer minor units, together with its currency.
+    -- `settlement_amount_source` states where that pair came from, because the
+    -- presence of a value is a data fact, not a guess:
+    --   `order_total`    - the order's captured `order_total` breakdown, the
+    --                      amount the order was priced at;
+    --   `payment_attempt`- the succeeded payment attempt after database repair
+    --                      (see `recovery` below);
+    --   `unresolved`     - neither is available yet, so the disposition cannot
+    --                      name a disbursement amount and a worker must resolve
+    --                      it before acting. The row is still queued, never
+    --                      silently dropped.
+    collected_amount NUMERIC(20, 0) CHECK (collected_amount >= 0),
+    currency_code TEXT,
+    settlement_amount_source TEXT NOT NULL DEFAULT 'unresolved'
+        CHECK (settlement_amount_source IN ('order_total', 'payment_attempt', 'unresolved')),
+    -- Amount, currency, and provenance move together or not at all.
+    CHECK ((settlement_amount_source = 'unresolved') = (collected_amount IS NULL)),
+    CHECK ((collected_amount IS NULL) = (currency_code IS NULL)),
+    disposition TEXT NOT NULL DEFAULT 'pending'
+        CHECK (disposition IN ('pending', 'refund_required', 'fulfillment_required', 'resolved', 'abandoned')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- Lease expiry. A claimer sets this into the future; the row becomes
+    -- claimable again once the lease lapses, so a crashed worker cannot strand
+    -- a disposition.
+    leased_until TIMESTAMPTZ,
+    -- Fairness and backoff: a failing row is pushed into the future instead of
+    -- being retried in a hot loop.
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_action TEXT,
+    resolution_evidence JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(resolution_evidence) = 'object'),
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- One disposition per order: the insert is idempotent on replay.
+    PRIMARY KEY (tenant_id, organization_id, order_id)
+);
+
+-- Claim query: due, unleased rows, oldest first. Serves
+-- `FOR UPDATE SKIP LOCKED` scans by the worker only.
+CREATE INDEX IF NOT EXISTS idx_order_late_payment_due
+    ON commerce_order_late_payment (next_attempt_at, tenant_id, organization_id, order_id)
+    WHERE disposition IN ('pending', 'refund_required', 'fulfillment_required');
+
+-- Owner/operations read path: "late payments for this buyer".
+CREATE INDEX IF NOT EXISTS idx_order_late_payment_owner
+    ON commerce_order_late_payment (tenant_id, organization_id, owner_user_id, created_at DESC, order_id);
+
+COMMENT ON TABLE commerce_order_late_payment IS
+    'Durable disposition queue for payments confirmed after the order reached a negative terminal state.';
+COMMENT ON COLUMN commerce_order_late_payment.collected_amount IS
+    'Collected amount in integer minor units, copied from the succeeded payment attempt.';
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0034_order_status_enum_constraints.up.sql
+-- sdkwork:migration
+-- id: 0034_order_status_enum_constraints
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Bound the order lifecycle columns to their documented value sets.
+--   `commerce_order.status`, `payment_status`, `fulfillment_status`, and
+--   `refund_status` are free-form TEXT, and nothing in the database stops a
+--   future write path from inventing a value. That is exactly how a stuck order
+--   becomes invisible: the expiry sweep and the cancellation guard each match
+--   an explicit status list, so a status outside every list is neither
+--   expirable nor cancellable. DATABASE_SPEC section 11 requires row-local
+--   CHECK constraints for bounded enum values.
+--
+--   The sets below are the union of every value this repository writes to each
+--   column (verified by enumerating the UPDATE statements in
+--   sdkwork-order-repository-sqlx) plus the legacy aliases the payment layer
+--   still produces (`success` vs `succeeded`, `canceled` vs `cancelled`). They
+--   are deliberately a superset of what production holds today, so the
+--   constraint fails closed on unknown values without rejecting a legitimate
+--   legacy row.
+-- reversible: true
+-- rollback: forward-fix preferred; ALTER TABLE ... DROP CONSTRAINT on the four
+--   named constraints restores the unconstrained columns without touching data.
+-- transactional: true
+-- lock: ADD CONSTRAINT ... NOT VALID takes an ACCESS EXCLUSIVE table lock for
+--   the catalog insert only and does not scan the table; VALIDATE CONSTRAINT
+--   then takes SHARE UPDATE EXCLUSIVE and scans without blocking writes.
+--   DATABASE_SPEC section 11 requires exactly this staged flow.
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- rewrite: none; no column type changes.
+-- write_impact: none during the validate phase (reads only). The ADD CONSTRAINT
+--   is catalog-only because of NOT VALID.
+-- replication_impact: constraint DDL replicates as a catalog change; the
+--   validate step replays as a full scan on the primary only.
+-- backfill: none required. Preflight — every query must return zero rows before
+--   the VALIDATE step, otherwise it fails closed and the constraint stays NOT
+--   VALID:
+--     SELECT DISTINCT status FROM commerce_order
+--      WHERE status NOT IN ('draft','pending','pending_payment','unpaid','wait_pay',
+--        'pending_inventory','inventory_reserved','inventory_failed','paid',
+--        'fulfilled','completed','finished','shipped','cancelled','canceled',
+--        'closed','expired','refunding','refunded');
+--     SELECT DISTINCT payment_status FROM commerce_order
+--      WHERE payment_status IS NOT NULL AND payment_status NOT IN ('pending',
+--        'processing','success','succeeded','paid','failed','closed','expired',
+--        'cancelled','canceled','refunded','partially_refunded');
+--     SELECT DISTINCT fulfillment_status FROM commerce_order
+--      WHERE fulfillment_status IS NOT NULL AND fulfillment_status NOT IN
+--        ('unfulfilled','inventory_reserved','awaiting_shipment','shipped',
+--        'delivered','fulfilled','inventory_failed','failed','credit_started',
+--        'processing','processing_membership_granted','compensating','released');
+--     SELECT DISTINCT refund_status FROM commerce_order
+--      WHERE refund_status IS NOT NULL AND refund_status NOT IN ('none',
+--        'requested','processing','provider_refund_processing','refunded',
+--        'failed','rejected','reconciliation_required');
+-- observability: a NOT VALID constraint that never becomes valid means the scan
+--   failed; watch pg_constraint.convalidated for the four names.
+-- cancellation: each statement is independent and idempotent apart from the
+--   VALIDATE step, which can be re-run.
+-- recovery: rerun after repairing any offending row; every statement is guarded.
+
+BEGIN;
+
+-- Order lifecycle status.
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_status;
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_status
+    CHECK (status IN (
+        'draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay',
+        'pending_inventory', 'inventory_reserved', 'inventory_failed',
+        'paid', 'fulfilled', 'completed', 'finished', 'shipped',
+        'cancelled', 'canceled', 'closed', 'expired', 'refunding', 'refunded'
+    ))
+    NOT VALID;
+
+-- Payment status. `success` and `succeeded` are both live: the payment layer
+-- writes either and every reader matches both.
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_payment_status;
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_payment_status
+    CHECK (payment_status IS NULL OR payment_status IN (
+        'pending', 'processing', 'success', 'succeeded', 'paid', 'failed',
+        'closed', 'expired', 'cancelled', 'canceled', 'refunded',
+        'partially_refunded'
+    ))
+    NOT VALID;
+
+-- Fulfillment status, including the credit-intent stages the recharge and
+-- account-value paths drive.
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_fulfillment_status;
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_fulfillment_status
+    CHECK (fulfillment_status IS NULL OR fulfillment_status IN (
+        'unfulfilled', 'inventory_reserved', 'awaiting_shipment', 'shipped',
+        'delivered', 'fulfilled', 'inventory_failed', 'failed',
+        'credit_started', 'processing', 'processing_membership_granted',
+        'compensating', 'released'
+    ))
+    NOT VALID;
+
+-- Refund status.
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_refund_status;
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_refund_status
+    CHECK (refund_status IS NULL OR refund_status IN (
+        'none', 'requested', 'processing', 'provider_refund_processing',
+        'refunded', 'failed', 'rejected', 'reconciliation_required'
+    ))
+    NOT VALID;
+
+-- Validate in a separate statement so the AccessExclusive lock from ADD
+-- CONSTRAINT is not held across the scan.
+ALTER TABLE commerce_order VALIDATE CONSTRAINT ck_commerce_order_status;
+ALTER TABLE commerce_order VALIDATE CONSTRAINT ck_commerce_order_payment_status;
+ALTER TABLE commerce_order VALIDATE CONSTRAINT ck_commerce_order_fulfillment_status;
+ALTER TABLE commerce_order VALIDATE CONSTRAINT ck_commerce_order_refund_status;
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0035_dispatch_tasks.up.sql
+-- sdkwork:migration
+-- id: 0035_dispatch_tasks
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Materialize the dual-track order dispatch capability (PLAN-2026-1209 v3):
+--   commerce_dispatch_task is the paid-order fulfillment-assignment aggregate root
+--   (one task per order lifecycle). `profile` separates the instant local track
+--   (errand/delivery/home service: location, grab, arrival, delivery) from the
+--   enterprise professional track (legal, company registration, trademark, patent,
+--   software copyright, algorithm filing, address service: qualification matching,
+--   material flow, staged delivery) added by 0036. Offers carry assign/grab/auto
+--   invitations; the single-winner arbitration is the guarded task-row UPDATE plus
+--   the partial unique index on accepted offers. commerce_order gains the read-only
+--   projection column dispatch_status (order.status semantics unchanged).
+-- reversible: false
+-- rollback: forward-fix (tasks, offers and earning rows are canonical commercial
+--   evidence; dropping them would destroy fulfillment and settlement history)
+-- transactional: true
+-- lock: lightweight (new tables only, plus one nullable column and a NOT VALID
+--   check constraint on commerce_order; VALIDATE takes SHARE UPDATE EXCLUSIVE)
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: none (existing orders keep dispatch_status NULL)
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_task (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    dispatch_no TEXT NOT NULL,
+    order_id TEXT NOT NULL,
+    order_no TEXT,
+    source TEXT NOT NULL DEFAULT 'order',
+    profile TEXT NOT NULL,
+    service_type TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'grab',
+    status TEXT NOT NULL DEFAULT 'pending',
+    priority INTEGER NOT NULL DEFAULT 0,
+    requester_user_id TEXT NOT NULL,
+    requester_org_id TEXT,
+    claim_id TEXT,
+    stage_template_version INTEGER,
+    service_region_code TEXT,
+    pickup_address TEXT,
+    pickup_contact_name TEXT,
+    pickup_contact_phone TEXT,
+    pickup_lat NUMERIC(9, 6),
+    pickup_lng NUMERIC(9, 6),
+    pickup_geohash TEXT,
+    dropoff_address TEXT,
+    dropoff_lat NUMERIC(9, 6),
+    dropoff_lng NUMERIC(9, 6),
+    dropoff_geohash TEXT,
+    distance_meters INTEGER,
+    estimated_duration_minutes INTEGER,
+    scheduled_at TIMESTAMPTZ,
+    service_deadline_at TIMESTAMPTZ,
+    goods_note TEXT,
+    amount_minor NUMERIC(20, 0) NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'CNY',
+    platform_fee_minor NUMERIC(20, 0) NOT NULL DEFAULT 0,
+    worker_earning_minor NUMERIC(20, 0) NOT NULL DEFAULT 0,
+    commission_rate_bp INTEGER NOT NULL DEFAULT 0,
+    policy_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    round_no INTEGER NOT NULL DEFAULT 1,
+    max_rounds INTEGER NOT NULL DEFAULT 5,
+    offer_ttl_seconds INTEGER NOT NULL DEFAULT 300,
+    offer_expires_at TIMESTAMPTZ,
+    assigned_worker_id TEXT,
+    assigned_worker_org_id TEXT,
+    assigned_offer_id TEXT,
+    accepted_at TIMESTAMPTZ,
+    arrived_at TIMESTAMPTZ,
+    started_at TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    settled_at TIMESTAMPTZ,
+    cancelled_at TIMESTAMPTZ,
+    cancel_reason TEXT,
+    cancel_actor TEXT,
+    delivery_note TEXT,
+    delivery_attachment_urls TEXT NOT NULL DEFAULT '[]',
+    version BIGINT NOT NULL DEFAULT 1,
+    request_no TEXT,
+    idempotency_key TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_task_profile
+        CHECK (profile IN ('instant', 'professional')),
+    CONSTRAINT ck_dispatch_task_status
+        CHECK (status IN (
+            'pending', 'offering', 'assigned', 'arrived', 'in_service', 'delivered',
+            'completed', 'settled', 'reassigning', 'cancelled', 'expired')),
+    CONSTRAINT ck_dispatch_task_mode
+        CHECK (mode IN ('assign', 'grab', 'auto')),
+    CONSTRAINT ck_dispatch_task_amounts_non_negative
+        CHECK (amount_minor >= 0 AND platform_fee_minor >= 0 AND worker_earning_minor >= 0),
+    CONSTRAINT ck_dispatch_task_commission_range
+        CHECK (commission_rate_bp >= 0 AND commission_rate_bp <= 10000),
+    CONSTRAINT ck_dispatch_task_rounds
+        CHECK (round_no >= 1 AND max_rounds >= 1 AND round_no <= max_rounds)
+);
+
+-- One order has at most one dispatch task for its whole lifecycle; reopening an
+-- expired task reuses the same row.
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_task_order
+    ON commerce_dispatch_task(tenant_id, order_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_task_no
+    ON commerce_dispatch_task(tenant_id, dispatch_no);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_task_create_idem
+    ON commerce_dispatch_task(tenant_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+-- Grab hall: instant-track offering tasks, rough-filtered by geohash prefix.
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_hall
+    ON commerce_dispatch_task(tenant_id, profile, service_type, pickup_geohash, offer_expires_at, id)
+    WHERE status = 'offering';
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_worker
+    ON commerce_dispatch_task(tenant_id, assigned_worker_id, status, updated_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_requester
+    ON commerce_dispatch_task(tenant_id, requester_user_id, status, updated_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_expiry
+    ON commerce_dispatch_task(tenant_id, offer_expires_at, id)
+    WHERE status = 'offering';
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_profile_status
+    ON commerce_dispatch_task(tenant_id, profile, service_type, status, updated_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_offer (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    offer_no TEXT NOT NULL,
+    round_no INTEGER NOT NULL DEFAULT 1,
+    worker_id TEXT NOT NULL,
+    worker_org_id TEXT,
+    channel TEXT NOT NULL DEFAULT 'push',
+    status TEXT NOT NULL DEFAULT 'offered',
+    score NUMERIC(6, 2),
+    score_breakdown_json TEXT NOT NULL DEFAULT '{}',
+    expires_at TIMESTAMPTZ,
+    responded_at TIMESTAMPTZ,
+    idempotency_key TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_offer_status
+        CHECK (status IN ('offered', 'accepted', 'declined', 'expired', 'revoked')),
+    CONSTRAINT ck_dispatch_offer_channel
+        CHECK (channel IN ('push', 'hall'))
+);
+
+-- Single-winner backstop: at most one accepted offer per task.
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_offer_accepted_task
+    ON commerce_dispatch_offer(tenant_id, task_id)
+    WHERE status = 'accepted';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_offer_task_worker_round
+    ON commerce_dispatch_offer(tenant_id, task_id, worker_id, round_no);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_offer_worker
+    ON commerce_dispatch_offer(tenant_id, worker_id, status, updated_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_event (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    event_no TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    message TEXT,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    request_id TEXT,
+    idempotency_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_event_idem
+    ON commerce_dispatch_event(tenant_id, idempotency_key);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_event_task
+    ON commerce_dispatch_event(tenant_id, task_id, created_at ASC, id ASC);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_event_tenant_type
+    ON commerce_dispatch_event(tenant_id, event_type, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_worker (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    worker_no TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    service_types TEXT[] NOT NULL DEFAULT '{}',
+    service_area_codes TEXT[] NOT NULL DEFAULT '{}',
+    rating NUMERIC(3, 2) NOT NULL DEFAULT 0,
+    completed_count BIGINT NOT NULL DEFAULT 0,
+    cancel_count BIGINT NOT NULL DEFAULT 0,
+    decline_count BIGINT NOT NULL DEFAULT 0,
+    credit_score INTEGER NOT NULL DEFAULT 100,
+    capacity INTEGER NOT NULL DEFAULT 1,
+    online_status TEXT NOT NULL DEFAULT 'offline',
+    last_lat NUMERIC(9, 6),
+    last_lng NUMERIC(9, 6),
+    last_geohash TEXT,
+    last_heartbeat_at TIMESTAMPTZ,
+    verified_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_worker_status
+        CHECK (status IN ('pending', 'active', 'suspended')),
+    CONSTRAINT ck_dispatch_worker_online
+        CHECK (online_status IN ('online', 'offline')),
+    CONSTRAINT ck_dispatch_worker_capacity
+        CHECK (capacity >= 1),
+    CONSTRAINT ck_dispatch_worker_credit
+        CHECK (credit_score >= 0 AND credit_score <= 1000)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_worker_user
+    ON commerce_dispatch_worker(tenant_id, user_id);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_worker_status_area
+    ON commerce_dispatch_worker(tenant_id, status, online_status, last_heartbeat_at, id);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_policy (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    service_type TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    default_mode TEXT NOT NULL DEFAULT 'grab',
+    radius_meters INTEGER NOT NULL DEFAULT 3000,
+    max_rounds INTEGER NOT NULL DEFAULT 5,
+    offer_ttl_seconds INTEGER NOT NULL DEFAULT 300,
+    assign_ttl_seconds INTEGER NOT NULL DEFAULT 120,
+    auto_assign_enabled BOOLEAN NOT NULL DEFAULT false,
+    commission_rate_bp INTEGER NOT NULL DEFAULT 1000,
+    min_credit_score INTEGER NOT NULL DEFAULT 0,
+    max_concurrent_tasks INTEGER NOT NULL DEFAULT 1,
+    allow_grab BOOLEAN NOT NULL DEFAULT true,
+    required_credential_types TEXT NOT NULL DEFAULT '[]',
+    restrict_to_merchant_org BOOLEAN NOT NULL DEFAULT false,
+    stage_overdue_warn_hours INTEGER NOT NULL DEFAULT 48,
+    cancellation_rule_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'active',
+    version BIGINT NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_policy_profile
+        CHECK (profile IN ('instant', 'professional')),
+    CONSTRAINT ck_dispatch_policy_mode
+        CHECK (default_mode IN ('assign', 'grab', 'auto')),
+    CONSTRAINT ck_dispatch_policy_commission
+        CHECK (commission_rate_bp >= 0 AND commission_rate_bp <= 10000),
+    CONSTRAINT ck_dispatch_policy_positive
+        CHECK (max_rounds >= 1 AND offer_ttl_seconds >= 1 AND assign_ttl_seconds >= 1
+               AND max_concurrent_tasks >= 1 AND radius_meters >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_policy_scope
+    ON commerce_dispatch_policy(tenant_id, organization_id, service_type, profile);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_earning (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    order_id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    worker_org_id TEXT,
+    gross_amount_minor NUMERIC(20, 0) NOT NULL,
+    platform_fee_minor NUMERIC(20, 0) NOT NULL DEFAULT 0,
+    net_amount_minor NUMERIC(20, 0) NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'CNY',
+    status TEXT NOT NULL DEFAULT 'pending',
+    available_at TIMESTAMPTZ,
+    dispute_deadline_at TIMESTAMPTZ,
+    settled_at TIMESTAMPTZ,
+    account_entry_id TEXT,
+    reversal_entry_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_earning_status
+        CHECK (status IN ('pending', 'available', 'frozen', 'settled', 'reversed')),
+    CONSTRAINT ck_dispatch_earning_amounts_non_negative
+        CHECK (gross_amount_minor >= 0 AND platform_fee_minor >= 0 AND net_amount_minor >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_earning_worker
+    ON commerce_dispatch_earning(tenant_id, worker_id, status, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_earning_task
+    ON commerce_dispatch_earning(tenant_id, task_id, id);
+
+-- Read-only projection of task status onto the order row. order.status keeps its
+-- commercial/financial semantics; dispatch_status is written inside the task
+-- transaction and never the other way around.
+ALTER TABLE commerce_order ADD COLUMN IF NOT EXISTS dispatch_status TEXT;
+ALTER TABLE commerce_order
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_dispatch_status;
+ALTER TABLE commerce_order
+    ADD CONSTRAINT ck_commerce_order_dispatch_status
+    CHECK (dispatch_status IS NULL OR dispatch_status IN (
+        'pending', 'offering', 'assigned', 'arrived', 'in_service', 'delivered',
+        'completed', 'settled', 'reassigning', 'cancelled', 'expired'))
+    NOT VALID;
+ALTER TABLE commerce_order VALIDATE CONSTRAINT ck_commerce_order_dispatch_status;
+
+CREATE INDEX IF NOT EXISTS idx_order_dispatch_status
+    ON commerce_order(tenant_id, dispatch_status, updated_at DESC, id DESC);
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0036_dispatch_professional.up.sql
+-- sdkwork:migration
+-- id: 0036_dispatch_professional
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Professional-track sub-model for dispatch (PLAN-2026-1209 v3 §3.7):
+--   versioned stage templates per service type, per-task stage instances
+--   snapshotted at creation, bidirectional material flow, and worker credential
+--   registration/review. Earnings gain stage_id for per-stage tranches (Q14):
+--   instant-track rows keep stage_id NULL. Depends on 0035 (same release window,
+--   applied in numeric order).
+-- reversible: false
+-- rollback: forward-fix (stage instances, materials and credentials are
+--   fulfillment evidence for paid professional orders)
+-- transactional: true
+-- lock: lightweight (new tables plus one nullable column on the 0035 earning table)
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: none
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_stage_template (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    service_type TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_stage_template_status
+        CHECK (status IN ('draft', 'active', 'retired')),
+    CONSTRAINT ck_dispatch_stage_template_version_positive
+        CHECK (version >= 1)
+);
+
+-- At most one active template version per (tenant, org, service_type).
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_stage_template_active
+    ON commerce_dispatch_stage_template(tenant_id, organization_id, service_type)
+    WHERE status = 'active';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_stage_template_version
+    ON commerce_dispatch_stage_template(tenant_id, organization_id, service_type, version);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_stage_template_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    template_id TEXT NOT NULL,
+    stage_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    description TEXT,
+    default_duration_days INTEGER NOT NULL DEFAULT 1,
+    deliverable_required BOOLEAN NOT NULL DEFAULT true,
+    client_confirm_required BOOLEAN NOT NULL DEFAULT true,
+    auto_confirm_days INTEGER,
+    earning_weight_bp INTEGER NOT NULL DEFAULT 0,
+    required_material_codes TEXT NOT NULL DEFAULT '[]',
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_stage_item_seq_positive
+        CHECK (seq >= 1),
+    CONSTRAINT ck_dispatch_stage_item_duration_positive
+        CHECK (default_duration_days >= 1),
+    CONSTRAINT ck_dispatch_stage_item_weight_range
+        CHECK (earning_weight_bp >= 0 AND earning_weight_bp <= 10000),
+    CONSTRAINT ck_dispatch_stage_item_auto_confirm_positive
+        CHECK (auto_confirm_days IS NULL OR auto_confirm_days >= 1)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_stage_item_code
+    ON commerce_dispatch_stage_template_item(tenant_id, template_id, stage_code);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_stage_item_seq
+    ON commerce_dispatch_stage_template_item(tenant_id, template_id, seq);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_task_stage (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    worker_id TEXT,
+    template_version INTEGER,
+    stage_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    due_at TIMESTAMPTZ,
+    started_at TIMESTAMPTZ,
+    submitted_at TIMESTAMPTZ,
+    confirmed_at TIMESTAMPTZ,
+    deliverable_note TEXT,
+    deliverable_attachment_urls TEXT NOT NULL DEFAULT '[]',
+    rework_count INTEGER NOT NULL DEFAULT 0,
+    last_reject_reason TEXT,
+    earning_weight_bp INTEGER NOT NULL DEFAULT 0,
+    required_material_codes TEXT NOT NULL DEFAULT '[]',
+    version BIGINT NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_task_stage_status
+        CHECK (status IN ('pending', 'active', 'blocked', 'submitted', 'confirmed', 'skipped')),
+    CONSTRAINT ck_dispatch_task_stage_seq_positive
+        CHECK (seq >= 1),
+    CONSTRAINT ck_dispatch_task_stage_rework_non_negative
+        CHECK (rework_count >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_task_stage_seq
+    ON commerce_dispatch_task_stage(tenant_id, task_id, seq);
+
+-- Worker console: my stages by status and due date.
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_stage_worker
+    ON commerce_dispatch_task_stage(tenant_id, worker_id, status, due_at, id);
+
+-- Operator overdue queue: only live rows are indexed.
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_stage_overdue
+    ON commerce_dispatch_task_stage(tenant_id, due_at, id)
+    WHERE status IN ('active', 'blocked', 'submitted');
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_task_stage_task
+    ON commerce_dispatch_task_stage(tenant_id, task_id, seq, id);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_material (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    stage_id TEXT,
+    material_code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    required BOOLEAN NOT NULL DEFAULT true,
+    source TEXT NOT NULL DEFAULT 'requester',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attachment_urls TEXT NOT NULL DEFAULT '[]',
+    submitted_by TEXT,
+    submitted_at TIMESTAMPTZ,
+    submit_count INTEGER NOT NULL DEFAULT 0,
+    reviewed_by TEXT,
+    reviewed_at TIMESTAMPTZ,
+    review_note TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_material_status
+        CHECK (status IN ('pending', 'submitted', 'accepted', 'rejected', 'waived')),
+    CONSTRAINT ck_dispatch_material_source
+        CHECK (source IN ('requester', 'worker')),
+    CONSTRAINT ck_dispatch_material_submit_count_non_negative
+        CHECK (submit_count >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_material_task_code
+    ON commerce_dispatch_material(tenant_id, task_id, material_code);
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_material_task_status
+    ON commerce_dispatch_material(tenant_id, task_id, status, id);
+
+CREATE TABLE IF NOT EXISTS commerce_dispatch_worker_credential (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    credential_type TEXT NOT NULL,
+    cert_no TEXT NOT NULL,
+    issuing_authority TEXT,
+    issued_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attachment_urls TEXT NOT NULL DEFAULT '[]',
+    verified_by TEXT,
+    verified_at TIMESTAMPTZ,
+    reject_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_dispatch_credential_status
+        CHECK (status IN ('pending', 'verified', 'rejected', 'expired'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_credential_cert
+    ON commerce_dispatch_worker_credential(tenant_id, worker_id, credential_type, cert_no);
+
+-- Matching recheck reads verified credentials only.
+CREATE INDEX IF NOT EXISTS idx_dispatch_credential_valid
+    ON commerce_dispatch_worker_credential(tenant_id, worker_id, credential_type, expires_at)
+    WHERE status = 'verified';
+
+CREATE INDEX IF NOT EXISTS idx_dispatch_credential_review_queue
+    ON commerce_dispatch_worker_credential(tenant_id, status, created_at ASC, id ASC);
+
+-- Per-stage earning tranches (professional track); instant rows keep NULL.
+ALTER TABLE commerce_dispatch_earning ADD COLUMN IF NOT EXISTS stage_id TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_dispatch_earning_task_stage
+    ON commerce_dispatch_earning(tenant_id, task_id, COALESCE(stage_id, ''));
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0037_dispatch_business_days.up.sql
+-- sdkwork:migration
+-- id: 0037_dispatch_business_days
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Working-day deadline support for dispatch stage templates
+--   (PLAN-2026-1209 v3 §3.7, Phase 2): template items and task-stage
+--   instances snapshot whether their duration counts business days
+--   (Mon-Fri minus configured holidays) instead of calendar days.
+-- reversible: true
+-- rollback: down-migration drops the two boolean columns; existing rows
+--   keep calendar-day semantics afterwards.
+-- transactional: true
+-- lock: lightweight (two nullable-effect column additions with defaults)
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: none (default false = calendar days, matching prior behaviour)
+
+BEGIN;
+
+ALTER TABLE commerce_dispatch_stage_template_item
+    ADD COLUMN IF NOT EXISTS duration_is_business_days BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE commerce_dispatch_task_stage
+    ADD COLUMN IF NOT EXISTS duration_is_business_days BOOLEAN NOT NULL DEFAULT false;
+
+COMMIT;
+

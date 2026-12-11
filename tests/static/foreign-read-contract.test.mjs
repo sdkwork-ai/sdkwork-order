@@ -56,6 +56,18 @@ const OWNED_TABLES = new Set([
   'commerce_demand_claim_event',
   'commerce_exchange_currency_rate',
   'commerce_idempotency_key',
+  'commerce_order_late_payment',
+  'commerce_dispatch_task',
+  'commerce_dispatch_worker',
+  'commerce_dispatch_event',
+  'commerce_dispatch_policy',
+  'commerce_dispatch_stage_template',
+  'commerce_dispatch_stage_template_item',
+  'commerce_dispatch_worker_credential',
+  'commerce_dispatch_task_stage',
+  'commerce_dispatch_material',
+  'commerce_dispatch_offer',
+  'commerce_dispatch_earning',
 ]);
 
 function readSpec() {
