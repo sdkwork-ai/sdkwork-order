@@ -154,6 +154,54 @@ test("sdk openapi inputs stay aligned with api authorities", () => {
   }
 });
 
+test("account-value and after-sales operations publish their enforced permissions", () => {
+  const backendSpec = JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot, "apis/backend-api/order/order-backend-api.openapi.json"),
+      "utf8",
+    ),
+  );
+  const operations = new Map();
+  for (const pathItem of Object.values(backendSpec.paths ?? {})) {
+    for (const [method, operation] of Object.entries(pathItem ?? {})) {
+      if (["get", "post", "put", "patch", "delete"].includes(method)) {
+        operations.set(operation.operationId, operation);
+      }
+    }
+  }
+
+  const expected = {
+    "backend.accountValuePackages.list": "commerce.accountValue.read",
+    "backend.accountValuePackages.create": "commerce.accountValue.manage",
+    "backend.accountValuePackages.update": "commerce.accountValue.manage",
+    "backend.accountValuePackages.retire": "commerce.accountValue.manage",
+    "backend.tokenBankPlans.list": "commerce.accountValue.read",
+    "backend.tokenBankPlans.create": "commerce.accountValue.manage",
+    "backend.tokenBankPlans.update": "commerce.accountValue.manage",
+    "backend.tokenBankPlans.retire": "commerce.accountValue.manage",
+    "backend.refundRequests.list": "commerce.accountValue.read",
+    "backend.refundRequests.approve": "commerce.accountValue.review",
+    "backend.refundRequests.reject": "commerce.accountValue.review",
+    "backend.refundRequests.retry": "commerce.accountValue.review",
+    "backend.withdrawalRequests.list": "commerce.accountValue.read",
+    "backend.withdrawalRequests.approve": "commerce.accountValue.review",
+    "backend.withdrawalRequests.reject": "commerce.accountValue.review",
+    "backend.withdrawalRequests.retry": "commerce.accountValue.review",
+    "afterSales.management.list": "commerce.afterSales.read",
+    "afterSales.management.retrieve": "commerce.afterSales.read",
+    "afterSales.reviews.create": "commerce.afterSales.review",
+    "backend.dispatchTasks.assign": "commerce.dispatch.tasks.assign",
+    "backend.dispatchTasks.list": "commerce.dispatch.tasks.read",
+  };
+  for (const [operationId, permission] of Object.entries(expected)) {
+    assert.equal(
+      operations.get(operationId)?.["x-sdkwork-permission"],
+      permission,
+      `${operationId} must declare ${permission}`,
+    );
+  }
+});
+
 test("order route manifests are exported from gateway assembly", () => {
   const assemblyLib = fs.readFileSync(
     path.join(repoRoot, "crates/sdkwork-api-order-assembly/src/lib.rs"),

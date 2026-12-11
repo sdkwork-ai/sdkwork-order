@@ -848,7 +848,7 @@
         ],
         "x-sdkwork-owner": "sdkwork-order",
         "x-sdkwork-api-authority": "sdkwork-order-backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.afterSales.read"
       }
     },
     "/backend/v3/api/after_sales/requests/{afterSalesRequestId}": {
@@ -899,7 +899,7 @@
         ],
         "x-sdkwork-owner": "sdkwork-order",
         "x-sdkwork-api-authority": "sdkwork-order-backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.afterSales.read"
       }
     },
     "/backend/v3/api/after_sales/requests/{afterSalesRequestId}/reviews": {
@@ -964,7 +964,7 @@
         "x-sdkwork-idempotent": true,
         "x-sdkwork-owner": "sdkwork-order",
         "x-sdkwork-api-authority": "sdkwork-order-backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.afterSales.review"
       }
     },
     "/backend/v3/api/shipments": {
@@ -1910,7 +1910,7 @@
         "x-sdkwork-resource": "backend.accountValuePackages",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.accountValue.read"
       },
       "post": {
         "tags": [
@@ -2018,7 +2018,7 @@
         "x-sdkwork-resource": "backend.accountValuePackages",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/account_value_packages/{packageId}": {
@@ -2136,7 +2136,7 @@
         "x-sdkwork-resource": "backend.accountValuePackages",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/account_value_packages/{packageId}/retire": {
@@ -2244,7 +2244,7 @@
         "x-sdkwork-resource": "backend.accountValuePackages",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/token_bank_plans": {
@@ -2369,7 +2369,7 @@
         "x-sdkwork-resource": "backend.tokenBankPlans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.accountValue.read"
       },
       "post": {
         "tags": [
@@ -2477,7 +2477,7 @@
         "x-sdkwork-resource": "backend.tokenBankPlans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/token_bank_plans/{planCode}": {
@@ -2595,7 +2595,7 @@
         "x-sdkwork-resource": "backend.tokenBankPlans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/token_bank_plans/{planCode}/retire": {
@@ -2703,7 +2703,7 @@
         "x-sdkwork-resource": "backend.tokenBankPlans",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.manage"
       }
     },
     "/backend/v3/api/refund_requests": {
@@ -2828,7 +2828,7 @@
         "x-sdkwork-resource": "backend.refundRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.accountValue.read"
       }
     },
     "/backend/v3/api/refund_requests/{refundRequestId}/approve": {
@@ -2946,7 +2946,7 @@
         "x-sdkwork-resource": "backend.refundRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/refund_requests/{refundRequestId}/reject": {
@@ -3064,7 +3064,7 @@
         "x-sdkwork-resource": "backend.refundRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/refund_requests/{refundRequestId}/retry": {
@@ -3182,7 +3182,7 @@
         "x-sdkwork-resource": "backend.refundRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/withdrawal_requests": {
@@ -3307,7 +3307,7 @@
         "x-sdkwork-resource": "backend.withdrawalRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.read"
+        "x-sdkwork-permission": "commerce.accountValue.read"
       }
     },
     "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/approve": {
@@ -3425,7 +3425,7 @@
         "x-sdkwork-resource": "backend.withdrawalRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/reject": {
@@ -3543,7 +3543,7 @@
         "x-sdkwork-resource": "backend.withdrawalRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/retry": {
@@ -3661,7 +3661,7 @@
         "x-sdkwork-resource": "backend.withdrawalRequests",
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "backend-api",
-        "x-sdkwork-permission": "commerce.orders.manage"
+        "x-sdkwork-permission": "commerce.accountValue.review"
       }
     },
     "/backend/v3/api/shipments/{shipmentId}/mark_shipped": {
