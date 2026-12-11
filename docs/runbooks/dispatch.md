@@ -3,6 +3,19 @@
 Scope: dual-track dispatch tasks (instant + enterprise professional).
 Tracing target: `order.dispatch`. Contract: `specs/DISPATCH_SPEC.md`.
 
+## Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SDKWORK_ORDER_DISPATCH_SCHEDULER_ENABLED` | on | Master switch for the dispatch scheduler (expiry/redispatch, scheduled publish, stage auto-confirm, auto-acceptance, earning activation + settlement). Set `false` to pause all timed transitions. |
+| `SDKWORK_ORDER_DISPATCH_SCHEDULER_INTERVAL_SECONDS` | 10 | Scheduler tick interval. |
+| `SDKWORK_ORDER_DISPATCH_SCHEDULER_BATCH_SIZE` | 200 | Max rows per tick scan batch. |
+| `SDKWORK_ORDER_DISPATCH_TENANT_ID` | unset (all tenants) | Restrict the scheduler scan + earning settlement to one tenant (staged rollout). |
+| `SDKWORK_ORDER_DISPATCH_HOLIDAYS` | unset | Comma-separated `YYYY-MM-DD` holidays excluded from business-day stage deadlines. |
+
+Fresh installs create all dispatch tables from the consolidated baseline
+(migrations 0035–0037 folded); upgrades apply 0035–0037 in order.
+
 ## Signals
 
 - Tasks stuck in `offering` beyond policy TTL rounds → check scheduler
