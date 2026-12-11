@@ -98,7 +98,10 @@ async fn run_dispatch_pass(
     #[allow(unreachable_patterns)]
     let pool = match host.database_pool() {
         DatabasePool::Postgres(pool, _) => pool.clone(),
-        _ => panic!("authoritative persistence requires a PostgreSQL pool (DATABASE_SPEC: authoritative-server)"),
+        _ => return Err(
+            "dispatch scheduler requires a PostgreSQL pool (DATABASE_SPEC: authoritative-server)"
+                .to_owned(),
+        ),
     };
     let repository = PostgresDispatchRepository::new(pool);
     let summary = repository
