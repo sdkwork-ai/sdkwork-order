@@ -1356,3 +1356,11 @@ pub trait DispatchSupplyPort: Send + Sync {
 - vitest 双 React 已修：`vitest.config.ts` 动态解析与根 React 同版本的 `react-i18next` 实例并对齐别名 + 内联 i18n 生态；`pnpm test:vitest` 290/290 全过（此前 6 项失败清零，含按新退款资产流程补齐的 admin-orders 用例）。
 - 小程序 lint 已绿：拓扑物化要求 runtime-env 携带公共引导 JWT（alg=none、kid=public-app-token），lint 改为按公开形状放行该令牌与 `accessTokenPermissionScope` 声明，其余 secret 形态仍拦截；17 测试+typecheck 不变。
 - 完整 `pnpm verify`（typecheck + vitest + cargo workspace + app-composition + governance + cors）在真实 PG 下退出码 0；H5/PC cloud 构建、Flutter 根/core/orders 测试全过。
+
+**商业化回归第四轮（全新安装与静态门禁）**：
+
+- `test:node` 暴露真实缺陷：基线仅折叠至 0032，0033 迟付表与 0035–0037 派单表在全新安装时不可达（迁移被标记已应用）。已按既有折叠格式将 0033–0037 全量折入基线，并在真实空库执行基线验证：11 张派单表、`commerce_order.dispatch_status`、2 列 `duration_is_business_days` 均建成；foreign-read 契约补登记自有表后 12/12 通过。
+- `db:validate` 通过：补齐 `0037_dispatch_business_days.down.sql`（其头部声明 down-migration rollback 而文件缺失）。
+- `cargo fmt --check` 全仓干净：派单相关 13 个文件已按 rustfmt 格式化并回归测试（派单 PG 15/15、挂载测试、结算测试全过）。
+- `db:drift:check` 在本机连错 live 库（无任何 order 表），契约侧 11 张派单表齐备，属环境问题非代码漂移；限流为平台框架默认策略（全仓 manifest 无 tier 声明，与既有路由一致），抢单端点另有鉴权+资格+容量门禁。
+- 运维 runbook 补调度环境变量表（开关/间隔/批大小/租户范围/节假日）。
