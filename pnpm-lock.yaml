@@ -144,6 +144,65 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  ../sdkwork-appbase/packages/mobile-react/foundation/sdkwork-appbase-mobile-react:
+    dependencies:
+      '@sdkwork/appbase-component-core':
+        specifier: workspace:*
+        version: link:../../../common/foundation/sdkwork-appbase-component-core
+      '@sdkwork/core-pc-react':
+        specifier: '*'
+        version: 0.1.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@sdkwork/utils':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-utils/packages/sdkwork-utils-typescript
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.49.0(@types/react@19.3.0)(react@19.3.0)
+      react:
+        specifier: '>=18.2.0 <20.0.0'
+        version: 19.3.0
+      react-dom:
+        specifier: '>=18.2.0 <20.0.0'
+        version: 19.3.0(react@19.3.0)
+    devDependencies:
+      '@sdkwork/ui-pc-react':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-ui/sdkwork-ui-pc-react
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  ../sdkwork-appbase/packages/mobile-react/foundation/sdkwork-shell-mobile-react:
+    dependencies:
+      '@sdkwork/appbase-mobile-react':
+        specifier: workspace:*
+        version: link:../sdkwork-appbase-mobile-react
+      '@sdkwork/core-pc-react':
+        specifier: '*'
+        version: 0.1.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@sdkwork/utils':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-utils/packages/sdkwork-utils-typescript
+      react:
+        specifier: '>=18.2.0 <20.0.0'
+        version: 19.3.0
+      react-dom:
+        specifier: '>=18.2.0 <20.0.0'
+        version: 19.3.0(react@19.3.0)
+    devDependencies:
+      '@sdkwork/ui-pc-react':
+        specifier: workspace:*
+        version: link:../../../../../sdkwork-ui/sdkwork-ui-pc-react
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.14
+
   ../sdkwork-appbase/packages/pc-react/foundation/sdkwork-appbase-pc-react:
     dependencies:
       '@sdkwork/appbase-component-core':
@@ -3292,6 +3351,22 @@ packages:
   '@rushstack/ts-command-line@5.3.10':
     resolution: {integrity: sha512-fwI076HYknC0IrMXdY6UmjDv+PH7NHhNJX3/pY2UblSE5XrXgndXZPiOe/6ZtuFpn6DvVDVNhtkIzQ+Qu/MhVQ==}
 
+  '@sdkwork/app-sdk@1.0.34':
+    resolution: {integrity: sha512-eBp1xD+TaS5JGLWGQr1l1WAmOfDLIZmPlCy3uwVl6x7Dc4z5DzJlRjRtvUe51mxEth5mvShAWY/BAyN7hPupsg==}
+
+  '@sdkwork/core-pc-react@0.1.1':
+    resolution: {integrity: sha512-V70WPMwfMdgGeyAS+x38X7Jv5+T9C4FPoGni3gBjJPABD3yzWJC5faV2bXYguJjuuYf4rkp2jmfAFKlQGFq0Vg==, tarball: https://registry.npmjs.org/@sdkwork/core-pc-react/-/core-pc-react-0.1.1.tgz}
+    peerDependencies:
+      react: '>=18.2.0'
+      react-dom: '>=18.2.0'
+
+  '@sdkwork/im-sdk@0.1.1':
+    resolution: {integrity: sha512-OsgYx4BWifWiRr8O7XbsVRb024kx9j66RFkAjmODiotqoNuunDwovrbU2tlB4hiiH3EV2VmIUVWIMVsGFLA+nw==}
+    hasBin: true
+
+  '@sdkwork/rtc-sdk@0.1.8':
+    resolution: {integrity: sha512-hJj6W21dK1jIlWh4mcHSiwM3FdpRaBX8j7v4qJ+B7xHBGUE0+qv0/kG/WeNbje3TtkfjxmeP7wsx4C5tzLFc8w==}
+
   '@sdkwork/utils@0.11.0':
     resolution: {integrity: sha512-GTW9LPBkrNy3jdzbnEGzLd1wRYZly5NNkXt2W0ZZElmsbAfkEIi9oFa1O4+E9lSDwsYRkHjNvzeAb8waacVTow==}
 
@@ -5712,6 +5787,18 @@ packages:
     resolution: {integrity: sha512-r6lPcBGxZXlIcymEu7InxDMhdW0KDxpLgoFLcguasxCaJ/SOIZwINatK9KY/tf+ZrlywOKU0UDj3ATXUBfxJXA==}
     engines: {node: '>=8'}
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -7194,6 +7281,33 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
+  '@sdkwork/app-sdk@1.0.34':
+    dependencies:
+      '@sdkwork/sdk-common': link:../sdkwork-sdk-commons/sdkwork-sdk-common-typescript
+
+  '@sdkwork/core-pc-react@0.1.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      '@sdkwork/app-sdk': 1.0.34
+      '@sdkwork/im-sdk': 0.1.1
+      '@sdkwork/rtc-sdk': 0.1.8
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
+  '@sdkwork/im-sdk@0.1.1':
+    dependencies:
+      '@sdkwork/sdk-common': link:../sdkwork-sdk-commons/sdkwork-sdk-common-typescript
+      ws: 8.23.2
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
+  '@sdkwork/rtc-sdk@0.1.8':
+    dependencies:
+      '@sdkwork/sdk-common': link:../sdkwork-sdk-commons/sdkwork-sdk-common-typescript
+
   '@sdkwork/utils@0.11.0': {}
 
   '@shikijs/core@2.5.0':
@@ -8570,6 +8684,12 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.0
 
+  lucide-react@1.49.0(@types/react@19.3.0)(react@19.3.0):
+    dependencies:
+      react: 19.3.0
+    optionalDependencies:
+      '@types/react': 19.3.0
+
   lucide-react@1.7.0(react@19.2.4):
     dependencies:
       react: 19.2.4
@@ -9664,6 +9784,8 @@ snapshots:
       ansi-styles: 4.3.0
       string-width: 4.2.3
       strip-ansi: 6.0.1
+
+  ws@8.23.2: {}
 
   xml-name-validator@5.0.0: {}
 
