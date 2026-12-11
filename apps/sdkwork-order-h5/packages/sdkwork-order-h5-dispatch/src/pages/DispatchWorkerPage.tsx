@@ -6,6 +6,7 @@ import { PageLayout } from "@sdkwork/ui-mobile-react";
 import {
   createDispatchService,
   type DispatchCredential,
+  type DispatchEarning,
   type DispatchEarningSummary,
   type DispatchHallItem,
   type DispatchMaterial,
@@ -58,6 +59,7 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
   const [offers, setOffers] = useState<DispatchOffer[]>([]);
   const [tasks, setTasks] = useState<DispatchTask[]>([]);
   const [earningsSummary, setEarningsSummary] = useState<DispatchEarningSummary | null>(null);
+  const [earningItems, setEarningItems] = useState<DispatchEarning[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [stages, setStages] = useState<DispatchStage[]>([]);
   const [materials, setMaterials] = useState<DispatchMaterial[]>([]);
@@ -88,15 +90,18 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
       setTasks(taskResult.items);
       setSelectedId((current) => current || taskResult.items[0]?.id || "");
       if (me) {
-        const [creds, summary] = await Promise.all([
+        const [creds, summary, earningPage] = await Promise.all([
           service.listCredentials().catch(() => [] as DispatchCredential[]),
           service.earningSummary().catch(() => null),
+          service.listEarnings({ page: 1, pageSize: 20 }).catch(() => ({ items: [] as DispatchEarning[] })),
         ]);
         setCredentials(creds);
         setEarningsSummary(summary);
+        setEarningItems(earningPage.items);
       } else {
         setCredentials([]);
         setEarningsSummary(null);
+        setEarningItems([]);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("dispatch.load_failed", "加载失败"));
@@ -331,6 +336,21 @@ export function DispatchWorkerPage({ service: serviceProp }: DispatchWorkerPageP
               >
                 {t("dispatch.submit_credential", "提交证件（待审核）")}
               </button>
+            </div>
+            <div className="mt-4">
+              <h3 className="text-[13px] font-bold mb-2">{t("dispatch.earnings_detail", "收益明细")}</h3>
+              {earningItems.length === 0 ? (
+                <p className="text-text-sub text-[12px]">{t("dispatch.earnings_empty", "暂无收益记录。")}</p>
+              ) : (
+                <ul className="text-[12px] text-text-sub space-y-1">
+                  {earningItems.map((earning) => (
+                    <li key={earning.id}>
+                      ¥{text(earning.netAmount)} · {text(earning.status)} · {text(earning.createdAt)}
+                      {earning.stageId ? ` · ${t("dispatch.earning_stage", "阶段收益")}` : ` · ${t("dispatch.earning_task", "任务收益")}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </section>
         )) : null}

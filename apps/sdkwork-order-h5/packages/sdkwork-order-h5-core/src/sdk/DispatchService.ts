@@ -29,6 +29,7 @@ import type { SdkworkAppClient as SdkworkOrderAppClient } from "@sdkwork/order-a
 // generated SDK module directly (app-composition rule).
 export type {
   DispatchCredential,
+  DispatchEarning,
   DispatchEarningSummary,
   DispatchHallItem,
   DispatchMaterial,

@@ -20,6 +20,7 @@ class DispatchWorkerScreen extends StatefulWidget {
 class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
   DispatchWorker? _worker;
   DispatchEarningSummary? _summary;
+  List<DispatchEarning> _earnings = const <DispatchEarning>[];
   List<DispatchCredential> _credentials = const <DispatchCredential>[];
   List<DispatchHallItem> _hall = const <DispatchHallItem>[];
   List<DispatchOffer> _offers = const <DispatchOffer>[];
@@ -84,9 +85,13 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
       final tasks = await widget.dispatchService.listMyTasks(role: 'worker');
       List<DispatchCredential> credentials = const <DispatchCredential>[];
       DispatchEarningSummary? summary;
+      List<DispatchEarning> earnings = const <DispatchEarning>[];
       if (worker != null) {
         credentials = await widget.dispatchService.listCredentials();
         summary = await widget.dispatchService.earningSummary();
+        earnings = await widget.dispatchService
+            .listEarnings(pageSize: 20)
+            .catchError((_) => const <DispatchEarning>[]);
       }
       if (!mounted) {
         return;
@@ -106,6 +111,7 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
         _tasks = tasks;
         _credentials = credentials;
         _summary = summary;
+        _earnings = earnings;
         _loading = false;
         _selected = tasks.isEmpty
             ? null
@@ -301,6 +307,16 @@ class _DispatchWorkerScreenState extends State<DispatchWorkerScreen> {
             ),
             if (_summary != null)
               Text('可提现收益 ¥${_summary!.availableAmount} · 待结算 ¥${_summary!.pendingAmount}'),
+            if (_earnings.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              const Text('收益明细', style: TextStyle(fontWeight: FontWeight.bold)),
+              ..._earnings.map(
+                (earning) => Text(
+                  '¥${earning.netAmount} · ${earning.status} · ${earning.createdAt}${earning.stageId != null ? ' · 阶段收益' : ' · 任务收益'}',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,

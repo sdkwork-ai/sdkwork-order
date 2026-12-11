@@ -19,6 +19,7 @@ Page({
     stageNotes: {},
     coords: null,
     credentials: [],
+    earningItems: [],
     credType: "",
     credNo: "",
     credAuthority: "",
@@ -45,11 +46,12 @@ Page({
     this.setData({ loading: true, error: "" });
     try {
       const worker = await dispatchService.myWorker().catch(() => null);
-      const [taskResult, offers, summary, credentials] = await Promise.all([
+      const [taskResult, offers, summary, credentials, earningItems] = await Promise.all([
         dispatchService.listMyTasks({ role: "worker", page: 1, pageSize: 50 }).catch(() => ({ items: [] })),
         worker ? dispatchService.listMyOffers().catch(() => []) : Promise.resolve([]),
         worker ? dispatchService.earningSummary().catch(() => null) : Promise.resolve(null),
         worker ? dispatchService.listCredentials().catch(() => []) : Promise.resolve([]),
+        worker ? dispatchService.listEarnings().catch(() => []) : Promise.resolve([]),
       ]);
       this.setData({
         worker,
@@ -57,6 +59,7 @@ Page({
         offers,
         earnings: summary,
         credentials,
+        earningItems,
         loading: false,
         selectedId: this.data.selectedId || (taskResult.items[0] && taskResult.items[0].id) || "",
       });

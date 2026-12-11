@@ -317,6 +317,20 @@ class DispatchService {
     return listItems(data).map(DispatchOffer.fromWire).toList();
   }
 
+  Future<List<DispatchEarning>> listEarnings({
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final data = await _transport.request(
+      '/orders/dispatch_earnings',
+      query: <String, String>{
+        'page': '$page',
+        'page_size': '$pageSize',
+      },
+    );
+    return listItems(data).map(DispatchEarning.fromWire).toList();
+  }
+
   Future<DispatchEarningSummary> earningSummary() async {
     final data = await _transport.request('/orders/dispatch_earnings/summary');
     return DispatchEarningSummary.fromWire(resourceItem(data));

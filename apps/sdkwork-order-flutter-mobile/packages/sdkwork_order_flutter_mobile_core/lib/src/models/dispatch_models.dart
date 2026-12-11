@@ -327,3 +327,35 @@ class DispatchEarningSummary {
         settledAmount: asString(wire, const ['settledAmount'], fallback: '0'),
       );
 }
+
+/// One earning row (`DispatchEarningView`); amounts are major-unit decimal
+/// strings. `stageId` is set for professional stage tranches.
+class DispatchEarning {
+  const DispatchEarning({
+    required this.id,
+    required this.taskId,
+    required this.netAmount,
+    required this.status,
+    required this.createdAt,
+    this.stageId,
+  });
+
+  final String id;
+  final String taskId;
+  final String? stageId;
+  final String netAmount;
+  final String status;
+  final String createdAt;
+
+  static DispatchEarning fromWire(Map<String, dynamic> wire) {
+    final stageId = asString(wire, const ['stageId']);
+    return DispatchEarning(
+      id: asString(wire, const ['id']),
+      taskId: asString(wire, const ['taskId']),
+      stageId: stageId.isEmpty ? null : stageId,
+      netAmount: asString(wire, const ['netAmount'], fallback: '0'),
+      status: asString(wire, const ['status'], fallback: 'pending'),
+      createdAt: asString(wire, const ['createdAt']),
+    );
+  }
+}

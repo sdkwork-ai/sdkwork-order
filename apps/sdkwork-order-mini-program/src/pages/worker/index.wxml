@@ -19,6 +19,17 @@
     </block>
   </view>
 
+  <view class="mp-card" wx:if="{{worker && earningItems.length > 0}}">
+    <view class="mp-card-title">收益明细</view>
+    <view wx:for="{{earningItems}}" wx:key="id">
+      <view class="mp-flex-between">
+        <text>¥{{item.netAmount}}{{item.stageId ? ' · 阶段收益' : ' · 任务收益'}}</text>
+        <text class="dispatch-status">{{item.status}}</text>
+      </view>
+      <view class="mp-muted">{{item.createdAt}}</view>
+    </view>
+  </view>
+
   <view class="mp-card" wx:if="{{worker}}">
     <view class="mp-card-title">专业资质证件</view>
     <view wx:if="{{credentials.length === 0}}" class="mp-muted">暂未提交证件；接专业轨任务所需证件类型请向运营确认</view>

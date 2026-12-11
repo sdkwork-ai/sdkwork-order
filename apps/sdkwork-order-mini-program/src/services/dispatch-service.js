@@ -293,6 +293,28 @@ async function createCredential(input) {
   return mapCredential(item);
 }
 
+function mapEarning(record) {
+  const source = record && typeof record === "object" ? record : {};
+  return {
+    id: String(source.id ?? ""),
+    taskId: String(source.taskId ?? ""),
+    stageId: String(source.stageId ?? ""),
+    netAmount: String(source.netAmount ?? "0"),
+    status: String(source.status ?? "pending"),
+    createdAt: String(source.createdAt ?? ""),
+  };
+}
+
+async function listEarnings() {
+  const page = unwrapList(
+    await request({
+      path: "/orders/dispatch_earnings",
+      query: { page: "1", page_size: "20" },
+    }),
+  );
+  return page.items.map(mapEarning);
+}
+
 async function earningSummary() {
   const item = unwrapResource(
     await request({ path: "/orders/dispatch_earnings/summary" }),
@@ -372,5 +394,6 @@ module.exports = {
   updateLocation,
   listCredentials,
   createCredential,
+  listEarnings,
   earningSummary,
 };

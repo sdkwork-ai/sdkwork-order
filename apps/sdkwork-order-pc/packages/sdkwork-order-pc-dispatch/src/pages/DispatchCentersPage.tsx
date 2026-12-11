@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MapPin, RefreshCw } from "lucide-react";
 import type {
   DispatchCredential,
+  DispatchEarning,
   DispatchEarningSummary,
   DispatchHallItem,
   DispatchMaterial,
@@ -76,6 +77,7 @@ export function SdkworkOrderPcDispatchPage({
   const [hall, setHall] = useState<DispatchHallItem[]>([]);
   const [tasks, setTasks] = useState<DispatchTask[]>([]);
   const [earnings, setEarnings] = useState<DispatchEarningSummary | null>(null);
+  const [earningItems, setEarningItems] = useState<DispatchEarning[]>([]);
   const [credentials, setCredentials] = useState<DispatchCredential[]>([]);
   const [selectedId, setSelectedId] = useState(focusTaskId ?? "");
   const [stages, setStages] = useState<DispatchStage[]>([]);
@@ -122,15 +124,20 @@ export function SdkworkOrderPcDispatchPage({
       setOffers(offerList);
       setSelectedId((current) => current || focusTaskId || taskResult.items[0]?.id || "");
       if (me) {
-        const [creds, summary] = await Promise.all([
+        const [creds, summary, earningPage] = await Promise.all([
           service.listCredentials().catch(() => [] as DispatchCredential[]),
           service.earningSummary().catch(() => null),
+          service
+            .listEarnings({ page: 1, pageSize: 20 })
+            .catch(() => ({ items: [] as DispatchEarning[] })),
         ]);
         setCredentials(creds);
         setEarnings(summary);
+        setEarningItems(earningPage.items);
       } else {
         setCredentials([]);
         setEarnings(null);
+        setEarningItems([]);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "加载失败，请稍后重试。");
@@ -345,6 +352,21 @@ export function SdkworkOrderPcDispatchPage({
               </div>
             </section>
           )}
+
+          {worker ? (
+            <section aria-labelledby="pc-dispatch-earnings-title">
+              <h2 id="pc-dispatch-earnings-title">收益明细</h2>
+              {earningItems.length === 0 ? <p>暂无收益记录。</p> : null}
+              <ul>
+                {earningItems.map((earning) => (
+                  <li key={earning.id}>
+                    ¥{text(earning.netAmount)} · {text(earning.status)} · {text(earning.createdAt)}
+                    {earning.stageId ? " · 阶段收益" : " · 任务收益"}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section aria-labelledby="pc-dispatch-offers-title">
             <h2 id="pc-dispatch-offers-title">待接邀约</h2>
