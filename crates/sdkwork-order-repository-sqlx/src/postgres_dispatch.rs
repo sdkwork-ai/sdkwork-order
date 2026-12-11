@@ -18,14 +18,13 @@ use sdkwork_order_service::{
     AccountValueAssetCode, CreateOrderRefundRequestCommand, DispatchActorType,
     DispatchCreateContext, DispatchCreateOutcome, DispatchCredentialCreateCommand,
     DispatchCredentialView, DispatchEarningView, DispatchEventView, DispatchHallItemView,
-    DispatchHallStatisticsView, DispatchMaterialReviewCommand,
-    DispatchMaterialView, DispatchPolicyUpsertCommand, DispatchPolicyView, DispatchProfile,
-    DispatchStageRejectCommand, DispatchStageSubmitCommand,
-    DispatchStageTemplateCreateCommand, DispatchStageTemplateItemView, DispatchStageTemplateView,
-    DispatchStageView, DispatchTaskAction, DispatchTaskActionCommand, DispatchTaskStatus,
-    DispatchTaskStore, DispatchTaskStatisticsView, DispatchTaskView, DispatchViewerRole,
-    DispatchWorkerApplyCommand, DispatchWorkerLocationCommand, DispatchWorkerUpdateCommand,
-    DispatchWorkerView,
+    DispatchHallStatisticsView, DispatchMaterialReviewCommand, DispatchMaterialView,
+    DispatchPolicyUpsertCommand, DispatchPolicyView, DispatchProfile, DispatchStageRejectCommand,
+    DispatchStageSubmitCommand, DispatchStageTemplateCreateCommand, DispatchStageTemplateItemView,
+    DispatchStageTemplateView, DispatchStageView, DispatchTaskAction, DispatchTaskActionCommand,
+    DispatchTaskStatisticsView, DispatchTaskStatus, DispatchTaskStore, DispatchTaskView,
+    DispatchViewerRole, DispatchWorkerApplyCommand, DispatchWorkerLocationCommand,
+    DispatchWorkerUpdateCommand, DispatchWorkerView,
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
@@ -114,7 +113,9 @@ impl PostgresDispatchRepository {
             .begin()
             .await
             .map_err(|e| map_sqlx_store_error("begin dispatch create transaction", e))?;
-        let result = create_task_within_transaction(&mut transaction, context, &order, &snapshot, &now).await;
+        let result =
+            create_task_within_transaction(&mut transaction, context, &order, &snapshot, &now)
+                .await;
         match result {
             Ok(outcome) => {
                 transaction
@@ -243,7 +244,9 @@ impl PostgresDispatchRepository {
             assigned_worker_id: optional_cell(&row, "assigned_worker_id"),
             amount_minor: string_cell(&row, "amount_minor"),
             currency: string_cell(&row, "currency"),
-            commission_rate_bp: row.try_get::<i32, _>("commission_rate_bp").unwrap_or_default(),
+            commission_rate_bp: row
+                .try_get::<i32, _>("commission_rate_bp")
+                .unwrap_or_default(),
             policy_snapshot_json: string_cell(&row, "policy_snapshot_json"),
             round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
             max_rounds: row.try_get::<i32, _>("max_rounds").unwrap_or(5),
@@ -273,7 +276,17 @@ impl PostgresDispatchRepository {
                 return Ok((Vec::new(), 0));
             };
             return self
-                .list_tasks_by_worker(tenant_id, &worker_id, viewer_user_id, status_filter, profile_filter, service_type_filter, order_id_filter, page, page_size)
+                .list_tasks_by_worker(
+                    tenant_id,
+                    &worker_id,
+                    viewer_user_id,
+                    status_filter,
+                    profile_filter,
+                    service_type_filter,
+                    order_id_filter,
+                    page,
+                    page_size,
+                )
                 .await;
         }
         let page_size = page_size.clamp(1, 200);
@@ -316,7 +329,9 @@ impl PostgresDispatchRepository {
             .try_get::<i64, _>("total_items")
             .unwrap_or_default();
         Ok((
-            rows.iter().map(|row| map_task_view(row, viewer_user_id)).collect(),
+            rows.iter()
+                .map(|row| map_task_view(row, viewer_user_id))
+                .collect(),
             total,
         ))
     }
@@ -374,7 +389,9 @@ impl PostgresDispatchRepository {
             .try_get::<i64, _>("total_items")
             .unwrap_or_default();
         Ok((
-            rows.iter().map(|row| map_task_view(row, viewer_user_id)).collect(),
+            rows.iter()
+                .map(|row| map_task_view(row, viewer_user_id))
+                .collect(),
             total,
         ))
     }
@@ -589,8 +606,13 @@ async fn load_paid_order_facts(
     .ok_or_else(|| CommerceServiceError::not_found("order not found for dispatch creation"))?;
     let payment_status = optional_cell(&row, "payment_status").unwrap_or_default();
     let order_status = string_cell(&row, "order_status");
-    let paid = matches!(payment_status.to_ascii_lowercase().as_str(), "success" | "succeeded" | "paid")
-        || matches!(order_status.as_str(), "paid" | "fulfilled" | "completed" | "shipped");
+    let paid = matches!(
+        payment_status.to_ascii_lowercase().as_str(),
+        "success" | "succeeded" | "paid"
+    ) || matches!(
+        order_status.as_str(),
+        "paid" | "fulfilled" | "completed" | "shipped"
+    );
     if !paid {
         return Err(CommerceServiceError::invalid_state(
             "dispatch tasks can only be created for paid orders",
@@ -631,14 +653,18 @@ fn snapshot_str(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
 fn snapshot_f64(value: &serde_json::Value, keys: &[&str]) -> Option<f64> {
     keys.iter().find_map(|key| {
         value.get(*key).and_then(|item| {
-            item.as_f64().or_else(|| item.as_str().and_then(|text| text.trim().parse::<f64>().ok()))
+            item.as_f64().or_else(|| {
+                item.as_str()
+                    .and_then(|text| text.trim().parse::<f64>().ok())
+            })
         })
     })
 }
 
 fn parse_order_snapshot(order: &PaidOrderFacts) -> OrderSnapshot {
     let raw = order.snapshot_json.as_deref().unwrap_or("{}");
-    let value: serde_json::Value = serde_json::from_str(raw).unwrap_or(serde_json::Value::Object(Default::default()));
+    let value: serde_json::Value =
+        serde_json::from_str(raw).unwrap_or(serde_json::Value::Object(Default::default()));
     OrderSnapshot {
         service_type: snapshot_str(&value, &["serviceType", "service_type"]),
         pickup_address: snapshot_str(&value, &["pickupAddress", "pickup_address"]),
@@ -650,7 +676,10 @@ fn parse_order_snapshot(order: &PaidOrderFacts) -> OrderSnapshot {
         dropoff_lat: snapshot_f64(&value, &["dropoffLat", "dropoff_lat"]),
         dropoff_lng: snapshot_f64(&value, &["dropoffLng", "dropoff_lng"]),
         scheduled_at: snapshot_str(&value, &["scheduledAt", "scheduled_at"]),
-        goods_note: snapshot_str(&value, &["goodsNote", "goods_note", "subjectMatter", "subject_matter"]),
+        goods_note: snapshot_str(
+            &value,
+            &["goodsNote", "goods_note", "subjectMatter", "subject_matter"],
+        ),
         preferred_worker_id: snapshot_str(&value, &["preferredWorkerId", "preferred_worker_id"]),
         service_region_code: snapshot_str(&value, &["serviceRegionCode", "service_region_code"]),
     }
@@ -687,8 +716,8 @@ async fn load_policy_facts(
     let Some(row) = row else {
         return Ok(PolicyFacts::defaults(profile));
     };
-    let required: Vec<String> = serde_json::from_str(&string_cell(&row, "required_credential_types"))
-        .unwrap_or_default();
+    let required: Vec<String> =
+        serde_json::from_str(&string_cell(&row, "required_credential_types")).unwrap_or_default();
     Ok(PolicyFacts {
         default_mode: string_cell(&row, "default_mode"),
         radius_meters: row.try_get::<i32, _>("radius_meters").unwrap_or(3000),
@@ -700,8 +729,12 @@ async fn load_policy_facts(
         max_concurrent_tasks: row.try_get::<i32, _>("max_concurrent_tasks").unwrap_or(1),
         allow_grab: row.try_get::<bool, _>("allow_grab").unwrap_or(true),
         required_credential_types: required,
-        restrict_to_merchant_org: row.try_get::<bool, _>("restrict_to_merchant_org").unwrap_or(false),
-        stage_overdue_warn_hours: row.try_get::<i32, _>("stage_overdue_warn_hours").unwrap_or(48),
+        restrict_to_merchant_org: row
+            .try_get::<bool, _>("restrict_to_merchant_org")
+            .unwrap_or(false),
+        stage_overdue_warn_hours: row
+            .try_get::<i32, _>("stage_overdue_warn_hours")
+            .unwrap_or(48),
     })
 }
 
@@ -771,8 +804,11 @@ async fn load_active_template(
                 .try_get::<bool, _>("duration_is_business_days")
                 .unwrap_or(false),
             earning_weight_bp: item.try_get::<i32, _>("earning_weight_bp").unwrap_or(0),
-            required_material_codes: serde_json::from_str(&string_cell(item, "required_material_codes"))
-                .unwrap_or_default(),
+            required_material_codes: serde_json::from_str(&string_cell(
+                item,
+                "required_material_codes",
+            ))
+            .unwrap_or_default(),
         })
         .collect();
     Ok(Some(TemplateData { version, items }))
@@ -908,10 +944,7 @@ fn add_business_days_after(
     while remaining > 0 {
         cursor += chrono::Duration::days(1);
         let weekday = cursor.weekday();
-        let is_weekend = matches!(
-            weekday,
-            chrono::Weekday::Sat | chrono::Weekday::Sun
-        );
+        let is_weekend = matches!(weekday, chrono::Weekday::Sat | chrono::Weekday::Sun);
         let date_key = cursor.format("%Y-%m-%d").to_string();
         if !is_weekend && !holidays.contains(&date_key) {
             remaining -= 1;
@@ -996,7 +1029,11 @@ async fn pick_scored_candidate(
         let (lat, lng) = center.unwrap_or_default();
         query = query.bind(lat).bind(lng).bind(delta_lat).bind(delta_lng);
     } else {
-        query = query.bind(0.0_f64).bind(0.0_f64).bind(0.0_f64).bind(0.0_f64);
+        query = query
+            .bind(0.0_f64)
+            .bind(0.0_f64)
+            .bind(0.0_f64)
+            .bind(0.0_f64);
     }
     query = query.bind(region).bind(&heartbeat_floor);
     let rows = query
@@ -1038,14 +1075,17 @@ async fn pick_scored_candidate(
         let load_score = (1.0 - active as f64 / effective_capacity.max(1) as f64).clamp(0.0, 1.0);
         let (distance_score, distance_meters) = match (center, radius_m) {
             (Some((clat, clng)), Some(radius)) if radius > 0.0 => {
-                let worker_lat: Option<f64> = optional_cell(row, "last_lat")
-                    .and_then(|value| value.trim().parse().ok());
-                let worker_lng: Option<f64> = optional_cell(row, "last_lng")
-                    .and_then(|value| value.trim().parse().ok());
+                let worker_lat: Option<f64> =
+                    optional_cell(row, "last_lat").and_then(|value| value.trim().parse().ok());
+                let worker_lng: Option<f64> =
+                    optional_cell(row, "last_lng").and_then(|value| value.trim().parse().ok());
                 match (worker_lat, worker_lng) {
                     (Some(wlat), Some(wlng)) => {
                         let distance = haversine_meters(clat, clng, wlat, wlng);
-                        ((1.0 - distance / radius).clamp(0.0, 1.0), Some(distance.round() as i64))
+                        (
+                            (1.0 - distance / radius).clamp(0.0, 1.0),
+                            Some(distance.round() as i64),
+                        )
                     }
                     _ => (0.0, None),
                 }
@@ -1073,7 +1113,10 @@ async fn pick_scored_candidate(
                 "totalScore": total,
             }),
         };
-        if best.as_ref().is_none_or(|current| candidate.score > current.score) {
+        if best
+            .as_ref()
+            .is_none_or(|current| candidate.score > current.score)
+        {
             best = Some(candidate);
         }
     }
@@ -1238,7 +1281,10 @@ async fn create_task_within_transaction(
 
     let snapshot_valid = match profile {
         DispatchProfile::Instant => {
-            snapshot.pickup_address.as_deref().is_some_and(|v| !v.trim().is_empty())
+            snapshot
+                .pickup_address
+                .as_deref()
+                .is_some_and(|v| !v.trim().is_empty())
                 || (snapshot.pickup_lat.is_some() && snapshot.pickup_lng.is_some())
         }
         DispatchProfile::Professional => snapshot
@@ -1293,7 +1339,8 @@ async fn create_task_within_transaction(
         mode = "assign".to_owned();
     }
 
-    let (platform_fee, worker_earning) = split_dispatch_amount(order.amount_minor, policy.commission_rate_bp);
+    let (platform_fee, worker_earning) =
+        split_dispatch_amount(order.amount_minor, policy.commission_rate_bp);
     let task_id = sdkwork_utils_rust::uuid();
     let dispatch_no = build_dispatch_no(now, &task_id);
     let pickup_geohash = match (snapshot.pickup_lat, snapshot.pickup_lng) {
@@ -1320,7 +1367,8 @@ async fn create_task_within_transaction(
         ],
         publish_lead_seconds,
     );
-    snapshot_json["templateVersion"] = serde_json::json!(template.as_ref().map(|value| value.version));
+    snapshot_json["templateVersion"] =
+        serde_json::json!(template.as_ref().map(|value| value.version));
 
     sqlx::query(
         r#"
@@ -1483,9 +1531,16 @@ async fn create_task_within_transaction(
         for item in &template_data.items {
             let stage_id = sdkwork_utils_rust::uuid();
             let due_at = if item.duration_is_business_days {
-                add_business_days_after(&cursor, i64::from(item.default_duration_days.max(1)), &holidays)
+                add_business_days_after(
+                    &cursor,
+                    i64::from(item.default_duration_days.max(1)),
+                    &holidays,
+                )
             } else {
-                timestamps_after_seconds(&cursor, i64::from(item.default_duration_days.max(1)) * 86_400)
+                timestamps_after_seconds(
+                    &cursor,
+                    i64::from(item.default_duration_days.max(1)) * 86_400,
+                )
             };
             cursor = due_at.clone();
             sqlx::query(
@@ -1507,7 +1562,10 @@ async fn create_task_within_transaction(
             .bind(item.seq)
             .bind(&due_at)
             .bind(item.earning_weight_bp)
-            .bind(serde_json::to_string(&item.required_material_codes).unwrap_or_else(|_| "[]".to_owned()))
+            .bind(
+                serde_json::to_string(&item.required_material_codes)
+                    .unwrap_or_else(|_| "[]".to_owned()),
+            )
             .bind(now)
             .bind(item.duration_is_business_days)
             .execute(&mut **transaction)
@@ -1557,28 +1615,27 @@ async fn create_task_within_transaction(
         };
         let candidate = match preferred {
             Some(worker) => Some(worker),
-            None => {
-                pick_candidate_worker(
-                    transaction,
-                    &context.tenant_id,
-                    &service_type,
-                    &context.owner_user_id,
-                    restrict_org.as_deref(),
-                    policy.min_credit_score,
-                    &policy.required_credential_types,
-                    policy.max_concurrent_tasks,
-                )
-                .await?
-                .map(|(id, _user_id, organization_id)| WorkerFacts {
-                    id,
-                    organization_id,
-                })
-            }
+            None => pick_candidate_worker(
+                transaction,
+                &context.tenant_id,
+                &service_type,
+                &context.owner_user_id,
+                restrict_org.as_deref(),
+                policy.min_credit_score,
+                &policy.required_credential_types,
+                policy.max_concurrent_tasks,
+            )
+            .await?
+            .map(|(id, _user_id, organization_id)| WorkerFacts {
+                id,
+                organization_id,
+            }),
         };
         match candidate {
             Some(worker) => {
                 let offer_id = sdkwork_utils_rust::uuid();
-                let expires_at = timestamps_after_seconds(now, i64::from(policy.assign_ttl_seconds));
+                let expires_at =
+                    timestamps_after_seconds(now, i64::from(policy.assign_ttl_seconds));
                 sqlx::query(
                     r#"
                     INSERT INTO commerce_dispatch_offer (
@@ -1591,7 +1648,10 @@ async fn create_task_within_transaction(
                 .bind(&offer_id)
                 .bind(&context.tenant_id)
                 .bind(&task_id)
-                .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                .bind(format!(
+                    "OF{}",
+                    &offer_id.replace('-', "")[..10.min(offer_id.len())]
+                ))
                 .bind(&worker.id)
                 .bind(&worker.organization_id)
                 .bind(&expires_at)
@@ -1702,7 +1762,8 @@ async fn create_task_within_transaction(
         match picked {
             Some(candidate) => {
                 let offer_id = sdkwork_utils_rust::uuid();
-                let expires_at = timestamps_after_seconds(now, i64::from(policy.assign_ttl_seconds));
+                let expires_at =
+                    timestamps_after_seconds(now, i64::from(policy.assign_ttl_seconds));
                 sqlx::query(
                     r#"
                     INSERT INTO commerce_dispatch_offer (
@@ -1897,14 +1958,26 @@ impl PostgresDispatchRepository {
         .await
         .map_err(|e| map_sqlx_store_error("load demand claim for record task", e))?;
 
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin record task transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin record task transaction", e))?;
         let result = create_record_task_within_transaction(
-            &mut transaction, context, &order, &snapshot, claim.as_ref(), &now,
+            &mut transaction,
+            context,
+            &order,
+            &snapshot,
+            claim.as_ref(),
+            &now,
         )
         .await;
         match result {
             Ok(outcome) => {
-                transaction.commit().await.map_err(|e| map_sqlx_store_error("commit record task", e))?;
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|e| map_sqlx_store_error("commit record task", e))?;
                 Ok(outcome)
             }
             Err(error) => {
@@ -1972,7 +2045,10 @@ impl PostgresDispatchRepository {
                     profile: string_cell(row, "profile"),
                     service_type: string_cell(row, "service_type"),
                     amount: dispatch_minor_to_major(&string_cell(row, "amount_minor")),
-                    worker_earning: dispatch_minor_to_major(&string_cell(row, "worker_earning_minor")),
+                    worker_earning: dispatch_minor_to_major(&string_cell(
+                        row,
+                        "worker_earning_minor",
+                    )),
                     currency: string_cell(row, "currency"),
                     pickup_area,
                     service_region_code: optional_cell(row, "service_region_code"),
@@ -2028,7 +2104,8 @@ async fn create_record_task_within_transaction(
         DispatchProfile::Professional,
     )
     .await?;
-    let (platform_fee, worker_earning) = split_dispatch_amount(order.amount_minor, policy.commission_rate_bp);
+    let (platform_fee, worker_earning) =
+        split_dispatch_amount(order.amount_minor, policy.commission_rate_bp);
 
     // Record tasks mirror the claim assignee when a worker row exists.
     let worker = match &bidder_user_id {
@@ -2205,14 +2282,18 @@ impl DispatchTaskStore for PostgresDispatchRepository {
         &'a self,
         context: DispatchCreateContext,
     ) -> sdkwork_order_service::DispatchCreateFuture<'a> {
-        Box::pin(async move { PostgresDispatchRepository::create_task_for_paid_order(self, &context).await })
+        Box::pin(async move {
+            PostgresDispatchRepository::create_task_for_paid_order(self, &context).await
+        })
     }
 
     fn create_record_task_for_paid_order<'a>(
         &'a self,
         context: DispatchCreateContext,
     ) -> sdkwork_order_service::DispatchCreateFuture<'a> {
-        Box::pin(async move { PostgresDispatchRepository::create_record_task_for_paid_order(self, &context).await })
+        Box::pin(async move {
+            PostgresDispatchRepository::create_record_task_for_paid_order(self, &context).await
+        })
     }
 }
 
@@ -2241,8 +2322,8 @@ struct SnapshotPolicy {
 }
 
 fn snapshot_policy(facts: &TaskFacts) -> SnapshotPolicy {
-    let value: serde_json::Value =
-        serde_json::from_str(&facts.policy_snapshot_json).unwrap_or(serde_json::Value::Object(Default::default()));
+    let value: serde_json::Value = serde_json::from_str(&facts.policy_snapshot_json)
+        .unwrap_or(serde_json::Value::Object(Default::default()));
     let texts = |key: &str| -> Vec<String> {
         value
             .get(key)
@@ -2257,17 +2338,38 @@ fn snapshot_policy(facts: &TaskFacts) -> SnapshotPolicy {
     };
     SnapshotPolicy {
         required_credential_types: texts("requiredCredentialTypes"),
-        restrict_to_merchant_org: value.get("restrictToMerchantOrg").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        restrict_to_merchant_org: value
+            .get("restrictToMerchantOrg")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         merchant_organization_id: value
             .get("merchantOrganizationId")
             .and_then(serde_json::Value::as_str)
             .map(ToOwned::to_owned),
-        min_credit_score: value.get("minCreditScore").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32,
-        max_concurrent_tasks: value.get("maxConcurrentTasks").and_then(serde_json::Value::as_i64).unwrap_or(1) as i32,
-        allow_grab: value.get("allowGrab").and_then(serde_json::Value::as_bool).unwrap_or(true),
-        cancellation_fee_minor: value.get("cancellationFeeMinor").and_then(serde_json::Value::as_i64).unwrap_or(0) as i128,
-        assign_ttl_seconds: value.get("assignTtlSeconds").and_then(serde_json::Value::as_i64).unwrap_or(120) as i32,
-        radius_meters: value.get("radiusMeters").and_then(serde_json::Value::as_i64).unwrap_or(3000) as i32,
+        min_credit_score: value
+            .get("minCreditScore")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as i32,
+        max_concurrent_tasks: value
+            .get("maxConcurrentTasks")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(1) as i32,
+        allow_grab: value
+            .get("allowGrab")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        cancellation_fee_minor: value
+            .get("cancellationFeeMinor")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as i128,
+        assign_ttl_seconds: value
+            .get("assignTtlSeconds")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(120) as i32,
+        radius_meters: value
+            .get("radiusMeters")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(3000) as i32,
     }
 }
 
@@ -2294,7 +2396,9 @@ async fn load_worker_for_update(
         user_id: string_cell(&row, "user_id"),
         organization_id: string_cell(&row, "organization_id"),
         status: string_cell(&row, "status"),
-        service_types: row.try_get::<Vec<String>, _>("service_types").unwrap_or_default(),
+        service_types: row
+            .try_get::<Vec<String>, _>("service_types")
+            .unwrap_or_default(),
         credit_score: row.try_get::<i32, _>("credit_score").unwrap_or(100),
         capacity: row.try_get::<i32, _>("capacity").unwrap_or(1),
     }))
@@ -2316,7 +2420,11 @@ async fn check_worker_eligible(
             "a requester cannot take their own dispatch task",
         ));
     }
-    if !worker.service_types.iter().any(|item| item == &facts.service_type) {
+    if !worker
+        .service_types
+        .iter()
+        .any(|item| item == &facts.service_type)
+    {
         return Err(CommerceServiceError::unauthorized(
             "worker is not registered for this service type",
         ));
@@ -2336,7 +2444,14 @@ async fn check_worker_eligible(
             }
         }
     }
-    if !worker_credentials_satisfied(transaction, tenant_id, &worker.id, &snapshot.required_credential_types).await? {
+    if !worker_credentials_satisfied(
+        transaction,
+        tenant_id,
+        &worker.id,
+        &snapshot.required_credential_types,
+    )
+    .await?
+    {
         return Err(CommerceServiceError::unauthorized(
             "worker lacks a valid credential for this service",
         ));
@@ -2420,7 +2535,11 @@ impl PostgresDispatchRepository {
         // Idempotent replay: already assigned to this worker.
         if let Some(assigned) = &facts.assigned_worker_id {
             if self.worker_user_id(tenant_id, assigned).await?.as_deref() == Some(user_id)
-                && DispatchTaskStatus::parse(&facts.status).is_some_and(|s| s.is_active() || s == DispatchTaskStatus::Delivered || s == DispatchTaskStatus::Completed)
+                && DispatchTaskStatus::parse(&facts.status).is_some_and(|s| {
+                    s.is_active()
+                        || s == DispatchTaskStatus::Delivered
+                        || s == DispatchTaskStatus::Completed
+                })
             {
                 return self
                     .find_task_for_viewer(tenant_id, task_id, user_id)
@@ -2434,7 +2553,11 @@ impl PostgresDispatchRepository {
             ));
         }
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin grab transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin grab transaction", e))?;
         let worker = load_worker_for_update(&mut transaction, tenant_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::unauthorized("worker registration not found"))?;
@@ -2453,7 +2576,10 @@ impl PostgresDispatchRepository {
         .bind(&offer_id)
         .bind(tenant_id)
         .bind(task_id)
-        .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+        .bind(format!(
+            "OF{}",
+            &offer_id.replace('-', "")[..10.min(offer_id.len())]
+        ))
         .bind(facts.round_no)
         .bind(&worker.id)
         .bind(&worker.organization_id)
@@ -2490,17 +2616,37 @@ impl PostgresDispatchRepository {
             ));
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.assigned", Some("offering"), "assigned",
-            DispatchActorType::Worker, Some(user_id), None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.assigned",
+            Some("offering"),
+            "assigned",
+            DispatchActorType::Worker,
+            Some(user_id),
+            None,
             serde_json::json!({ "workerId": worker.id, "offerId": offer_id, "channel": "hall" }),
-            &format!("{task_id}:assigned:{}", worker.id), &now,
+            &format!("{task_id}:assigned:{}", worker.id),
+            &now,
         )
         .await?;
         if facts.profile == "professional" {
             activate_first_stage_tx(&mut transaction, tenant_id, task_id, &worker.id, &now).await?;
         }
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "assigned", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit grab", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "assigned",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit grab", e))?;
         self.find_task_for_viewer(tenant_id, task_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after grab"))
@@ -2515,7 +2661,11 @@ impl PostgresDispatchRepository {
         _request_no: &str,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin accept transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin accept transaction", e))?;
         // Lock order: task row first, then worker, then offer (matches the
         // scheduler and grab paths, avoiding lock-order inversions).
         let locked = sqlx::query("SELECT status, assigned_worker_id FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
@@ -2533,7 +2683,12 @@ impl PostgresDispatchRepository {
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared for accept"))?;
         if let Some(assigned) = &facts.assigned_worker_id {
-            if self.worker_user_id_in_tx(&mut transaction, tenant_id, assigned).await?.as_deref() == Some(user_id) {
+            if self
+                .worker_user_id_in_tx(&mut transaction, tenant_id, assigned)
+                .await?
+                .as_deref()
+                == Some(user_id)
+            {
                 let _ = transaction.commit().await;
                 return self
                     .find_task_for_viewer(tenant_id, task_id, user_id)
@@ -2563,10 +2718,15 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("lock dispatch offer", e))?;
         let Some(offer) = offer else {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("no active offer for this worker"));
+            return Err(CommerceServiceError::conflict(
+                "no active offer for this worker",
+            ));
         };
         let offer_id = string_cell(&offer, "id");
-        let offer_expires: Option<String> = offer.try_get::<Option<String>, _>("expires_at").ok().flatten();
+        let offer_expires: Option<String> = offer
+            .try_get::<Option<String>, _>("expires_at")
+            .ok()
+            .flatten();
         if let Some(expires_at) = offer_expires.as_deref() {
             if expires_at <= now.as_str() {
                 let _ = transaction.rollback().await;
@@ -2610,17 +2770,37 @@ impl PostgresDispatchRepository {
             ));
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.assigned", Some("offering"), "assigned",
-            DispatchActorType::Worker, Some(user_id), None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.assigned",
+            Some("offering"),
+            "assigned",
+            DispatchActorType::Worker,
+            Some(user_id),
+            None,
             serde_json::json!({ "workerId": worker.id, "offerId": offer_id, "channel": "push" }),
-            &format!("{task_id}:assigned:{}", worker.id), &now,
+            &format!("{task_id}:assigned:{}", worker.id),
+            &now,
         )
         .await?;
         if facts.profile == "professional" {
             activate_first_stage_tx(&mut transaction, tenant_id, task_id, &worker.id, &now).await?;
         }
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "assigned", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit accept", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "assigned",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit accept", e))?;
         self.find_task_for_viewer(tenant_id, task_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after accept"))
@@ -2636,7 +2816,11 @@ impl PostgresDispatchRepository {
         reason: Option<&str>,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin decline transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin decline transaction", e))?;
         let facts = self
             .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
             .await?
@@ -2673,10 +2857,18 @@ impl PostgresDispatchRepository {
         .await
         .map_err(|e| map_sqlx_store_error("count dispatch decline", e))?;
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.offer.declined", Some(&facts.status), &facts.status,
-            DispatchActorType::Worker, Some(user_id), reason,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.offer.declined",
+            Some(&facts.status),
+            &facts.status,
+            DispatchActorType::Worker,
+            Some(user_id),
+            reason,
             serde_json::json!({ "workerId": worker.id }),
-            &format!("{task_id}:declined:{}:{}", worker.id, facts.round_no), &now,
+            &format!("{task_id}:declined:{}:{}", worker.id, facts.round_no),
+            &now,
         )
         .await?;
         if facts.mode == "assign" && facts.status == "offering" && facts.profile == "instant" {
@@ -2691,10 +2883,18 @@ impl PostgresDispatchRepository {
             .await
             .map_err(|e| map_sqlx_store_error("downgrade declined task to grab", e))?;
             insert_event_tx(
-                &mut transaction, tenant_id, task_id, "dispatch.mode_changed", Some("offering"), "offering",
-                DispatchActorType::Worker, Some(user_id), None,
+                &mut transaction,
+                tenant_id,
+                task_id,
+                "dispatch.mode_changed",
+                Some("offering"),
+                "offering",
+                DispatchActorType::Worker,
+                Some(user_id),
+                None,
                 serde_json::json!({ "mode": "grab" }),
-                &format!("{task_id}:mode:grab:decline"), &now,
+                &format!("{task_id}:mode:grab:decline"),
+                &now,
             )
             .await?;
         }
@@ -2741,7 +2941,9 @@ impl PostgresDispatchRepository {
                 Some((lat, lng))
             });
             let region = if profile == DispatchProfile::Professional {
-                geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+                geo_row
+                    .as_ref()
+                    .and_then(|row| optional_cell(row, "service_region_code"))
             } else {
                 None
             };
@@ -2769,7 +2971,8 @@ impl PostgresDispatchRepository {
             .await?
             {
                 let offer_id = sdkwork_utils_rust::uuid();
-                let expires_at = timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
+                let expires_at =
+                    timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
                 sqlx::query(
                     r#"
                     INSERT INTO commerce_dispatch_offer (
@@ -2796,16 +2999,23 @@ impl PostgresDispatchRepository {
                 .await
                 .map_err(|e| map_sqlx_store_error("insert auto repick offer", e))?;
                 insert_event_tx(
-                    &mut transaction, tenant_id, task_id, "dispatch.offer.pushed",
-                    Some("offering"), "offering",
-                    DispatchActorType::System, None, None,
+                    &mut transaction,
+                    tenant_id,
+                    task_id,
+                    "dispatch.offer.pushed",
+                    Some("offering"),
+                    "offering",
+                    DispatchActorType::System,
+                    None,
+                    None,
                     serde_json::json!({
                         "workerId": candidate.worker.id,
                         "offerId": offer_id,
                         "score": candidate.score,
                         "breakdown": candidate.breakdown,
                     }),
-                    &format!("{task_id}:offer:{}:{}", facts.round_no, candidate.worker.id), &now,
+                    &format!("{task_id}:offer:{}:{}", facts.round_no, candidate.worker.id),
+                    &now,
                 )
                 .await?;
                 sqlx::query(
@@ -2819,7 +3029,10 @@ impl PostgresDispatchRepository {
                 .map_err(|e| map_sqlx_store_error("extend auto repick expiry", e))?;
             }
         }
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit decline", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit decline", e))?;
         // The declining worker is no longer a participant, so load without
         // the participant filter and label the actor's own role explicitly.
         let mut view = self
@@ -2835,12 +3048,14 @@ impl PostgresDispatchRepository {
         tenant_id: &str,
         worker_id: &str,
     ) -> Result<Option<String>, CommerceServiceError> {
-        let row = sqlx::query("SELECT user_id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND id = $2")
-            .bind(tenant_id)
-            .bind(worker_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| map_sqlx_store_error("resolve worker user", e))?;
+        let row = sqlx::query(
+            "SELECT user_id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant_id)
+        .bind(worker_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("resolve worker user", e))?;
         Ok(row.and_then(|row| row.try_get::<String, _>("user_id").ok()))
     }
 
@@ -2850,12 +3065,14 @@ impl PostgresDispatchRepository {
         tenant_id: &str,
         worker_id: &str,
     ) -> Result<Option<String>, CommerceServiceError> {
-        let row = sqlx::query("SELECT user_id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND id = $2")
-            .bind(tenant_id)
-            .bind(worker_id)
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(|e| map_sqlx_store_error("resolve worker user (tx)", e))?;
+        let row = sqlx::query(
+            "SELECT user_id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant_id)
+        .bind(worker_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|e| map_sqlx_store_error("resolve worker user (tx)", e))?;
         Ok(row.and_then(|row| row.try_get::<String, _>("user_id").ok()))
     }
 
@@ -2900,7 +3117,9 @@ impl PostgresDispatchRepository {
             assigned_worker_id: optional_cell(&row, "assigned_worker_id"),
             amount_minor: string_cell(&row, "amount_minor"),
             currency: string_cell(&row, "currency"),
-            commission_rate_bp: row.try_get::<i32, _>("commission_rate_bp").unwrap_or_default(),
+            commission_rate_bp: row
+                .try_get::<i32, _>("commission_rate_bp")
+                .unwrap_or_default(),
             policy_snapshot_json: string_cell(&row, "policy_snapshot_json"),
             round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
             max_rounds: row.try_get::<i32, _>("max_rounds").unwrap_or(5),
@@ -2935,7 +3154,9 @@ impl PostgresDispatchRepository {
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("dispatch task not found"))?;
         let Some(worker_id) = facts.assigned_worker_id.clone() else {
-            return Err(CommerceServiceError::conflict("task has no assigned worker"));
+            return Err(CommerceServiceError::conflict(
+                "task has no assigned worker",
+            ));
         };
         if self.worker_user_id(tenant_id, &worker_id).await?.as_deref() != Some(user_id) {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
@@ -2961,19 +3182,36 @@ impl PostgresDispatchRepository {
         action: DispatchTaskAction,
         command: &DispatchTaskActionCommand,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
-        let (facts, worker_id) = self.require_assigned_worker(tenant_id, task_id, user_id).await?;
+        let (facts, worker_id) = self
+            .require_assigned_worker(tenant_id, task_id, user_id)
+            .await?;
         let current = DispatchTaskStatus::parse(&facts.status)
             .ok_or_else(|| CommerceServiceError::storage("unknown dispatch task status"))?;
         let next = action.validate(current)?;
-        if facts.profile == "professional" && matches!(action, DispatchTaskAction::Arrive | DispatchTaskAction::Deliver) {
+        if facts.profile == "professional"
+            && matches!(
+                action,
+                DispatchTaskAction::Arrive | DispatchTaskAction::Deliver
+            )
+        {
             return Err(CommerceServiceError::conflict(
                 "professional tasks advance by stage submission, not arrival/delivery check-in",
             ));
         }
         if action == DispatchTaskAction::Deliver
             && command.attachment_urls.is_empty()
-            && command.delivery_note.as_deref().map(str::trim).unwrap_or("").is_empty()
-            && command.note.as_deref().map(str::trim).unwrap_or("").is_empty()
+            && command
+                .delivery_note
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            && command
+                .note
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
         {
             return Err(CommerceServiceError::validation(
                 "delivery requires a delivery note or attachmentUrls",
@@ -2985,7 +3223,11 @@ impl PostgresDispatchRepository {
             }
         }
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin worker transition", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin worker transition", e))?;
         let (milestone_sql, clear_assignment): (&str, bool) = match action {
             DispatchTaskAction::Arrive => ("arrived_at = CAST($6 AS TIMESTAMPTZ),", false),
             DispatchTaskAction::Start => ("started_at = CAST($6 AS TIMESTAMPTZ),", false),
@@ -2996,7 +3238,9 @@ impl PostgresDispatchRepository {
         let attachments = if command.attachment_urls.is_empty() {
             None
         } else {
-            Some(serde_json::to_string(&command.attachment_urls).unwrap_or_else(|_| "[]".to_owned()))
+            Some(
+                serde_json::to_string(&command.attachment_urls).unwrap_or_else(|_| "[]".to_owned()),
+            )
         };
         // The milestone fragment is one of four compile-time literals above.
         #[allow(clippy::unknown_clippy_lints)]
@@ -3032,7 +3276,9 @@ impl PostgresDispatchRepository {
             .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         if action == DispatchTaskAction::Release {
             sqlx::query(
@@ -3063,13 +3309,25 @@ impl PostgresDispatchRepository {
             _ => ("dispatch.updated", None),
         };
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, event_type, Some(current.as_str()), next.as_str(),
-            DispatchActorType::Worker, Some(user_id), message,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            event_type,
+            Some(current.as_str()),
+            next.as_str(),
+            DispatchActorType::Worker,
+            Some(user_id),
+            message,
             serde_json::json!({
                 "lat": command.lat, "lng": command.lng,
                 "attachmentCount": command.attachment_urls.len(),
             }),
-            &format!("{task_id}:{}:{}", action_event_key(action), current.as_str()), &now,
+            &format!(
+                "{task_id}:{}:{}",
+                action_event_key(action),
+                current.as_str()
+            ),
+            &now,
         )
         .await?;
         if action == DispatchTaskAction::Start && facts.profile == "professional" {
@@ -3081,18 +3339,28 @@ impl PostgresDispatchRepository {
             _ => (None, None),
         };
         update_order_projection_tx(
-            &mut transaction, tenant_id, &facts.order_id, next.as_str(),
-            order_status, fulfillment_status, &now,
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            next.as_str(),
+            order_status,
+            fulfillment_status,
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit worker transition", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit worker transition", e))?;
         // Release clears the assignment, so the actor is no longer a
         // participant; load unfiltered and label the actor's role.
         if action == DispatchTaskAction::Release {
             let mut view = self
                 .find_task_any(tenant_id, task_id)
                 .await?
-                .ok_or_else(|| CommerceServiceError::storage("task disappeared after transition"))?;
+                .ok_or_else(|| {
+                    CommerceServiceError::storage("task disappeared after transition")
+                })?;
             view.role = "worker".to_owned();
             return Ok(view);
         }
@@ -3108,7 +3376,14 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchTaskActionCommand,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
-        self.apply_worker_transition(tenant_id, task_id, user_id, DispatchTaskAction::Arrive, command).await
+        self.apply_worker_transition(
+            tenant_id,
+            task_id,
+            user_id,
+            DispatchTaskAction::Arrive,
+            command,
+        )
+        .await
     }
 
     pub async fn start_task(
@@ -3118,7 +3393,14 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchTaskActionCommand,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
-        self.apply_worker_transition(tenant_id, task_id, user_id, DispatchTaskAction::Start, command).await
+        self.apply_worker_transition(
+            tenant_id,
+            task_id,
+            user_id,
+            DispatchTaskAction::Start,
+            command,
+        )
+        .await
     }
 
     pub async fn deliver_task(
@@ -3128,7 +3410,14 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchTaskActionCommand,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
-        self.apply_worker_transition(tenant_id, task_id, user_id, DispatchTaskAction::Deliver, command).await
+        self.apply_worker_transition(
+            tenant_id,
+            task_id,
+            user_id,
+            DispatchTaskAction::Deliver,
+            command,
+        )
+        .await
     }
 
     pub async fn release_task(
@@ -3138,7 +3427,14 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchTaskActionCommand,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
-        self.apply_worker_transition(tenant_id, task_id, user_id, DispatchTaskAction::Release, command).await
+        self.apply_worker_transition(
+            tenant_id,
+            task_id,
+            user_id,
+            DispatchTaskAction::Release,
+            command,
+        )
+        .await
     }
 
     /// Requester acceptance. Instant: creates the earning. Professional:
@@ -3162,11 +3458,17 @@ impl PostgresDispatchRepository {
         DispatchTaskAction::Complete.validate(current)?;
         if let Some(rating) = command.rating {
             if !(1..=5).contains(&rating) {
-                return Err(CommerceServiceError::validation("rating must be between 1 and 5"));
+                return Err(CommerceServiceError::validation(
+                    "rating must be between 1 and 5",
+                ));
             }
         }
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin complete transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin complete transaction", e))?;
         if facts.profile == "professional" {
             let open_stages: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM commerce_dispatch_task_stage WHERE tenant_id = $1 AND task_id = $2 AND status NOT IN ('confirmed', 'skipped')",
@@ -3200,7 +3502,9 @@ impl PostgresDispatchRepository {
         .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         // Earning: instant track settles from the task amounts; professional
         // tranches already exist per confirmed stage. Only backfill a single
@@ -3265,18 +3569,34 @@ impl PostgresDispatchRepository {
                 .map_err(|e| map_sqlx_store_error("update worker completion stats", e))?;
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.completed", Some("delivered"), "completed",
-            DispatchActorType::Requester, Some(user_id), command.note.as_deref(),
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.completed",
+            Some("delivered"),
+            "completed",
+            DispatchActorType::Requester,
+            Some(user_id),
+            command.note.as_deref(),
             serde_json::json!({ "rating": command.rating }),
-            &format!("{task_id}:completed"), &now,
+            &format!("{task_id}:completed"),
+            &now,
         )
         .await?;
         update_order_projection_tx(
-            &mut transaction, tenant_id, &facts.order_id, "completed",
-            Some("completed"), Some("fulfilled"), &now,
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "completed",
+            Some("completed"),
+            Some("fulfilled"),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit complete", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit complete", e))?;
         self.find_task_for_viewer(tenant_id, task_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after complete"))
@@ -3307,7 +3627,11 @@ impl PostgresDispatchRepository {
             .ok_or_else(|| CommerceServiceError::storage("unknown dispatch task status"))?;
         let next = DispatchTaskAction::Rework.validate(current)?;
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin rework transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin rework transaction", e))?;
         let updated = sqlx::query(
             r#"
             UPDATE commerce_dispatch_task SET
@@ -3325,20 +3649,39 @@ impl PostgresDispatchRepository {
         .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.rework_requested", Some("delivered"), "in_service",
-            DispatchActorType::Requester, Some(user_id), command.reason.as_deref().or(command.note.as_deref()),
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.rework_requested",
+            Some("delivered"),
+            "in_service",
+            DispatchActorType::Requester,
+            Some(user_id),
+            command.reason.as_deref().or(command.note.as_deref()),
             serde_json::json!({}),
-            &format!("{task_id}:rework:{}", facts.version), &now,
+            &format!("{task_id}:rework:{}", facts.version),
+            &now,
         )
         .await?;
         update_order_projection_tx(
-            &mut transaction, tenant_id, &facts.order_id, "in_service", None, Some("processing"), &now,
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "in_service",
+            None,
+            Some("processing"),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit rework", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit rework", e))?;
         self.find_task_for_viewer(tenant_id, task_id, user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after rework"))
@@ -3397,8 +3740,21 @@ impl PostgresDispatchRepository {
             .ok_or_else(|| CommerceServiceError::storage("unknown dispatch task status"))?;
         DispatchTaskAction::Cancel.validate(current)?;
         let gross: i128 = facts.amount_minor.trim().parse().unwrap_or(0);
-        self.create_cancel_refund(tenant_id, &facts, gross, command.reason.as_deref().or(command.note.as_deref())).await?;
-        self.finalize_task_cancellation(tenant_id, &facts, DispatchActorType::Requester, user_id, command.reason.as_deref()).await
+        self.create_cancel_refund(
+            tenant_id,
+            &facts,
+            gross,
+            command.reason.as_deref().or(command.note.as_deref()),
+        )
+        .await?;
+        self.finalize_task_cancellation(
+            tenant_id,
+            &facts,
+            DispatchActorType::Requester,
+            user_id,
+            command.reason.as_deref(),
+        )
+        .await
     }
 
     /// Operator cancellation (also after acceptance, before in-service
@@ -3441,14 +3797,23 @@ impl PostgresDispatchRepository {
             .fetch_one(&self.pool)
             .await
             .map_err(|e| map_sqlx_store_error("sum unconfirmed stage weights", e))?;
-            professional_refundable_minor(gross, unconfirmed_bp as i32) - snapshot.cancellation_fee_minor
+            professional_refundable_minor(gross, unconfirmed_bp as i32)
+                - snapshot.cancellation_fee_minor
         } else if current.is_active() {
             gross - snapshot.cancellation_fee_minor
         } else {
             gross
         };
-        self.create_cancel_refund(tenant_id, &facts, refundable.max(0), reason).await?;
-        self.finalize_task_cancellation(tenant_id, &facts, DispatchActorType::Operator, operator_id, reason).await
+        self.create_cancel_refund(tenant_id, &facts, refundable.max(0), reason)
+            .await?;
+        self.finalize_task_cancellation(
+            tenant_id,
+            &facts,
+            DispatchActorType::Operator,
+            operator_id,
+            reason,
+        )
+        .await
     }
 
     async fn finalize_task_cancellation(
@@ -3460,7 +3825,11 @@ impl PostgresDispatchRepository {
         reason: Option<&str>,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin cancel transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin cancel transaction", e))?;
         let updated = sqlx::query(
             r#"
             UPDATE commerce_dispatch_task SET
@@ -3484,7 +3853,9 @@ impl PostgresDispatchRepository {
             let _ = transaction.rollback().await;
             // Refund request already exists under the deterministic
             // idempotency key; a retry of the whole action converges here.
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         // Reverse pending tranches of unconfirmed stages (professional).
         sqlx::query(
@@ -3503,17 +3874,34 @@ impl PostgresDispatchRepository {
         .await
         .map_err(|e| map_sqlx_store_error("reverse unconfirmed tranches", e))?;
         insert_event_tx(
-            &mut transaction, tenant_id, &facts.id, "dispatch.cancelled", Some(&facts.status), "cancelled",
-            actor_type, Some(actor_id), reason,
+            &mut transaction,
+            tenant_id,
+            &facts.id,
+            "dispatch.cancelled",
+            Some(&facts.status),
+            "cancelled",
+            actor_type,
+            Some(actor_id),
+            reason,
             serde_json::json!({ "orderId": facts.order_id }),
-            &format!("{}:cancelled:{}", facts.id, facts.status), &now,
+            &format!("{}:cancelled:{}", facts.id, facts.status),
+            &now,
         )
         .await?;
         update_order_projection_tx(
-            &mut transaction, tenant_id, &facts.order_id, "cancelled", None, None, &now,
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "cancelled",
+            None,
+            None,
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit cancel", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit cancel", e))?;
         self.find_task_any(tenant_id, &facts.id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after cancel"))
@@ -3529,16 +3917,29 @@ impl PostgresDispatchRepository {
         operator_id: &str,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin assign transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin assign transaction", e))?;
         let facts = self
             .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("dispatch task not found"))?;
         let current = DispatchTaskStatus::parse(&facts.status)
             .ok_or_else(|| CommerceServiceError::storage("unknown dispatch task status"))?;
-        if matches!(current, DispatchTaskStatus::Completed | DispatchTaskStatus::Settled | DispatchTaskStatus::Cancelled | DispatchTaskStatus::InService | DispatchTaskStatus::Delivered) {
+        if matches!(
+            current,
+            DispatchTaskStatus::Completed
+                | DispatchTaskStatus::Settled
+                | DispatchTaskStatus::Cancelled
+                | DispatchTaskStatus::InService
+                | DispatchTaskStatus::Delivered
+        ) {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task in this status cannot be (re)assigned"));
+            return Err(CommerceServiceError::conflict(
+                "task in this status cannot be (re)assigned",
+            ));
         }
         let worker = load_worker_for_update(&mut transaction, tenant_id, worker_user_id)
             .await?
@@ -3577,7 +3978,11 @@ impl PostgresDispatchRepository {
             tenant_id,
             facts.requester_org_id.as_deref(),
             &facts.service_type,
-            if facts.profile == "professional" { DispatchProfile::Professional } else { DispatchProfile::Instant },
+            if facts.profile == "professional" {
+                DispatchProfile::Professional
+            } else {
+                DispatchProfile::Instant
+            },
         )
         .await?;
         let offer_id = sdkwork_utils_rust::uuid();
@@ -3594,7 +3999,10 @@ impl PostgresDispatchRepository {
         .bind(&offer_id)
         .bind(tenant_id)
         .bind(task_id)
-        .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+        .bind(format!(
+            "OF{}",
+            &offer_id.replace('-', "")[..10.min(offer_id.len())]
+        ))
         .bind(facts.round_no)
         .bind(&worker.id)
         .bind(&worker.organization_id)
@@ -3623,7 +4031,9 @@ impl PostgresDispatchRepository {
         .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         if facts.profile == "professional" {
             sqlx::query(
@@ -3637,14 +4047,34 @@ impl PostgresDispatchRepository {
             .map_err(|e| map_sqlx_store_error("reset stage worker on reassign", e))?;
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.offer.pushed", Some(&facts.status), "offering",
-            DispatchActorType::Operator, Some(operator_id), None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.offer.pushed",
+            Some(&facts.status),
+            "offering",
+            DispatchActorType::Operator,
+            Some(operator_id),
+            None,
             serde_json::json!({ "workerId": worker.id, "previousWorkerId": previous_worker }),
-            &format!("{task_id}:operator-assign:{}:{}", worker.id, facts.version), &now,
+            &format!("{task_id}:operator-assign:{}:{}", worker.id, facts.version),
+            &now,
         )
         .await?;
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "offering", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit assign", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "offering",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit assign", e))?;
         self.find_task_any(tenant_id, task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after assign"))
@@ -3710,7 +4140,11 @@ impl PostgresDispatchRepository {
         request_no: &str,
     ) -> Result<sdkwork_order_service::DispatchClaimHandoffView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin claim handoff", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin claim handoff", e))?;
         let claim = sqlx::query(
             r#"
             SELECT id, organization_id, demand_id, demand_title, demand_type,
@@ -3760,19 +4194,29 @@ impl PostgresDispatchRepository {
                 "only an awarded demand claim can be handed off to an order",
             ));
         }
-        let organization_id = optional_cell(&claim, "organization_id").unwrap_or_else(|| "0".to_owned());
+        let organization_id =
+            optional_cell(&claim, "organization_id").unwrap_or_else(|| "0".to_owned());
         let publisher_user_id = string_cell(&claim, "publisher_user_id");
         let demand_type = string_cell(&claim, "demand_type");
         let demand_title = string_cell(&claim, "demand_title");
         let quote_minor = string_cell(&claim, "quote_amount_minor");
         let currency = {
             let value = string_cell(&claim, "quote_currency");
-            if value.trim().is_empty() { "CNY".to_owned() } else { value }
+            if value.trim().is_empty() {
+                "CNY".to_owned()
+            } else {
+                value
+            }
         };
         let order_id = sdkwork_utils_rust::uuid();
         let order_no = format!(
             "NO{}",
-            order_id.replace('-', "").chars().filter(|ch| ch.is_ascii_digit()).take(18).collect::<String>()
+            order_id
+                .replace('-', "")
+                .chars()
+                .filter(|ch| ch.is_ascii_digit())
+                .take(18)
+                .collect::<String>()
         );
         let idempotency_key = format!("claim-handoff:{claim_id}");
         sqlx::query(
@@ -3854,7 +4298,10 @@ impl PostgresDispatchRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|e| map_sqlx_store_error("link claim to handed-off order", e))?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit claim handoff", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit claim handoff", e))?;
         Ok(sdkwork_order_service::DispatchClaimHandoffView {
             order_id,
             order_no,
@@ -3872,21 +4319,31 @@ impl PostgresDispatchRepository {
         operator_id: &str,
     ) -> Result<DispatchTaskView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin reopen transaction", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin reopen transaction", e))?;
         let facts = self
             .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("dispatch task not found"))?;
         if facts.status != "expired" {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("only expired tasks can be reopened"));
+            return Err(CommerceServiceError::conflict(
+                "only expired tasks can be reopened",
+            ));
         }
         let policy = load_policy_facts(
             &mut transaction,
             tenant_id,
             facts.requester_org_id.as_deref(),
             &facts.service_type,
-            if facts.profile == "professional" { DispatchProfile::Professional } else { DispatchProfile::Instant },
+            if facts.profile == "professional" {
+                DispatchProfile::Professional
+            } else {
+                DispatchProfile::Instant
+            },
         )
         .await?;
         let expires_at = timestamps_after_seconds(&now, i64::from(policy.offer_ttl_seconds));
@@ -3907,17 +4364,39 @@ impl PostgresDispatchRepository {
         .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("task status changed; refresh and retry"));
+            return Err(CommerceServiceError::conflict(
+                "task status changed; refresh and retry",
+            ));
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.reopened", Some("expired"), "offering",
-            DispatchActorType::Operator, Some(operator_id), None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.reopened",
+            Some("expired"),
+            "offering",
+            DispatchActorType::Operator,
+            Some(operator_id),
+            None,
             serde_json::json!({}),
-            &format!("{task_id}:reopened:{}", facts.version), &now,
+            &format!("{task_id}:reopened:{}", facts.version),
+            &now,
         )
         .await?;
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "offering", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit reopen", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "offering",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit reopen", e))?;
         self.find_task_any(tenant_id, task_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("task disappeared after reopen"))
@@ -3989,7 +4468,11 @@ impl PostgresDispatchRepository {
             ORDER BY {order_expr} t.created_at ASC, t.id ASC
             LIMIT $6 OFFSET {offset_param}
             "#,
-            order_expr = if has_geo { "distance_m ASC NULLS LAST," } else { "" },
+            order_expr = if has_geo {
+                "distance_m ASC NULLS LAST,"
+            } else {
+                ""
+            },
             offset_param = if has_geo { "$11" } else { "$7" },
         );
         let mut query = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
@@ -4131,7 +4614,9 @@ impl PostgresDispatchRepository {
             user_id: string_cell(&row, "user_id"),
             organization_id: string_cell(&row, "organization_id"),
             status: string_cell(&row, "status"),
-            service_types: row.try_get::<Vec<String>, _>("service_types").unwrap_or_default(),
+            service_types: row
+                .try_get::<Vec<String>, _>("service_types")
+                .unwrap_or_default(),
             credit_score: row.try_get::<i32, _>("credit_score").unwrap_or(100),
             capacity: row.try_get::<i32, _>("capacity").unwrap_or(1),
         }))
@@ -4159,7 +4644,10 @@ impl PostgresDispatchRepository {
     ) -> Result<DispatchWorkerView, CommerceServiceError> {
         let now = now_ts();
         let worker_id = sdkwork_utils_rust::uuid();
-        let worker_no = format!("W{}", &worker_id.replace('-', "")[..10.min(worker_id.len())]);
+        let worker_no = format!(
+            "W{}",
+            &worker_id.replace('-', "")[..10.min(worker_id.len())]
+        );
         sqlx::query(
             r#"
             INSERT INTO commerce_dispatch_worker (
@@ -4245,7 +4733,9 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("update dispatch worker", e))?
         .rows_affected();
         if updated == 0 {
-            return Err(CommerceServiceError::not_found("worker registration not found"));
+            return Err(CommerceServiceError::not_found(
+                "worker registration not found",
+            ));
         }
         self.find_worker_view(tenant_id, user_id)
             .await?
@@ -4314,11 +4804,15 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("update worker location", e))?
         .rows_affected();
         if updated == 0 {
-            return Err(CommerceServiceError::not_found("worker registration not found"));
+            return Err(CommerceServiceError::not_found(
+                "worker registration not found",
+            ));
         }
         self.find_worker_view(tenant_id, user_id)
             .await?
-            .ok_or_else(|| CommerceServiceError::storage("worker disappeared after location update"))
+            .ok_or_else(|| {
+                CommerceServiceError::storage("worker disappeared after location update")
+            })
     }
 
     /// Backend worker list (operator surface).
@@ -4463,7 +4957,12 @@ impl PostgresDispatchRepository {
         .await
         .map_err(|e| map_sqlx_store_error("insert dispatch credential", e))?;
         let resolved_id = if let Some(existing) = self
-            .find_credential_id(tenant_id, &worker.id, command.credential_type.trim(), command.cert_no.trim())
+            .find_credential_id(
+                tenant_id,
+                &worker.id,
+                command.credential_type.trim(),
+                command.cert_no.trim(),
+            )
             .await?
         {
             existing
@@ -4591,7 +5090,9 @@ impl PostgresDispatchRepository {
             .rows_affected()
         };
         if updated == 0 {
-            return Err(CommerceServiceError::conflict("credential is not pending review"));
+            return Err(CommerceServiceError::conflict(
+                "credential is not pending review",
+            ));
         }
         self.find_credential_view(tenant_id, credential_id)
             .await?
@@ -4646,8 +5147,9 @@ impl PostgresDispatchRepository {
         tenant_id: &str,
         command: &DispatchPolicyUpsertCommand,
     ) -> Result<DispatchPolicyView, CommerceServiceError> {
-        let profile = DispatchProfile::parse(&command.profile)
-            .ok_or_else(|| CommerceServiceError::validation("profile must be instant or professional"))?;
+        let profile = DispatchProfile::parse(&command.profile).ok_or_else(|| {
+            CommerceServiceError::validation("profile must be instant or professional")
+        })?;
         if command.service_type.trim().is_empty() {
             return Err(CommerceServiceError::validation("serviceType is required"));
         }
@@ -4661,8 +5163,13 @@ impl PostgresDispatchRepository {
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| map_sqlx_store_error("find dispatch policy", e))?;
-        let required_json = serde_json::to_string(&command.required_credential_types.clone().unwrap_or_default())
-            .unwrap_or_else(|_| "[]".to_owned());
+        let required_json = serde_json::to_string(
+            &command
+                .required_credential_types
+                .clone()
+                .unwrap_or_default(),
+        )
+        .unwrap_or_else(|_| "[]".to_owned());
         if let Some(row) = existing {
             let policy_id = string_cell(&row, "id");
             sqlx::query(
@@ -4722,18 +5229,51 @@ impl PostgresDispatchRepository {
             .bind(org)
             .bind(command.service_type.trim())
             .bind(profile.as_str())
-            .bind(command.default_mode.as_deref().unwrap_or(&defaults.default_mode))
+            .bind(
+                command
+                    .default_mode
+                    .as_deref()
+                    .unwrap_or(&defaults.default_mode),
+            )
             .bind(command.radius_meters.unwrap_or(defaults.radius_meters))
             .bind(command.max_rounds.unwrap_or(defaults.max_rounds))
-            .bind(command.offer_ttl_seconds.unwrap_or(defaults.offer_ttl_seconds))
-            .bind(command.assign_ttl_seconds.unwrap_or(defaults.assign_ttl_seconds))
-            .bind(command.commission_rate_bp.unwrap_or(defaults.commission_rate_bp))
-            .bind(command.min_credit_score.unwrap_or(defaults.min_credit_score))
-            .bind(command.max_concurrent_tasks.unwrap_or(defaults.max_concurrent_tasks))
+            .bind(
+                command
+                    .offer_ttl_seconds
+                    .unwrap_or(defaults.offer_ttl_seconds),
+            )
+            .bind(
+                command
+                    .assign_ttl_seconds
+                    .unwrap_or(defaults.assign_ttl_seconds),
+            )
+            .bind(
+                command
+                    .commission_rate_bp
+                    .unwrap_or(defaults.commission_rate_bp),
+            )
+            .bind(
+                command
+                    .min_credit_score
+                    .unwrap_or(defaults.min_credit_score),
+            )
+            .bind(
+                command
+                    .max_concurrent_tasks
+                    .unwrap_or(defaults.max_concurrent_tasks),
+            )
             .bind(command.allow_grab.unwrap_or(defaults.allow_grab))
             .bind(&required_json)
-            .bind(command.restrict_to_merchant_org.unwrap_or(defaults.restrict_to_merchant_org))
-            .bind(command.stage_overdue_warn_hours.unwrap_or(defaults.stage_overdue_warn_hours))
+            .bind(
+                command
+                    .restrict_to_merchant_org
+                    .unwrap_or(defaults.restrict_to_merchant_org),
+            )
+            .bind(
+                command
+                    .stage_overdue_warn_hours
+                    .unwrap_or(defaults.stage_overdue_warn_hours),
+            )
             .bind(&now)
             .execute(&self.pool)
             .await
@@ -4809,7 +5349,10 @@ impl PostgresDispatchRepository {
             .map_err(|e| map_sqlx_store_error("count dispatch tasks (backend)", e))?
             .try_get::<i64, _>("total_items")
             .unwrap_or_default();
-        Ok((rows.iter().map(|row| map_task_view(row, "")).collect(), total))
+        Ok((
+            rows.iter().map(|row| map_task_view(row, "")).collect(),
+            total,
+        ))
     }
 }
 
@@ -4825,7 +5368,11 @@ impl PostgresDispatchRepository {
         validate_stage_template_command(command)?;
         let org = organization_id.unwrap_or("0");
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin template create", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin template create", e))?;
         let version: i32 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0) + 1 FROM commerce_dispatch_stage_template WHERE tenant_id = $1 AND organization_id = $2 AND service_type = $3",
         )
@@ -4853,8 +5400,18 @@ impl PostgresDispatchRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|e| map_sqlx_store_error("insert stage template", e))?;
-        insert_template_items(&mut transaction, tenant_id, &template_id, &command.items, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit template create", e))?;
+        insert_template_items(
+            &mut transaction,
+            tenant_id,
+            &template_id,
+            &command.items,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit template create", e))?;
         self.find_template_view(tenant_id, &template_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("template disappeared after create"))
@@ -4869,7 +5426,11 @@ impl PostgresDispatchRepository {
     ) -> Result<DispatchStageTemplateView, CommerceServiceError> {
         validate_stage_template_command(command)?;
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin template update", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin template update", e))?;
         let row = sqlx::query(
             "SELECT status FROM commerce_dispatch_stage_template WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -4884,7 +5445,9 @@ impl PostgresDispatchRepository {
         };
         if string_cell(&row, "status") != "draft" {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("only draft templates can be edited"));
+            return Err(CommerceServiceError::conflict(
+                "only draft templates can be edited",
+            ));
         }
         sqlx::query("DELETE FROM commerce_dispatch_stage_template_item WHERE tenant_id = $1 AND template_id = $2")
             .bind(tenant_id)
@@ -4892,7 +5455,14 @@ impl PostgresDispatchRepository {
             .execute(&mut *transaction)
             .await
             .map_err(|e| map_sqlx_store_error("clear template items", e))?;
-        insert_template_items(&mut transaction, tenant_id, template_id, &command.items, &now).await?;
+        insert_template_items(
+            &mut transaction,
+            tenant_id,
+            template_id,
+            &command.items,
+            &now,
+        )
+        .await?;
         sqlx::query(
             "UPDATE commerce_dispatch_stage_template SET updated_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2",
         )
@@ -4902,7 +5472,10 @@ impl PostgresDispatchRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|e| map_sqlx_store_error("touch stage template", e))?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit template update", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit template update", e))?;
         self.find_template_view(tenant_id, template_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("template disappeared after update"))
@@ -4915,7 +5488,11 @@ impl PostgresDispatchRepository {
         template_id: &str,
     ) -> Result<DispatchStageTemplateView, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin template activate", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin template activate", e))?;
         let row = sqlx::query(
             "SELECT organization_id, service_type, status FROM commerce_dispatch_stage_template WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -4930,7 +5507,9 @@ impl PostgresDispatchRepository {
         };
         if string_cell(&row, "status") != "draft" {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("only draft templates can be activated"));
+            return Err(CommerceServiceError::conflict(
+                "only draft templates can be activated",
+            ));
         }
         let org = string_cell(&row, "organization_id");
         let service_type = string_cell(&row, "service_type");
@@ -4953,7 +5532,10 @@ impl PostgresDispatchRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|e| map_sqlx_store_error("activate stage template", e))?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit template activate", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit template activate", e))?;
         self.find_template_view(tenant_id, template_id)
             .await?
             .ok_or_else(|| CommerceServiceError::storage("template disappeared after activate"))
@@ -5037,13 +5619,22 @@ impl PostgresDispatchRepository {
                     name: string_cell(item, "name"),
                     seq: item.try_get::<i32, _>("seq").unwrap_or(0),
                     description: optional_cell(item, "description"),
-                    default_duration_days: item.try_get::<i32, _>("default_duration_days").unwrap_or(1),
+                    default_duration_days: item
+                        .try_get::<i32, _>("default_duration_days")
+                        .unwrap_or(1),
                     duration_is_business_days: item
                         .try_get::<bool, _>("duration_is_business_days")
                         .unwrap_or(false),
-                    deliverable_required: item.try_get::<bool, _>("deliverable_required").unwrap_or(true),
-                    client_confirm_required: item.try_get::<bool, _>("client_confirm_required").unwrap_or(true),
-                    auto_confirm_days: item.try_get::<Option<i32>, _>("auto_confirm_days").ok().flatten(),
+                    deliverable_required: item
+                        .try_get::<bool, _>("deliverable_required")
+                        .unwrap_or(true),
+                    client_confirm_required: item
+                        .try_get::<bool, _>("client_confirm_required")
+                        .unwrap_or(true),
+                    auto_confirm_days: item
+                        .try_get::<Option<i32>, _>("auto_confirm_days")
+                        .ok()
+                        .flatten(),
                     earning_weight_bp: item.try_get::<i32, _>("earning_weight_bp").unwrap_or(0),
                     required_material_codes: string_cell(item, "required_material_codes"),
                 })
@@ -5082,7 +5673,8 @@ impl PostgresDispatchRepository {
         task_id: &str,
         user_id: &str,
     ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
-        self.require_participant(tenant_id, task_id, user_id).await?;
+        self.require_participant(tenant_id, task_id, user_id)
+            .await?;
         let rows = sqlx::query(
             r#"
             SELECT id, task_id, stage_code, name, seq, status,
@@ -5117,11 +5709,16 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchStageSubmitCommand,
     ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
-        let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        let facts = self
+            .require_participant(tenant_id, task_id, user_id)
+            .await?;
         Self::ensure_task_writable(&facts)?;
         if facts.assigned_worker_id.is_none()
             || self
-                .worker_user_id(tenant_id, facts.assigned_worker_id.as_deref().unwrap_or_default())
+                .worker_user_id(
+                    tenant_id,
+                    facts.assigned_worker_id.as_deref().unwrap_or_default(),
+                )
                 .await?
                 .as_deref()
                 != Some(user_id)
@@ -5136,7 +5733,11 @@ impl PostgresDispatchRepository {
             }
         }
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin stage submit", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin stage submit", e))?;
         let stage = sqlx::query(
             "SELECT id, status, stage_code, required_material_codes FROM commerce_dispatch_task_stage WHERE tenant_id = $1 AND task_id = $2 AND id = $3 FOR UPDATE",
         )
@@ -5152,8 +5753,11 @@ impl PostgresDispatchRepository {
         };
         let status = string_cell(&stage, "status");
         let required_codes: Vec<String> =
-            serde_json::from_str(&string_cell(&stage, "required_material_codes")).unwrap_or_default();
-        let satisfied = stage_materials_satisfied(&mut transaction, tenant_id, task_id, &required_codes).await?;
+            serde_json::from_str(&string_cell(&stage, "required_material_codes"))
+                .unwrap_or_default();
+        let satisfied =
+            stage_materials_satisfied(&mut transaction, tenant_id, task_id, &required_codes)
+                .await?;
         if !(status == "active" || (status == "blocked" && satisfied)) {
             let _ = transaction.rollback().await;
             return Err(CommerceServiceError::conflict(
@@ -5185,7 +5789,8 @@ impl PostgresDispatchRepository {
                 "stage delivery requires a deliverable note or attachmentUrls",
             ));
         }
-        let attachments = serde_json::to_string(&command.attachment_urls).unwrap_or_else(|_| "[]".to_owned());
+        let attachments =
+            serde_json::to_string(&command.attachment_urls).unwrap_or_else(|_| "[]".to_owned());
         sqlx::query(
             r#"
             UPDATE commerce_dispatch_task_stage SET
@@ -5211,7 +5816,10 @@ impl PostgresDispatchRepository {
             &format!("{stage_id}:submitted:{}", now), &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit stage submit", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit stage submit", e))?;
         self.list_stages(tenant_id, task_id, user_id).await
     }
 
@@ -5222,12 +5830,21 @@ impl PostgresDispatchRepository {
         stage_id: &str,
         user_id: &str,
     ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
-        let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        let facts = self
+            .require_participant(tenant_id, task_id, user_id)
+            .await?;
         if facts.requester_user_id != user_id {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
         }
         Self::ensure_task_writable(&facts)?;
-        self.confirm_stage_inner(tenant_id, task_id, stage_id, DispatchActorType::Requester, user_id).await?;
+        self.confirm_stage_inner(
+            tenant_id,
+            task_id,
+            stage_id,
+            DispatchActorType::Requester,
+            user_id,
+        )
+        .await?;
         self.list_stages(tenant_id, task_id, user_id).await
     }
 
@@ -5240,7 +5857,11 @@ impl PostgresDispatchRepository {
         actor_id: &str,
     ) -> Result<(), CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin stage confirm", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin stage confirm", e))?;
         let facts = self
             .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
             .await?
@@ -5266,7 +5887,9 @@ impl PostgresDispatchRepository {
         };
         if string_cell(&stage, "status") != "submitted" {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("stage is not awaiting confirmation"));
+            return Err(CommerceServiceError::conflict(
+                "stage is not awaiting confirmation",
+            ));
         }
         sqlx::query(
             "UPDATE commerce_dispatch_task_stage SET status = 'confirmed', confirmed_at = CAST($4 AS TIMESTAMPTZ), version = version + 1, updated_at = CAST($4 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND task_id = $2 AND id = $3 AND status = 'submitted'",
@@ -5310,7 +5933,8 @@ impl PostgresDispatchRepository {
                 .await
                 .map_err(|e| map_sqlx_store_error("max stage seq", e))?;
                 let is_last = stage.try_get::<i32, _>("seq").unwrap_or(0) >= max_seq;
-                let net_tranche = stage_tranche_amount(total_net, weight_bp, is_last, allocated_before);
+                let net_tranche =
+                    stage_tranche_amount(total_net, weight_bp, is_last, allocated_before);
                 let gross_tranche = stage_tranche_amount(gross, weight_bp, is_last, {
                     let allocated_gross: i128 = sqlx::query_scalar::<_, String>(
                         "SELECT CAST(COALESCE(SUM(gross_amount_minor), 0) AS TEXT) FROM commerce_dispatch_earning WHERE tenant_id = $1 AND task_id = $2",
@@ -5373,8 +5997,10 @@ impl PostgresDispatchRepository {
         if let Some(next_stage) = next_stage {
             let next_id = string_cell(&next_stage, "id");
             let codes: Vec<String> =
-                serde_json::from_str(&string_cell(&next_stage, "required_material_codes")).unwrap_or_default();
-            let satisfied = stage_materials_satisfied(&mut transaction, tenant_id, task_id, &codes).await?;
+                serde_json::from_str(&string_cell(&next_stage, "required_material_codes"))
+                    .unwrap_or_default();
+            let satisfied =
+                stage_materials_satisfied(&mut transaction, tenant_id, task_id, &codes).await?;
             let next_status = if satisfied { "active" } else { "blocked" };
             sqlx::query(
                 "UPDATE commerce_dispatch_task_stage SET status = $4, started_at = COALESCE(started_at, CAST($5 AS TIMESTAMPTZ)), updated_at = CAST($5 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND task_id = $2 AND id = $3 AND status = 'pending'",
@@ -5389,13 +6015,24 @@ impl PostgresDispatchRepository {
             .map_err(|e| map_sqlx_store_error("activate next stage", e))?;
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.stage.confirmed", Some("submitted"), "confirmed",
-            actor_type, Some(actor_id), None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.stage.confirmed",
+            Some("submitted"),
+            "confirmed",
+            actor_type,
+            Some(actor_id),
+            None,
             serde_json::json!({ "stageId": stage_id }),
-            &format!("{stage_id}:confirmed"), &now,
+            &format!("{stage_id}:confirmed"),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit stage confirm", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit stage confirm", e))?;
 
         // When every stage is terminal the task advances to delivered (awaiting
         // final acceptance), outside the confirm transaction's stage lock.
@@ -5409,7 +6046,11 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("count open stages after confirm", e))?;
         if open == 0 {
             let now2 = now_ts();
-            let mut tx2 = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin task deliver after stages", e))?;
+            let mut tx2 = self
+                .pool
+                .begin()
+                .await
+                .map_err(|e| map_sqlx_store_error("begin task deliver after stages", e))?;
             let updated = sqlx::query(
                 "UPDATE commerce_dispatch_task SET status = 'delivered', delivered_at = CAST($3 AS TIMESTAMPTZ), version = version + 1, updated_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2 AND status = 'in_service'",
             )
@@ -5422,18 +6063,33 @@ impl PostgresDispatchRepository {
             .rows_affected();
             if updated > 0 {
                 insert_event_tx(
-                    &mut tx2, tenant_id, task_id, "dispatch.delivered", Some("in_service"), "delivered",
-                    DispatchActorType::System, None, None,
+                    &mut tx2,
+                    tenant_id,
+                    task_id,
+                    "dispatch.delivered",
+                    Some("in_service"),
+                    "delivered",
+                    DispatchActorType::System,
+                    None,
+                    None,
                     serde_json::json!({ "reason": "all_stages_confirmed" }),
-                    &format!("{task_id}:delivered:stages"), &now2,
+                    &format!("{task_id}:delivered:stages"),
+                    &now2,
                 )
                 .await?;
                 update_order_projection_tx(
-                    &mut tx2, tenant_id, &facts.order_id, "delivered",
-                    Some("fulfilled"), Some("fulfilled"), &now2,
+                    &mut tx2,
+                    tenant_id,
+                    &facts.order_id,
+                    "delivered",
+                    Some("fulfilled"),
+                    Some("fulfilled"),
+                    &now2,
                 )
                 .await?;
-                tx2.commit().await.map_err(|e| map_sqlx_store_error("commit task deliver after stages", e))?;
+                tx2.commit()
+                    .await
+                    .map_err(|e| map_sqlx_store_error("commit task deliver after stages", e))?;
             } else {
                 let _ = tx2.rollback().await;
             }
@@ -5449,16 +6105,24 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchStageRejectCommand,
     ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
-        let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        let facts = self
+            .require_participant(tenant_id, task_id, user_id)
+            .await?;
         if facts.requester_user_id != user_id {
             return Err(CommerceServiceError::not_found("dispatch task not found"));
         }
         Self::ensure_task_writable(&facts)?;
         if command.reason.trim().is_empty() {
-            return Err(CommerceServiceError::validation("reason is required to reject a stage"));
+            return Err(CommerceServiceError::validation(
+                "reason is required to reject a stage",
+            ));
         }
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin stage reject", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin stage reject", e))?;
         let updated = sqlx::query(
             r#"
             UPDATE commerce_dispatch_task_stage SET
@@ -5478,16 +6142,29 @@ impl PostgresDispatchRepository {
         .rows_affected();
         if updated == 0 {
             let _ = transaction.rollback().await;
-            return Err(CommerceServiceError::conflict("stage is not awaiting confirmation"));
+            return Err(CommerceServiceError::conflict(
+                "stage is not awaiting confirmation",
+            ));
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.stage.rejected", Some("submitted"), "active",
-            DispatchActorType::Requester, Some(user_id), Some(command.reason.trim()),
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.stage.rejected",
+            Some("submitted"),
+            "active",
+            DispatchActorType::Requester,
+            Some(user_id),
+            Some(command.reason.trim()),
             serde_json::json!({ "stageId": stage_id }),
-            &format!("{stage_id}:rejected:{}", now), &now,
+            &format!("{stage_id}:rejected:{}", now),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit stage reject", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit stage reject", e))?;
         self.list_stages(tenant_id, task_id, user_id).await
     }
 
@@ -5497,7 +6174,8 @@ impl PostgresDispatchRepository {
         task_id: &str,
         user_id: &str,
     ) -> Result<Vec<DispatchMaterialView>, CommerceServiceError> {
-        self.require_participant(tenant_id, task_id, user_id).await?;
+        self.require_participant(tenant_id, task_id, user_id)
+            .await?;
         let rows = sqlx::query(MATERIAL_SELECT_BY_TASK)
             .bind(tenant_id)
             .bind(task_id)
@@ -5516,9 +6194,13 @@ impl PostgresDispatchRepository {
         attachment_urls: &[String],
     ) -> Result<Vec<DispatchMaterialView>, CommerceServiceError> {
         if attachment_urls.is_empty() {
-            return Err(CommerceServiceError::validation("attachmentUrls must not be empty"));
+            return Err(CommerceServiceError::validation(
+                "attachmentUrls must not be empty",
+            ));
         }
-        let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        let facts = self
+            .require_participant(tenant_id, task_id, user_id)
+            .await?;
         Self::ensure_task_writable(&facts)?;
         let row = sqlx::query(
             "SELECT source, status FROM commerce_dispatch_material WHERE tenant_id = $1 AND task_id = $2 AND id = $3",
@@ -5559,7 +6241,8 @@ impl PostgresDispatchRepository {
             ));
         }
         let now = now_ts();
-        let attachments = serde_json::to_string(attachment_urls).unwrap_or_else(|_| "[]".to_owned());
+        let attachments =
+            serde_json::to_string(attachment_urls).unwrap_or_else(|_| "[]".to_owned());
         sqlx::query(
             r#"
             UPDATE commerce_dispatch_material SET
@@ -5579,7 +6262,16 @@ impl PostgresDispatchRepository {
         .execute(&self.pool)
         .await
         .map_err(|e| map_sqlx_store_error("submit dispatch material", e))?;
-        self.record_material_event(tenant_id, task_id, material_id, "dispatch.material.submitted", DispatchActorType::Requester, user_id, None).await?;
+        self.record_material_event(
+            tenant_id,
+            task_id,
+            material_id,
+            "dispatch.material.submitted",
+            DispatchActorType::Requester,
+            user_id,
+            None,
+        )
+        .await?;
         self.list_materials(tenant_id, task_id, user_id).await
     }
 
@@ -5594,15 +6286,30 @@ impl PostgresDispatchRepository {
         message: Option<&str>,
     ) -> Result<(), CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin material event", e))?;
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin material event", e))?;
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, event_type, None, "in_service",
-            actor_type, Some(actor_id), message,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            event_type,
+            None,
+            "in_service",
+            actor_type,
+            Some(actor_id),
+            message,
             serde_json::json!({ "materialId": material_id }),
-            &format!("{material_id}:{event_type}:{now}"), &now,
+            &format!("{material_id}:{event_type}:{now}"),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit material event", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit material event", e))?;
         Ok(())
     }
 
@@ -5614,7 +6321,9 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchMaterialReviewCommand,
     ) -> Result<Vec<DispatchMaterialView>, CommerceServiceError> {
-        let facts = self.require_participant(tenant_id, task_id, user_id).await?;
+        let facts = self
+            .require_participant(tenant_id, task_id, user_id)
+            .await?;
         let row = sqlx::query(
             "SELECT source, status, stage_id FROM commerce_dispatch_material WHERE tenant_id = $1 AND task_id = $2 AND id = $3",
         )
@@ -5662,24 +6371,60 @@ impl PostgresDispatchRepository {
                 ));
             }
             if !matches!(status.as_str(), "pending" | "submitted" | "rejected") {
-                return Err(CommerceServiceError::conflict("material cannot be waived now"));
+                return Err(CommerceServiceError::conflict(
+                    "material cannot be waived now",
+                ));
             }
-            ("waived", "dispatch.material.waived", DispatchActorType::Worker)
+            (
+                "waived",
+                "dispatch.material.waived",
+                DispatchActorType::Worker,
+            )
         } else if action == "accept" {
             if status != "submitted" {
-                return Err(CommerceServiceError::conflict("material is not awaiting review"));
+                return Err(CommerceServiceError::conflict(
+                    "material is not awaiting review",
+                ));
             }
-            ("accepted", "dispatch.material.accepted", if is_worker { DispatchActorType::Worker } else { DispatchActorType::Requester })
+            (
+                "accepted",
+                "dispatch.material.accepted",
+                if is_worker {
+                    DispatchActorType::Worker
+                } else {
+                    DispatchActorType::Requester
+                },
+            )
         } else if action == "reject" {
             if status != "submitted" {
-                return Err(CommerceServiceError::conflict("material is not awaiting review"));
+                return Err(CommerceServiceError::conflict(
+                    "material is not awaiting review",
+                ));
             }
-            if command.review_note.as_deref().map(str::trim).unwrap_or("").is_empty() {
-                return Err(CommerceServiceError::validation("reviewNote is required to reject a material"));
+            if command
+                .review_note
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                return Err(CommerceServiceError::validation(
+                    "reviewNote is required to reject a material",
+                ));
             }
-            ("rejected", "dispatch.material.rejected", if is_worker { DispatchActorType::Worker } else { DispatchActorType::Requester })
+            (
+                "rejected",
+                "dispatch.material.rejected",
+                if is_worker {
+                    DispatchActorType::Worker
+                } else {
+                    DispatchActorType::Requester
+                },
+            )
         } else {
-            return Err(CommerceServiceError::validation("action must be accept, reject or waive"));
+            return Err(CommerceServiceError::validation(
+                "action must be accept, reject or waive",
+            ));
         };
         sqlx::query(
             r#"
@@ -5704,7 +6449,12 @@ impl PostgresDispatchRepository {
             let _ = self.try_unblock_stage(tenant_id, task_id, stage_id).await;
         }
         self.record_material_event(
-            tenant_id, task_id, material_id, event_type, actor_type, user_id,
+            tenant_id,
+            task_id,
+            material_id,
+            event_type,
+            actor_type,
+            user_id,
             command.review_note.as_deref(),
         )
         .await?;
@@ -5924,7 +6674,9 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("release dispatch earning", e))?
         .rows_affected();
         if updated == 0 {
-            return Err(CommerceServiceError::conflict("earning is not awaiting release"));
+            return Err(CommerceServiceError::conflict(
+                "earning is not awaiting release",
+            ));
         }
         self.find_earning_view(tenant_id, earning_id)
             .await?
@@ -6020,10 +6772,15 @@ async fn load_template_item_flags(
     facts: &TaskFacts,
     stage_code: &str,
 ) -> Result<Option<(bool, bool, Option<i32>)>, CommerceServiceError> {
-    let version: Option<i32> = serde_json::from_str::<serde_json::Value>(&facts.policy_snapshot_json)
-        .ok()
-        .and_then(|value| value.get("templateVersion").and_then(serde_json::Value::as_i64))
-        .map(|value| value as i32);
+    let version: Option<i32> =
+        serde_json::from_str::<serde_json::Value>(&facts.policy_snapshot_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("templateVersion")
+                    .and_then(serde_json::Value::as_i64)
+            })
+            .map(|value| value as i32);
     let Some(version) = version else {
         return Ok(None);
     };
@@ -6050,9 +6807,13 @@ async fn load_template_item_flags(
     .map_err(|e| map_sqlx_store_error("load stage template flags", e))?;
     Ok(row.map(|row| {
         (
-            row.try_get::<bool, _>("deliverable_required").unwrap_or(true),
-            row.try_get::<bool, _>("client_confirm_required").unwrap_or(true),
-            row.try_get::<Option<i32>, _>("auto_confirm_days").ok().flatten(),
+            row.try_get::<bool, _>("deliverable_required")
+                .unwrap_or(true),
+            row.try_get::<bool, _>("client_confirm_required")
+                .unwrap_or(true),
+            row.try_get::<Option<i32>, _>("auto_confirm_days")
+                .ok()
+                .flatten(),
         )
     }))
 }
@@ -6095,7 +6856,8 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<DispatchTickSummary, CommerceServiceError> {
         let mut summary = DispatchTickSummary::default();
-        summary.tasks_created_from_missing = self.tick_create_missing_tasks(tenant_filter, batch).await?;
+        summary.tasks_created_from_missing =
+            self.tick_create_missing_tasks(tenant_filter, batch).await?;
         summary.published = self.tick_publish_pending(tenant_filter, batch).await?;
         summary.expired_rounds = self.tick_offer_expiry(tenant_filter, batch).await?;
         summary.reassigning_published = self.tick_reassigning(tenant_filter, batch).await?;
@@ -6216,8 +6978,15 @@ impl PostgresDispatchRepository {
         task_id: &str,
     ) -> Result<bool, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin offer expiry", e))?;
-        let facts = match self.load_task_facts_in_tx(&mut transaction, tenant_id, task_id).await? {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin offer expiry", e))?;
+        let facts = match self
+            .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
+            .await?
+        {
             Some(facts) => facts,
             None => {
                 let _ = transaction.rollback().await;
@@ -6262,7 +7031,8 @@ impl PostgresDispatchRepository {
             if profile == DispatchProfile::Instant && next_mode == "assign" {
                 next_mode = "grab".to_owned();
             }
-            let mut offer_expires_at = timestamps_after_seconds(&now, i64::from(policy.offer_ttl_seconds));
+            let mut offer_expires_at =
+                timestamps_after_seconds(&now, i64::from(policy.offer_ttl_seconds));
             let mut pushed_worker: Option<String> = None;
             if profile == DispatchProfile::Professional && next_mode == "assign" {
                 let snapshot = snapshot_policy(&facts);
@@ -6284,7 +7054,8 @@ impl PostgresDispatchRepository {
                 .await?
                 {
                     let offer_id = sdkwork_utils_rust::uuid();
-                    offer_expires_at = timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
+                    offer_expires_at =
+                        timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
                     sqlx::query(
                         r#"
                         INSERT INTO commerce_dispatch_offer (
@@ -6339,7 +7110,9 @@ impl PostgresDispatchRepository {
                     Some((lat, lng))
                 });
                 let region = if profile == DispatchProfile::Professional {
-                    geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+                    geo_row
+                        .as_ref()
+                        .and_then(|row| optional_cell(row, "service_region_code"))
                 } else {
                     None
                 };
@@ -6367,7 +7140,8 @@ impl PostgresDispatchRepository {
                 .await?
                 {
                     let offer_id = sdkwork_utils_rust::uuid();
-                    offer_expires_at = timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
+                    offer_expires_at =
+                        timestamps_after_seconds(&now, i64::from(policy.assign_ttl_seconds));
                     sqlx::query(
                         r#"
                         INSERT INTO commerce_dispatch_offer (
@@ -6431,15 +7205,35 @@ impl PostgresDispatchRepository {
             .await
             .map_err(|e| map_sqlx_store_error("expire dispatch task", e))?;
             insert_event_tx(
-                &mut transaction, tenant_id, task_id, "dispatch.expired", Some("offering"), "expired",
-                DispatchActorType::System, None, None,
+                &mut transaction,
+                tenant_id,
+                task_id,
+                "dispatch.expired",
+                Some("offering"),
+                "expired",
+                DispatchActorType::System,
+                None,
+                None,
                 serde_json::json!({ "round": facts.round_no }),
-                &format!("{task_id}:expired"), &now,
+                &format!("{task_id}:expired"),
+                &now,
             )
             .await?;
-            update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "expired", None, None, &now).await?;
+            update_order_projection_tx(
+                &mut transaction,
+                tenant_id,
+                &facts.order_id,
+                "expired",
+                None,
+                None,
+                &now,
+            )
+            .await?;
         }
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit offer expiry", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit offer expiry", e))?;
 
         if expired_terminal && profile == DispatchProfile::Instant {
             // Open (not execute) the refund request; the existing refund
@@ -6460,7 +7254,8 @@ impl PostgresDispatchRepository {
                         &format!("dispatch-expired:{task_id}"),
                     ) {
                         command.reason_code = Some("dispatch_unassigned".to_owned());
-                        command.reason_detail = Some("no worker accepted the dispatch task".to_owned());
+                        command.reason_detail =
+                            Some("no worker accepted the dispatch task".to_owned());
                         if let Err(error) = PostgresCommerceRechargeStore::new(self.pool.clone())
                             .create_order_refund_request(command)
                             .await
@@ -6522,8 +7317,15 @@ impl PostgresDispatchRepository {
         task_id: &str,
     ) -> Result<bool, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin reassign publish", e))?;
-        let facts = match self.load_task_facts_in_tx(&mut transaction, tenant_id, task_id).await? {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin reassign publish", e))?;
+        let facts = match self
+            .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
+            .await?
+        {
             Some(facts) => facts,
             None => {
                 let _ = transaction.rollback().await;
@@ -6550,14 +7352,34 @@ impl PostgresDispatchRepository {
             .await
             .map_err(|e| map_sqlx_store_error("expire reassigned task", e))?;
             insert_event_tx(
-                &mut transaction, tenant_id, task_id, "dispatch.expired", Some("reassigning"), "expired",
-                DispatchActorType::System, None, None,
+                &mut transaction,
+                tenant_id,
+                task_id,
+                "dispatch.expired",
+                Some("reassigning"),
+                "expired",
+                DispatchActorType::System,
+                None,
+                None,
                 serde_json::json!({ "reason": "release_rounds_exhausted" }),
-                &format!("{task_id}:expired:release"), &now,
+                &format!("{task_id}:expired:release"),
+                &now,
             )
             .await?;
-            update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "expired", None, None, &now).await?;
-            transaction.commit().await.map_err(|e| map_sqlx_store_error("commit reassign expire", e))?;
+            update_order_projection_tx(
+                &mut transaction,
+                tenant_id,
+                &facts.order_id,
+                "expired",
+                None,
+                None,
+                &now,
+            )
+            .await?;
+            transaction
+                .commit()
+                .await
+                .map_err(|e| map_sqlx_store_error("commit reassign expire", e))?;
             return Ok(true);
         }
         let policy = load_policy_facts(
@@ -6568,7 +7390,11 @@ impl PostgresDispatchRepository {
             profile,
         )
         .await?;
-        let next_mode = if profile == DispatchProfile::Instant { "grab".to_owned() } else { "assign".to_owned() };
+        let next_mode = if profile == DispatchProfile::Instant {
+            "grab".to_owned()
+        } else {
+            "assign".to_owned()
+        };
         let offer_expires_at = timestamps_after_seconds(&now, i64::from(policy.offer_ttl_seconds));
         sqlx::query(
             r#"
@@ -6587,14 +7413,34 @@ impl PostgresDispatchRepository {
         .await
         .map_err(|e| map_sqlx_store_error("publish reassigned task", e))?;
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.published", Some("reassigning"), "offering",
-            DispatchActorType::System, None, None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.published",
+            Some("reassigning"),
+            "offering",
+            DispatchActorType::System,
+            None,
+            None,
             serde_json::json!({ "round": facts.round_no + 1, "mode": next_mode }),
-            &format!("{task_id}:published:{}", facts.round_no + 1), &now,
+            &format!("{task_id}:published:{}", facts.round_no + 1),
+            &now,
         )
         .await?;
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "offering", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit reassign publish", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "offering",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit reassign publish", e))?;
         Ok(true)
     }
 
@@ -6650,8 +7496,15 @@ impl PostgresDispatchRepository {
         task_id: &str,
     ) -> Result<bool, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin pending publish", e))?;
-        let facts = match self.load_task_facts_in_tx(&mut transaction, tenant_id, task_id).await? {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin pending publish", e))?;
+        let facts = match self
+            .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
+            .await?
+        {
             Some(facts) => facts,
             None => {
                 let _ = transaction.rollback().await;
@@ -6689,7 +7542,11 @@ impl PostgresDispatchRepository {
             profile,
         )
         .await?;
-        let ttl = if facts.mode == "assign" || facts.mode == "auto" { policy.assign_ttl_seconds } else { policy.offer_ttl_seconds };
+        let ttl = if facts.mode == "assign" || facts.mode == "auto" {
+            policy.assign_ttl_seconds
+        } else {
+            policy.offer_ttl_seconds
+        };
         let offer_expires_at = timestamps_after_seconds(&now, i64::from(ttl));
         let updated = sqlx::query(
             r#"
@@ -6743,7 +7600,10 @@ impl PostgresDispatchRepository {
                 .bind(&offer_id)
                 .bind(tenant_id)
                 .bind(task_id)
-                .bind(format!("OF{}", &offer_id.replace('-', "")[..10.min(offer_id.len())]))
+                .bind(format!(
+                    "OF{}",
+                    &offer_id.replace('-', "")[..10.min(offer_id.len())]
+                ))
                 .bind(facts.round_no)
                 .bind(&worker_id)
                 .bind(&worker_org)
@@ -6775,7 +7635,9 @@ impl PostgresDispatchRepository {
                 Some((lat, lng))
             });
             let region = if profile == DispatchProfile::Professional {
-                geo_row.as_ref().and_then(|row| optional_cell(row, "service_region_code"))
+                geo_row
+                    .as_ref()
+                    .and_then(|row| optional_cell(row, "service_region_code"))
             } else {
                 None
             };
@@ -6831,14 +7693,34 @@ impl PostgresDispatchRepository {
             }
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.published", Some("pending"), "offering",
-            DispatchActorType::System, None, None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.published",
+            Some("pending"),
+            "offering",
+            DispatchActorType::System,
+            None,
+            None,
             serde_json::json!({ "round": facts.round_no }),
-            &format!("{task_id}:published:{}", facts.round_no), &now,
+            &format!("{task_id}:published:{}", facts.round_no),
+            &now,
         )
         .await?;
-        update_order_projection_tx(&mut transaction, tenant_id, &facts.order_id, "offering", None, None, &now).await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit pending publish", e))?;
+        update_order_projection_tx(
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "offering",
+            None,
+            None,
+            &now,
+        )
+        .await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit pending publish", e))?;
         Ok(true)
     }
 
@@ -6876,7 +7758,13 @@ impl PostgresDispatchRepository {
             let task_id = string_cell(row, "task_id");
             let stage_id = string_cell(row, "stage_id");
             if self
-                .insert_stage_deadline_event(&tenant_id, &task_id, &stage_id, "dispatch.stage.due_soon", &format!("stage-due:{stage_id}"))
+                .insert_stage_deadline_event(
+                    &tenant_id,
+                    &task_id,
+                    &stage_id,
+                    "dispatch.stage.due_soon",
+                    &format!("stage-due:{stage_id}"),
+                )
                 .await?
             {
                 due_soon += 1;
@@ -6905,7 +7793,13 @@ impl PostgresDispatchRepository {
             let task_id = string_cell(row, "task_id");
             let stage_id = string_cell(row, "stage_id");
             if self
-                .insert_stage_deadline_event(&tenant_id, &task_id, &stage_id, "dispatch.stage.overdue", &format!("stage-overdue:{stage_id}"))
+                .insert_stage_deadline_event(
+                    &tenant_id,
+                    &task_id,
+                    &stage_id,
+                    "dispatch.stage.overdue",
+                    &format!("stage-overdue:{stage_id}"),
+                )
                 .await?
             {
                 overdue += 1;
@@ -6984,7 +7878,13 @@ impl PostgresDispatchRepository {
             let task_id = string_cell(row, "task_id");
             let stage_id = string_cell(row, "stage_id");
             match self
-                .confirm_stage_inner(&tenant_id, &task_id, &stage_id, DispatchActorType::System, "system")
+                .confirm_stage_inner(
+                    &tenant_id,
+                    &task_id,
+                    &stage_id,
+                    DispatchActorType::System,
+                    "system",
+                )
                 .await
             {
                 Ok(()) => confirmed += 1,
@@ -7050,8 +7950,15 @@ impl PostgresDispatchRepository {
         task_id: &str,
     ) -> Result<bool, CommerceServiceError> {
         let now = now_ts();
-        let mut transaction = self.pool.begin().await.map_err(|e| map_sqlx_store_error("begin auto-complete", e))?;
-        let facts = match self.load_task_facts_in_tx(&mut transaction, tenant_id, task_id).await? {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| map_sqlx_store_error("begin auto-complete", e))?;
+        let facts = match self
+            .load_task_facts_in_tx(&mut transaction, tenant_id, task_id)
+            .await?
+        {
             Some(facts) => facts,
             None => {
                 let _ = transaction.rollback().await;
@@ -7124,18 +8031,34 @@ impl PostgresDispatchRepository {
             .map_err(|e| map_sqlx_store_error("count auto-completed task", e))?;
         }
         insert_event_tx(
-            &mut transaction, tenant_id, task_id, "dispatch.completed", Some("delivered"), "completed",
-            DispatchActorType::System, None, None,
+            &mut transaction,
+            tenant_id,
+            task_id,
+            "dispatch.completed",
+            Some("delivered"),
+            "completed",
+            DispatchActorType::System,
+            None,
+            None,
             serde_json::json!({ "auto": true }),
-            &format!("{task_id}:completed"), &now,
+            &format!("{task_id}:completed"),
+            &now,
         )
         .await?;
         update_order_projection_tx(
-            &mut transaction, tenant_id, &facts.order_id, "completed",
-            Some("completed"), Some("fulfilled"), &now,
+            &mut transaction,
+            tenant_id,
+            &facts.order_id,
+            "completed",
+            Some("completed"),
+            Some("fulfilled"),
+            &now,
         )
         .await?;
-        transaction.commit().await.map_err(|e| map_sqlx_store_error("commit auto-complete", e))?;
+        transaction
+            .commit()
+            .await
+            .map_err(|e| map_sqlx_store_error("commit auto-complete", e))?;
         Ok(true)
     }
 
@@ -7386,7 +8309,10 @@ fn map_task_view(row: &sqlx::postgres::PgRow, viewer_user_id: &str) -> DispatchT
         dropoff_address: optional_cell(row, "dropoff_address"),
         dropoff_lat: optional_cell(row, "dropoff_lat"),
         dropoff_lng: optional_cell(row, "dropoff_lng"),
-        distance_meters: row.try_get::<Option<i32>, _>("distance_meters").ok().flatten(),
+        distance_meters: row
+            .try_get::<Option<i32>, _>("distance_meters")
+            .ok()
+            .flatten(),
         estimated_duration_minutes: row
             .try_get::<Option<i32>, _>("estimated_duration_minutes")
             .ok()
@@ -7398,7 +8324,9 @@ fn map_task_view(row: &sqlx::postgres::PgRow, viewer_user_id: &str) -> DispatchT
         currency: string_cell(row, "currency"),
         platform_fee: dispatch_minor_to_major(&string_cell(row, "platform_fee_minor")),
         worker_earning: dispatch_minor_to_major(&string_cell(row, "worker_earning_minor")),
-        commission_rate_bp: row.try_get::<i32, _>("commission_rate_bp").unwrap_or_default(),
+        commission_rate_bp: row
+            .try_get::<i32, _>("commission_rate_bp")
+            .unwrap_or_default(),
         round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
         max_rounds: row.try_get::<i32, _>("max_rounds").unwrap_or(5),
         offer_expires_at: optional_cell(row, "offer_expires_at"),
@@ -7407,7 +8335,10 @@ fn map_task_view(row: &sqlx::postgres::PgRow, viewer_user_id: &str) -> DispatchT
         assigned_offer_id: optional_cell(row, "assigned_offer_id"),
         worker_nickname: None,
         worker_rating: optional_cell(row, "worker_rating"),
-        worker_completed_count: row.try_get::<Option<i64>, _>("worker_completed_count").ok().flatten(),
+        worker_completed_count: row
+            .try_get::<Option<i64>, _>("worker_completed_count")
+            .ok()
+            .flatten(),
         accepted_at: optional_cell(row, "accepted_at"),
         arrived_at: optional_cell(row, "arrived_at"),
         started_at: optional_cell(row, "started_at"),
@@ -7447,8 +8378,12 @@ fn map_worker_view(row: &sqlx::postgres::PgRow) -> DispatchWorkerView {
         organization_id: string_cell(row, "organization_id"),
         worker_no: string_cell(row, "worker_no"),
         status: string_cell(row, "status"),
-        service_types: row.try_get::<Vec<String>, _>("service_types").unwrap_or_default(),
-        service_area_codes: row.try_get::<Vec<String>, _>("service_area_codes").unwrap_or_default(),
+        service_types: row
+            .try_get::<Vec<String>, _>("service_types")
+            .unwrap_or_default(),
+        service_area_codes: row
+            .try_get::<Vec<String>, _>("service_area_codes")
+            .unwrap_or_default(),
         rating: string_cell(row, "rating"),
         completed_count: row.try_get::<i64, _>("completed_count").unwrap_or_default(),
         cancel_count: row.try_get::<i64, _>("cancel_count").unwrap_or_default(),
@@ -7493,15 +8428,29 @@ fn map_policy_view(row: &sqlx::postgres::PgRow) -> DispatchPolicyView {
         default_mode: string_cell(row, "default_mode"),
         radius_meters: row.try_get::<i32, _>("radius_meters").unwrap_or_default(),
         max_rounds: row.try_get::<i32, _>("max_rounds").unwrap_or_default(),
-        offer_ttl_seconds: row.try_get::<i32, _>("offer_ttl_seconds").unwrap_or_default(),
-        assign_ttl_seconds: row.try_get::<i32, _>("assign_ttl_seconds").unwrap_or_default(),
-        commission_rate_bp: row.try_get::<i32, _>("commission_rate_bp").unwrap_or_default(),
-        min_credit_score: row.try_get::<i32, _>("min_credit_score").unwrap_or_default(),
-        max_concurrent_tasks: row.try_get::<i32, _>("max_concurrent_tasks").unwrap_or_default(),
+        offer_ttl_seconds: row
+            .try_get::<i32, _>("offer_ttl_seconds")
+            .unwrap_or_default(),
+        assign_ttl_seconds: row
+            .try_get::<i32, _>("assign_ttl_seconds")
+            .unwrap_or_default(),
+        commission_rate_bp: row
+            .try_get::<i32, _>("commission_rate_bp")
+            .unwrap_or_default(),
+        min_credit_score: row
+            .try_get::<i32, _>("min_credit_score")
+            .unwrap_or_default(),
+        max_concurrent_tasks: row
+            .try_get::<i32, _>("max_concurrent_tasks")
+            .unwrap_or_default(),
         allow_grab: row.try_get::<bool, _>("allow_grab").unwrap_or(true),
         required_credential_types: string_cell(row, "required_credential_types"),
-        restrict_to_merchant_org: row.try_get::<bool, _>("restrict_to_merchant_org").unwrap_or(false),
-        stage_overdue_warn_hours: row.try_get::<i32, _>("stage_overdue_warn_hours").unwrap_or(48),
+        restrict_to_merchant_org: row
+            .try_get::<bool, _>("restrict_to_merchant_org")
+            .unwrap_or(false),
+        stage_overdue_warn_hours: row
+            .try_get::<i32, _>("stage_overdue_warn_hours")
+            .unwrap_or(48),
         status: string_cell(row, "status"),
         version: row.try_get::<i64, _>("version").unwrap_or(1),
         created_at: string_cell(row, "created_at"),
@@ -7525,7 +8474,9 @@ fn map_stage_view(row: &sqlx::postgres::PgRow) -> DispatchStageView {
         deliverable_attachment_urls: string_cell(row, "deliverable_attachment_urls"),
         rework_count: row.try_get::<i32, _>("rework_count").unwrap_or_default(),
         last_reject_reason: optional_cell(row, "last_reject_reason"),
-        earning_weight_bp: row.try_get::<i32, _>("earning_weight_bp").unwrap_or_default(),
+        earning_weight_bp: row
+            .try_get::<i32, _>("earning_weight_bp")
+            .unwrap_or_default(),
         required_material_codes: string_cell(row, "required_material_codes"),
         created_at: string_cell(row, "created_at"),
         updated_at: string_cell(row, "updated_at"),
@@ -7581,10 +8532,3 @@ fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
 fn optional_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(column).ok().flatten()
 }
-
-
-
-
-
-
-

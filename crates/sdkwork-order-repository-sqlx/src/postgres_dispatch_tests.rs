@@ -5,22 +5,29 @@
 //! 0035 and 0036 applied verbatim.
 
 use sdkwork_order_service::{
-    DispatchCredentialCreateCommand, DispatchCreateContext, DispatchMaterialReviewCommand,
+    DispatchCreateContext, DispatchCredentialCreateCommand, DispatchMaterialReviewCommand,
     DispatchPolicyUpsertCommand, DispatchProfile, DispatchStageRejectCommand,
     DispatchStageSubmitCommand, DispatchStageTemplateCreateCommand,
-    DispatchStageTemplateItemCommand, DispatchTaskActionCommand,
-    DispatchWorkerApplyCommand, DispatchWorkerLocationCommand,
+    DispatchStageTemplateItemCommand, DispatchTaskActionCommand, DispatchWorkerApplyCommand,
+    DispatchWorkerLocationCommand,
 };
 
 use crate::test_postgres_pool::order_points_recharge_e2e_postgres_pool_required_from_env;
 use crate::PostgresDispatchRepository;
 
-const MIGRATION_0019: &str = include_str!("../../../database/migrations/postgres/0019_demand_claims.up.sql");
-const MIGRATION_0033: &str = include_str!("../../../database/migrations/postgres/0033_order_late_payment_disposition.up.sql");
-const MIGRATION_0034: &str = include_str!("../../../database/migrations/postgres/0034_order_status_enum_constraints.up.sql");
-const MIGRATION_0035: &str = include_str!("../../../database/migrations/postgres/0035_dispatch_tasks.up.sql");
-const MIGRATION_0036: &str = include_str!("../../../database/migrations/postgres/0036_dispatch_professional.up.sql");
-const MIGRATION_0037: &str = include_str!("../../../database/migrations/postgres/0037_dispatch_business_days.up.sql");
+const MIGRATION_0019: &str =
+    include_str!("../../../database/migrations/postgres/0019_demand_claims.up.sql");
+const MIGRATION_0033: &str = include_str!(
+    "../../../database/migrations/postgres/0033_order_late_payment_disposition.up.sql"
+);
+const MIGRATION_0034: &str =
+    include_str!("../../../database/migrations/postgres/0034_order_status_enum_constraints.up.sql");
+const MIGRATION_0035: &str =
+    include_str!("../../../database/migrations/postgres/0035_dispatch_tasks.up.sql");
+const MIGRATION_0036: &str =
+    include_str!("../../../database/migrations/postgres/0036_dispatch_professional.up.sql");
+const MIGRATION_0037: &str =
+    include_str!("../../../database/migrations/postgres/0037_dispatch_business_days.up.sql");
 
 const TENANT: &str = "100001";
 
@@ -48,7 +55,14 @@ async fn dispatch_pool() -> sqlx::PgPool {
         .await
         .expect("lock dispatch migration bootstrap");
     let apply_result: Result<(), sqlx::Error> = async {
-        for migration in [MIGRATION_0019, MIGRATION_0033, MIGRATION_0034, MIGRATION_0035, MIGRATION_0036, MIGRATION_0037] {
+        for migration in [
+            MIGRATION_0019,
+            MIGRATION_0033,
+            MIGRATION_0034,
+            MIGRATION_0035,
+            MIGRATION_0036,
+            MIGRATION_0037,
+        ] {
             sqlx::raw_sql(migration).execute(&mut *connection).await?;
         }
         Ok(())
@@ -89,14 +103,12 @@ async fn seed_paid_order(
     .execute(pool)
     .await
     .expect("seed paid order");
-    sqlx::query(
-        "DELETE FROM commerce_order_item WHERE tenant_id = $1 AND order_id = $2",
-    )
-    .bind(TENANT)
-    .bind(order_id)
-    .execute(pool)
-    .await
-    .expect("clear order items");
+    sqlx::query("DELETE FROM commerce_order_item WHERE tenant_id = $1 AND order_id = $2")
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(pool)
+        .await
+        .expect("clear order items");
     sqlx::query(
         r#"
         INSERT INTO commerce_order_item (
@@ -114,12 +126,14 @@ async fn seed_paid_order(
     .execute(pool)
     .await
     .expect("seed order item");
-    sqlx::query("DELETE FROM commerce_order_amount_breakdown WHERE tenant_id = $1 AND order_id = $2")
-        .bind(TENANT)
-        .bind(order_id)
-        .execute(pool)
-        .await
-        .expect("clear amount breakdown");
+    sqlx::query(
+        "DELETE FROM commerce_order_amount_breakdown WHERE tenant_id = $1 AND order_id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .execute(pool)
+    .await
+    .expect("clear amount breakdown");
     sqlx::query(
         r#"
         INSERT INTO commerce_order_amount_breakdown (
@@ -180,7 +194,15 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
     let repo = PostgresDispatchRepository::new(pool.clone());
     let order_id = "dispatch-order-instant-1";
     let owner = "dispatch-requester-1";
-    seed_paid_order(&pool, order_id, owner, "local_service", "1200", &instant_snapshot("")).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "1200",
+        &instant_snapshot(""),
+    )
+    .await;
     // Clean slate for this order's dispatch rows.
     sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
         .bind(TENANT)
@@ -194,7 +216,10 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
     repo.update_worker_location(
         TENANT,
         worker_user,
-        &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 },
+        &DispatchWorkerLocationCommand {
+            lat: 31.236,
+            lng: 121.476,
+        },
     )
     .await
     .expect("worker location");
@@ -234,11 +259,23 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
 
     // Hall lists the task to the nearby worker.
     let (hall, total) = repo
-        .list_hall(TENANT, worker_user, Some("errand"), None, Some(31.236), Some(121.476), 1, 20)
+        .list_hall(
+            TENANT,
+            worker_user,
+            Some("errand"),
+            None,
+            Some(31.236),
+            Some(121.476),
+            1,
+            20,
+        )
         .await
         .expect("list hall");
     assert!(total >= 1);
-    assert!(hall.iter().any(|item| item.id == task_id), "task visible in hall");
+    assert!(
+        hall.iter().any(|item| item.id == task_id),
+        "task visible in hall"
+    );
 
     // 20 concurrent grabs by distinct workers: exactly one winner.
     let mut grabber_users = Vec::new();
@@ -254,7 +291,9 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
         let user_owned = user_c.clone();
         handles.push(tokio::spawn(async move {
             let repo = PostgresDispatchRepository::new(pool_c);
-            let result = repo.grab_task(TENANT, &task_c, &user_owned, "grab-test").await;
+            let result = repo
+                .grab_task(TENANT, &task_c, &user_owned, "grab-test")
+                .await;
             (index, result)
         }));
     }
@@ -277,17 +316,30 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
 
     // Lifecycle: arrive -> start -> deliver -> complete.
     let empty = DispatchTaskActionCommand::default();
-    repo.arrive_task(TENANT, &task_id, worker_user, &empty).await.expect("arrive");
-    repo.start_task(TENANT, &task_id, worker_user, &empty).await.expect("start");
+    repo.arrive_task(TENANT, &task_id, worker_user, &empty)
+        .await
+        .expect("arrive");
+    repo.start_task(TENANT, &task_id, worker_user, &empty)
+        .await
+        .expect("start");
     let deliver = DispatchTaskActionCommand {
         delivery_note: Some("delivered to front desk".to_owned()),
         attachment_urls: vec!["https://example.com/proof.jpg".to_owned()],
         ..Default::default()
     };
-    let delivered = repo.deliver_task(TENANT, &task_id, worker_user, &deliver).await.expect("deliver");
+    let delivered = repo
+        .deliver_task(TENANT, &task_id, worker_user, &deliver)
+        .await
+        .expect("deliver");
     assert_eq!(delivered.status, "delivered");
-    let complete_cmd = DispatchTaskActionCommand { rating: Some(5), ..Default::default() };
-    let completed = repo.complete_task(TENANT, &task_id, owner, &complete_cmd).await.expect("complete");
+    let complete_cmd = DispatchTaskActionCommand {
+        rating: Some(5),
+        ..Default::default()
+    };
+    let completed = repo
+        .complete_task(TENANT, &task_id, owner, &complete_cmd)
+        .await
+        .expect("complete");
     assert_eq!(completed.status, "completed");
     assert_eq!(completed.amount, "12.00");
 
@@ -302,8 +354,15 @@ async fn postgres_dispatch_instant_grab_single_winner_and_completion() {
     .expect("read order projection");
     assert_eq!(dispatch_status.as_deref(), Some("completed"));
     assert_eq!(order_status, "completed");
-    let earnings = repo.list_my_earnings(TENANT, worker_user, 1, 50).await.expect("earnings").0;
-    let earning = earnings.iter().find(|e| e.task_id == task_id).expect("earning created");
+    let earnings = repo
+        .list_my_earnings(TENANT, worker_user, 1, 50)
+        .await
+        .expect("earnings")
+        .0;
+    let earning = earnings
+        .iter()
+        .find(|e| e.task_id == task_id)
+        .expect("earning created");
     assert_eq!(earning.net_amount, "10.80"); // 12.00 - 10% commission (default policy)
     assert_eq!(earning.status, "pending");
 }
@@ -363,7 +422,10 @@ async fn postgres_dispatch_assign_decline_falls_back_to_grab() {
         .await
         .expect("reload task")
         .expect("task exists");
-    assert_eq!(task.mode, "grab", "decline downgrades instant assign to grab");
+    assert_eq!(
+        task.mode, "grab",
+        "decline downgrades instant assign to grab"
+    );
 
     // The other worker can now grab it.
     let grabbed = repo
@@ -497,7 +559,11 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
         .await
         .expect("create professional task");
     let task_id = outcome.task_id.clone();
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("load pro task").expect("pro task");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("load pro task")
+        .expect("pro task");
     assert_eq!(task.profile, "professional");
     assert_eq!(task.status, "offering");
 
@@ -547,9 +613,16 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     assert_eq!(accepted.status, "assigned");
 
     // Stage 1 is blocked until the required material is accepted.
-    let stages = repo.list_stages(TENANT, &task_id, lawyer).await.expect("list stages");
+    let stages = repo
+        .list_stages(TENANT, &task_id, lawyer)
+        .await
+        .expect("list stages");
     assert_eq!(stages.len(), 3);
-    assert_eq!(stages[0].status, "blocked", "stage 1 blocked pending material: {:?}", stages[0].status);
+    assert_eq!(
+        stages[0].status, "blocked",
+        "stage 1 blocked pending material: {:?}",
+        stages[0].status
+    );
     let stage1 = stages[0].id.clone();
     let stage2 = stages[1].id.clone();
     let stage3 = stages[2].id.clone();
@@ -569,7 +642,10 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     assert!(submit_early.is_err(), "blocked stage cannot submit");
 
     // Material flow: client submits license_copy, worker accepts it.
-    let materials = repo.list_materials(TENANT, &task_id, owner).await.expect("list materials");
+    let materials = repo
+        .list_materials(TENANT, &task_id, owner)
+        .await
+        .expect("list materials");
     let license_mat = materials
         .iter()
         .find(|m| m.material_code == "license_copy")
@@ -599,9 +675,14 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     .await
     .expect("accept material");
 
-    repo.start_task(TENANT, &task_id, lawyer, &DispatchTaskActionCommand::default())
-        .await
-        .expect("start professional task");
+    repo.start_task(
+        TENANT,
+        &task_id,
+        lawyer,
+        &DispatchTaskActionCommand::default(),
+    )
+    .await
+    .expect("start professional task");
 
     // Stage 1: submit + confirm -> tranche 1 (20% of net).
     repo.submit_stage(
@@ -616,7 +697,9 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     )
     .await
     .expect("submit stage 1");
-    repo.confirm_stage(TENANT, &task_id, &stage1, owner).await.expect("confirm stage 1");
+    repo.confirm_stage(TENANT, &task_id, &stage1, owner)
+        .await
+        .expect("confirm stage 1");
 
     // Stage 2: submit + reject (rework) + resubmit + confirm.
     repo.submit_stage(
@@ -637,11 +720,16 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
             &task_id,
             &stage2,
             owner,
-            &DispatchStageRejectCommand { reason: "名称需调整".to_owned() },
+            &DispatchStageRejectCommand {
+                reason: "名称需调整".to_owned(),
+            },
         )
         .await
         .expect("reject stage 2");
-    let stage2_view = after_reject.iter().find(|s| s.id == stage2).expect("stage2 view");
+    let stage2_view = after_reject
+        .iter()
+        .find(|s| s.id == stage2)
+        .expect("stage2 view");
     assert_eq!(stage2_view.status, "active");
     assert_eq!(stage2_view.rework_count, 1);
     repo.submit_stage(
@@ -656,7 +744,9 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     )
     .await
     .expect("resubmit stage 2");
-    repo.confirm_stage(TENANT, &task_id, &stage2, owner).await.expect("confirm stage 2");
+    repo.confirm_stage(TENANT, &task_id, &stage2, owner)
+        .await
+        .expect("confirm stage 2");
 
     // Stage 3: submit + confirm -> task delivered; final complete.
     repo.submit_stage(
@@ -671,16 +761,34 @@ async fn postgres_dispatch_professional_stages_materials_and_tranches() {
     )
     .await
     .expect("submit stage 3");
-    repo.confirm_stage(TENANT, &task_id, &stage3, owner).await.expect("confirm stage 3");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload pro task").expect("pro task");
-    assert_eq!(task.status, "delivered", "all stages confirmed -> delivered");
-    repo.complete_task(TENANT, &task_id, owner, &DispatchTaskActionCommand::default())
+    repo.confirm_stage(TENANT, &task_id, &stage3, owner)
         .await
-        .expect("final acceptance");
+        .expect("confirm stage 3");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload pro task")
+        .expect("pro task");
+    assert_eq!(
+        task.status, "delivered",
+        "all stages confirmed -> delivered"
+    );
+    repo.complete_task(
+        TENANT,
+        &task_id,
+        owner,
+        &DispatchTaskActionCommand::default(),
+    )
+    .await
+    .expect("final acceptance");
 
     // Tranches: gross 1000.00, commission default 10% from policy upsert defaults
     // (1000bp) -> net 900.00 split 20/30/50 = 180/270/450.
-    let earnings = repo.list_my_earnings(TENANT, lawyer, 1, 50).await.expect("lawyer earnings").0;
+    let earnings = repo
+        .list_my_earnings(TENANT, lawyer, 1, 50)
+        .await
+        .expect("lawyer earnings")
+        .0;
     let mine: Vec<_> = earnings.iter().filter(|e| e.task_id == task_id).collect();
     assert_eq!(mine.len(), 3, "three tranches expected, got {mine:?}");
     let mut nets: Vec<String> = mine.iter().map(|e| e.net_amount.clone()).collect();
@@ -694,19 +802,29 @@ async fn postgres_dispatch_cancel_before_accept_refunds_in_full() {
     let repo = PostgresDispatchRepository::new(pool.clone());
     let order_id = "dispatch-order-cancel-1";
     let owner = "dispatch-requester-3";
-    seed_paid_order(&pool, order_id, owner, "local_service", "5000", &instant_snapshot("")).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "5000",
+        &instant_snapshot(""),
+    )
+    .await;
     sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
         .bind(TENANT)
         .bind(order_id)
         .execute(&pool)
         .await
         .expect("clear prior task");
-    sqlx::query("DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2")
-        .bind(TENANT)
-        .bind(order_id)
-        .execute(&pool)
-        .await
-        .expect("clear prior refunds");
+    sqlx::query(
+        "DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .expect("clear prior refunds");
 
     let outcome = repo
         .create_task_for_paid_order(&DispatchCreateContext {
@@ -744,7 +862,10 @@ async fn postgres_dispatch_cancel_before_accept_refunds_in_full() {
     .expect("read refund row")
     .flatten();
     // Refund amounts are stored in major currency units (existing convention).
-    let refund_value: f64 = refund_amount.expect("refund row exists").parse().expect("refund numeric");
+    let refund_value: f64 = refund_amount
+        .expect("refund row exists")
+        .parse()
+        .expect("refund numeric");
     assert_eq!(refund_value, 50.0, "full refund requested (major units)");
 }
 
@@ -769,19 +890,29 @@ async fn postgres_dispatch_offer_expiry_redispatches_then_expires_with_refund() 
     .expect("upsert errand policy");
     let order_id = "dispatch-order-expiry-1";
     let owner = "dispatch-requester-4";
-    seed_paid_order(&pool, order_id, owner, "local_service", "3000", &instant_snapshot("")).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "3000",
+        &instant_snapshot(""),
+    )
+    .await;
     sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
         .bind(TENANT)
         .bind(order_id)
         .execute(&pool)
         .await
         .expect("clear prior task");
-    sqlx::query("DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2")
-        .bind(TENANT)
-        .bind(order_id)
-        .execute(&pool)
-        .await
-        .expect("clear prior refunds");
+    sqlx::query(
+        "DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .expect("clear prior refunds");
 
     let outcome = repo
         .create_task_for_paid_order(&DispatchCreateContext {
@@ -807,8 +938,15 @@ async fn postgres_dispatch_offer_expiry_redispatches_then_expires_with_refund() 
         .expect("force expiry round 1");
     // A parallel test's scheduler tick may advance the round first; either
     // path must leave the task offering at round 2.
-    let _ = repo.expire_offer_round(TENANT, &task_id).await.expect("expire round 1");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload").expect("task");
+    let _ = repo
+        .expire_offer_round(TENANT, &task_id)
+        .await
+        .expect("expire round 1");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload")
+        .expect("task");
     assert_eq!(task.status, "offering");
     assert_eq!(task.round_no, 2);
     // Force round 2 expiry -> terminal expired + refund request opened.
@@ -819,8 +957,15 @@ async fn postgres_dispatch_offer_expiry_redispatches_then_expires_with_refund() 
         .execute(&pool)
         .await
         .expect("force expiry round 2");
-    let _ = repo.expire_offer_round(TENANT, &task_id).await.expect("expire round 2");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload").expect("task");
+    let _ = repo
+        .expire_offer_round(TENANT, &task_id)
+        .await
+        .expect("expire round 2");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload")
+        .expect("task");
     assert_eq!(task.status, "expired");
     let refund_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2 AND idempotency_key = $3",
@@ -895,7 +1040,11 @@ async fn postgres_dispatch_demand_claim_record_task_mirrors_completed_claim() {
         .await
         .expect("create record task");
     assert!(outcome.created);
-    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load record task").expect("record task");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("load record task")
+        .expect("record task");
     assert_eq!(task.source, "demand_claim");
     assert_eq!(task.profile, "professional");
     assert_eq!(task.status, "completed");
@@ -903,11 +1052,24 @@ async fn postgres_dispatch_demand_claim_record_task_mirrors_completed_claim() {
     assert_eq!(task.assigned_worker_id.as_deref(), Some(worker_id.as_str()));
 
     // No stage rows on the record path (claim already delivered).
-    let stages = repo.list_stages(TENANT, &outcome.task_id, owner).await.expect("list record stages");
-    assert!(stages.is_empty(), "record tasks never duplicate claim stages");
+    let stages = repo
+        .list_stages(TENANT, &outcome.task_id, owner)
+        .await
+        .expect("list record stages");
+    assert!(
+        stages.is_empty(),
+        "record tasks never duplicate claim stages"
+    );
 
-    let earnings = repo.list_my_earnings(TENANT, bidder, 1, 50).await.expect("bidder earnings").0;
-    let earning = earnings.iter().find(|e| e.task_id == outcome.task_id).expect("record earning");
+    let earnings = repo
+        .list_my_earnings(TENANT, bidder, 1, 50)
+        .await
+        .expect("bidder earnings")
+        .0;
+    let earning = earnings
+        .iter()
+        .find(|e| e.task_id == outcome.task_id)
+        .expect("record earning");
     assert_eq!(earning.net_amount, "720.00");
     assert_eq!(earning.status, "pending");
 
@@ -967,14 +1129,22 @@ async fn postgres_dispatch_my_offers_lists_only_addressed_worker_offers() {
         })
         .await
         .expect("create offered task");
-    let offers = repo.list_my_offers(TENANT, preferred).await.expect("preferred offers");
+    let offers = repo
+        .list_my_offers(TENANT, preferred)
+        .await
+        .expect("preferred offers");
     assert!(
         offers.iter().any(|offer| offer.task_id == outcome.task_id),
         "preferred worker sees the offer: {offers:?}"
     );
-    let other_offers = repo.list_my_offers(TENANT, bystander).await.expect("bystander offers");
+    let other_offers = repo
+        .list_my_offers(TENANT, bystander)
+        .await
+        .expect("bystander offers");
     assert!(
-        other_offers.iter().all(|offer| offer.task_id != outcome.task_id),
+        other_offers
+            .iter()
+            .all(|offer| offer.task_id != outcome.task_id),
         "unaddressed worker must not see the offer"
     );
 }
@@ -1014,12 +1184,20 @@ async fn postgres_dispatch_earnings_pagination_is_server_side() {
         .await
         .expect("seed pager earning");
     }
-    let (page1, total1) = repo.list_my_earnings(TENANT, user, 1, 2).await.expect("earnings page 1");
+    let (page1, total1) = repo
+        .list_my_earnings(TENANT, user, 1, 2)
+        .await
+        .expect("earnings page 1");
     assert_eq!(page1.len(), 2);
     assert_eq!(total1, 3);
-    let (page2, _total2) = repo.list_my_earnings(TENANT, user, 2, 2).await.expect("earnings page 2");
+    let (page2, _total2) = repo
+        .list_my_earnings(TENANT, user, 2, 2)
+        .await
+        .expect("earnings page 2");
     assert_eq!(page2.len(), 1);
-    assert!(page1.iter().all(|e| !page2.iter().any(|other| other.id == e.id)));
+    assert!(page1
+        .iter()
+        .all(|e| !page2.iter().any(|other| other.id == e.id)));
 }
 
 #[tokio::test]
@@ -1048,16 +1226,39 @@ async fn postgres_dispatch_auto_mode_scores_candidates_and_repicks_on_decline() 
     approve_worker(&repo, near, &["errand_auto"], &[]).await;
     approve_worker(&repo, far, &["errand_auto"], &[]).await;
     approve_worker(&repo, offline, &["errand_auto"], &[]).await;
-    repo.set_worker_online(TENANT, offline, false).await.expect("offline worker");
-    repo.update_worker_location(TENANT, near, &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 })
+    repo.set_worker_online(TENANT, offline, false)
         .await
-        .expect("near location");
-    repo.update_worker_location(TENANT, far, &DispatchWorkerLocationCommand { lat: 31.260, lng: 121.500 })
-        .await
-        .expect("far location");
-    repo.update_worker_location(TENANT, offline, &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 })
-        .await
-        .expect("offline location");
+        .expect("offline worker");
+    repo.update_worker_location(
+        TENANT,
+        near,
+        &DispatchWorkerLocationCommand {
+            lat: 31.236,
+            lng: 121.476,
+        },
+    )
+    .await
+    .expect("near location");
+    repo.update_worker_location(
+        TENANT,
+        far,
+        &DispatchWorkerLocationCommand {
+            lat: 31.260,
+            lng: 121.500,
+        },
+    )
+    .await
+    .expect("far location");
+    repo.update_worker_location(
+        TENANT,
+        offline,
+        &DispatchWorkerLocationCommand {
+            lat: 31.236,
+            lng: 121.476,
+        },
+    )
+    .await
+    .expect("offline location");
 
     let order_id = "dispatch-order-auto-1";
     let owner = "dispatch-requester-auto";
@@ -1089,12 +1290,25 @@ async fn postgres_dispatch_auto_mode_scores_candidates_and_repicks_on_decline() 
         })
         .await
         .expect("create auto task");
-    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load auto task").expect("auto task");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("load auto task")
+        .expect("auto task");
     assert_eq!(task.mode, "auto");
     // Offline worker at the same spot is filtered out by the online gate.
-    let near_offers = repo.list_my_offers(TENANT, near).await.expect("near offers");
-    assert!(near_offers.iter().any(|o| o.task_id == outcome.task_id), "near worker scored the offer");
-    let offline_offers = repo.list_my_offers(TENANT, offline).await.expect("offline offers");
+    let near_offers = repo
+        .list_my_offers(TENANT, near)
+        .await
+        .expect("near offers");
+    assert!(
+        near_offers.iter().any(|o| o.task_id == outcome.task_id),
+        "near worker scored the offer"
+    );
+    let offline_offers = repo
+        .list_my_offers(TENANT, offline)
+        .await
+        .expect("offline offers");
     assert!(offline_offers.iter().all(|o| o.task_id != outcome.task_id));
     // Score breakdown persisted on the offer row.
     let (score_text, breakdown): (Option<String>, String) = sqlx::query_as(
@@ -1105,19 +1319,39 @@ async fn postgres_dispatch_auto_mode_scores_candidates_and_repicks_on_decline() 
     .fetch_one(&pool)
     .await
     .expect("offer score row must exist");
-    let score_value: f64 = score_text.expect("score present").trim().parse().expect("score numeric");
-    assert!(score_value > 0.0, "near worker score must be positive, got {score_value}");
-    assert!(breakdown.contains("totalScore"), "breakdown persisted: {breakdown}");
+    let score_value: f64 = score_text
+        .expect("score present")
+        .trim()
+        .parse()
+        .expect("score numeric");
+    assert!(
+        score_value > 0.0,
+        "near worker score must be positive, got {score_value}"
+    );
+    assert!(
+        breakdown.contains("totalScore"),
+        "breakdown persisted: {breakdown}"
+    );
 
     // Decline repicks the next scored candidate in the same round.
-    repo.decline_offer(TENANT, &outcome.task_id, near, Some("too busy")).await.expect("near declines");
-    let far_offers = repo.list_my_offers(TENANT, far).await.expect("far offers after decline");
+    repo.decline_offer(TENANT, &outcome.task_id, near, Some("too busy"))
+        .await
+        .expect("near declines");
+    let far_offers = repo
+        .list_my_offers(TENANT, far)
+        .await
+        .expect("far offers after decline");
     assert!(
         far_offers.iter().any(|o| o.task_id == outcome.task_id),
         "decline repicks the next auto candidate"
     );
-    let near_offers_after = repo.list_my_offers(TENANT, near).await.expect("near offers after decline");
-    assert!(near_offers_after.iter().all(|o| o.task_id != outcome.task_id));
+    let near_offers_after = repo
+        .list_my_offers(TENANT, near)
+        .await
+        .expect("near offers after decline");
+    assert!(near_offers_after
+        .iter()
+        .all(|o| o.task_id != outcome.task_id));
 }
 
 #[tokio::test]
@@ -1163,7 +1397,9 @@ async fn postgres_dispatch_business_day_stage_deadlines() {
         )
         .await
         .expect("create biz template");
-    repo.activate_stage_template(TENANT, &template.id).await.expect("activate biz template");
+    repo.activate_stage_template(TENANT, &template.id)
+        .await
+        .expect("activate biz template");
 
     let order_id = "dispatch-order-bizdays-1";
     let owner = "dispatch-requester-biz";
@@ -1195,7 +1431,10 @@ async fn postgres_dispatch_business_day_stage_deadlines() {
         })
         .await
         .expect("create biz task");
-    let stages = repo.list_stages(TENANT, &outcome.task_id, owner).await.expect("list biz stages");
+    let stages = repo
+        .list_stages(TENANT, &outcome.task_id, owner)
+        .await
+        .expect("list biz stages");
     assert_eq!(stages.len(), 2);
     // Expected: start today, +2 business days (skip Sat/Sun), then +1 calendar day.
     use chrono::Datelike as _;
@@ -1204,7 +1443,10 @@ async fn postgres_dispatch_business_day_stage_deadlines() {
     let mut remaining = 2;
     while remaining > 0 {
         expected += chrono::Duration::days(1);
-        if !matches!(expected.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
+        if !matches!(
+            expected.weekday(),
+            chrono::Weekday::Sat | chrono::Weekday::Sun
+        ) {
             remaining -= 1;
         }
     }
@@ -1241,7 +1483,15 @@ async fn postgres_dispatch_suspended_worker_cannot_perform_and_self_assign_rejec
     let worker_id = approve_worker(&repo, worker_user, &["errand"], &[]).await;
     let order_id = "dispatch-order-suspended-1";
     let owner = "dispatch-requester-suspended";
-    seed_paid_order(&pool, order_id, owner, "local_service", "1800", &instant_snapshot("")).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "1800",
+        &instant_snapshot(""),
+    )
+    .await;
     sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
         .bind(TENANT)
         .bind(order_id)
@@ -1261,17 +1511,34 @@ async fn postgres_dispatch_suspended_worker_cannot_perform_and_self_assign_rejec
         })
         .await
         .expect("create suspended-test task");
-    repo.grab_task(TENANT, &outcome.task_id, worker_user, "req").await.expect("grab before suspend");
+    repo.grab_task(TENANT, &outcome.task_id, worker_user, "req")
+        .await
+        .expect("grab before suspend");
     // Backend cannot assign the requester to their own task.
     approve_worker(&repo, owner, &["errand"], &[]).await;
-    let self_assign = repo.assign_task(TENANT, &outcome.task_id, owner, "test-operator").await;
-    assert!(self_assign.is_err(), "self-assign must be rejected: {self_assign:?}");
-    // Suspend the worker: milestone writes must now fail.
-    repo.review_worker(TENANT, &worker_id, false).await.expect("suspend worker");
-    let arrive = repo
-        .arrive_task(TENANT, &outcome.task_id, worker_user, &DispatchTaskActionCommand::default())
+    let self_assign = repo
+        .assign_task(TENANT, &outcome.task_id, owner, "test-operator")
         .await;
-    assert!(arrive.is_err(), "suspended worker must not arrive: {arrive:?}");
+    assert!(
+        self_assign.is_err(),
+        "self-assign must be rejected: {self_assign:?}"
+    );
+    // Suspend the worker: milestone writes must now fail.
+    repo.review_worker(TENANT, &worker_id, false)
+        .await
+        .expect("suspend worker");
+    let arrive = repo
+        .arrive_task(
+            TENANT,
+            &outcome.task_id,
+            worker_user,
+            &DispatchTaskActionCommand::default(),
+        )
+        .await;
+    assert!(
+        arrive.is_err(),
+        "suspended worker must not arrive: {arrive:?}"
+    );
 }
 
 #[tokio::test]
@@ -1280,12 +1547,27 @@ async fn postgres_dispatch_release_republishes_and_auto_completes_after_24h() {
     let repo = PostgresDispatchRepository::new(pool.clone());
     let worker_user = "dispatch-release-1";
     approve_worker(&repo, worker_user, &["errand"], &[]).await;
-    repo.update_worker_location(TENANT, worker_user, &DispatchWorkerLocationCommand { lat: 31.236, lng: 121.476 })
-        .await
-        .expect("release worker location");
+    repo.update_worker_location(
+        TENANT,
+        worker_user,
+        &DispatchWorkerLocationCommand {
+            lat: 31.236,
+            lng: 121.476,
+        },
+    )
+    .await
+    .expect("release worker location");
     let order_id = "dispatch-order-release-1";
     let owner = "dispatch-requester-release";
-    seed_paid_order(&pool, order_id, owner, "local_service", "1600", &instant_snapshot("")).await;
+    seed_paid_order(
+        &pool,
+        order_id,
+        owner,
+        "local_service",
+        "1600",
+        &instant_snapshot(""),
+    )
+    .await;
     sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
         .bind(TENANT)
         .bind(order_id)
@@ -1306,27 +1588,46 @@ async fn postgres_dispatch_release_republishes_and_auto_completes_after_24h() {
         .await
         .expect("create release task");
     let task_id = outcome.task_id.clone();
-    repo.grab_task(TENANT, &task_id, worker_user, "req").await.expect("grab");
+    repo.grab_task(TENANT, &task_id, worker_user, "req")
+        .await
+        .expect("grab");
     repo.release_task(
         TENANT,
         &task_id,
         worker_user,
-        &DispatchTaskActionCommand { reason: Some("左脚受伤".to_owned()), ..Default::default() },
+        &DispatchTaskActionCommand {
+            reason: Some("左脚受伤".to_owned()),
+            ..Default::default()
+        },
     )
     .await
     .expect("release");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload released").expect("task");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload released")
+        .expect("task");
     assert_eq!(task.status, "reassigning");
     repo.run_tick(None, 50).await.expect("tick republishes");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload republished").expect("task");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload republished")
+        .expect("task");
     assert_eq!(task.status, "offering");
     assert_eq!(task.round_no, 2);
 
     // Re-grab, deliver, age the delivery past 24h, tick auto-completes.
-    repo.grab_task(TENANT, &task_id, worker_user, "req2").await.expect("re-grab");
+    repo.grab_task(TENANT, &task_id, worker_user, "req2")
+        .await
+        .expect("re-grab");
     let empty = DispatchTaskActionCommand::default();
-    repo.arrive_task(TENANT, &task_id, worker_user, &empty).await.expect("arrive again");
-    repo.start_task(TENANT, &task_id, worker_user, &empty).await.expect("start again");
+    repo.arrive_task(TENANT, &task_id, worker_user, &empty)
+        .await
+        .expect("arrive again");
+    repo.start_task(TENANT, &task_id, worker_user, &empty)
+        .await
+        .expect("start again");
     repo.deliver_task(
         TENANT,
         &task_id,
@@ -1349,7 +1650,11 @@ async fn postgres_dispatch_release_republishes_and_auto_completes_after_24h() {
     .await
     .expect("age delivery");
     repo.run_tick(None, 50).await.expect("tick auto-complete");
-    let task = repo.find_task_any(TENANT, &task_id).await.expect("reload completed").expect("task");
+    let task = repo
+        .find_task_any(TENANT, &task_id)
+        .await
+        .expect("reload completed")
+        .expect("task");
     assert_eq!(task.status, "completed");
 }
 
@@ -1388,8 +1693,15 @@ async fn postgres_dispatch_scheduled_task_publishes_when_window_opens() {
         })
         .await
         .expect("create scheduled task");
-    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load scheduled").expect("task");
-    assert_eq!(task.status, "pending", "future-scheduled task stays pending");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("load scheduled")
+        .expect("task");
+    assert_eq!(
+        task.status, "pending",
+        "future-scheduled task stays pending"
+    );
     sqlx::query("UPDATE commerce_dispatch_task SET scheduled_at = CAST($3 AS TIMESTAMPTZ) WHERE tenant_id = $1 AND id = $2")
         .bind(TENANT)
         .bind(&outcome.task_id)
@@ -1397,8 +1709,14 @@ async fn postgres_dispatch_scheduled_task_publishes_when_window_opens() {
         .execute(&pool)
         .await
         .expect("move schedule into window");
-    repo.run_tick(None, 50).await.expect("tick publishes scheduled");
-    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("reload published").expect("task");
+    repo.run_tick(None, 50)
+        .await
+        .expect("tick publishes scheduled");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("reload published")
+        .expect("task");
     assert_eq!(task.status, "offering");
 }
 
@@ -1447,7 +1765,9 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
         )
         .await
         .expect("create partial template");
-    repo.activate_stage_template(TENANT, &template.id).await.expect("activate partial template");
+    repo.activate_stage_template(TENANT, &template.id)
+        .await
+        .expect("activate partial template");
     repo.upsert_policy(
         TENANT,
         &DispatchPolicyUpsertCommand {
@@ -1478,12 +1798,14 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
         .execute(&pool)
         .await
         .expect("clear prior partial task");
-    sqlx::query("DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2")
-        .bind(TENANT)
-        .bind(order_id)
-        .execute(&pool)
-        .await
-        .expect("clear prior partial refunds");
+    sqlx::query(
+        "DELETE FROM commerce_order_refund_request WHERE tenant_id = $1 AND original_order_id = $2",
+    )
+    .bind(TENANT)
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .expect("clear prior partial refunds");
     let outcome = repo
         .create_task_for_paid_order(&DispatchCreateContext {
             tenant_id: TENANT.to_owned(),
@@ -1499,13 +1821,24 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
         .expect("create partial task");
     let task_id = outcome.task_id.clone();
     // Accept via the creation-time candidate offer (worker is the only candidate).
-    let accepted = repo.accept_offer(TENANT, &task_id, worker_user, "req").await.expect("accept partial task");
-    assert_eq!(accepted.status, "assigned");
-    let stages = repo.list_stages(TENANT, &task_id, worker_user).await.expect("list partial stages");
-    let stage1 = stages[0].id.clone();
-    repo.start_task(TENANT, &task_id, worker_user, &DispatchTaskActionCommand::default())
+    let accepted = repo
+        .accept_offer(TENANT, &task_id, worker_user, "req")
         .await
-        .expect("start partial task");
+        .expect("accept partial task");
+    assert_eq!(accepted.status, "assigned");
+    let stages = repo
+        .list_stages(TENANT, &task_id, worker_user)
+        .await
+        .expect("list partial stages");
+    let stage1 = stages[0].id.clone();
+    repo.start_task(
+        TENANT,
+        &task_id,
+        worker_user,
+        &DispatchTaskActionCommand::default(),
+    )
+    .await
+    .expect("start partial task");
     repo.submit_stage(
         TENANT,
         &task_id,
@@ -1518,7 +1851,9 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
     )
     .await
     .expect("submit stage 1");
-    repo.confirm_stage(TENANT, &task_id, &stage1, owner).await.expect("confirm stage 1");
+    repo.confirm_stage(TENANT, &task_id, &stage1, owner)
+        .await
+        .expect("confirm stage 1");
 
     // Operator cancels: refund = unconfirmed 60% of ¥1000.00 = ¥600.
     repo.cancel_task_as_operator(TENANT, &task_id, "test-operator", Some("client withdrew"))
@@ -1533,11 +1868,17 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
     .await
     .expect("read partial refund")
     .flatten();
-    let refund_value: f64 = refund_amount.expect("partial refund exists").parse().expect("refund numeric");
+    let refund_value: f64 = refund_amount
+        .expect("partial refund exists")
+        .parse()
+        .expect("refund numeric");
     assert_eq!(refund_value, 600.0, "60% unconfirmed-stage refund");
 
     // Terminal guard: stage writes on the cancelled task are rejected.
-    let stages_after = repo.list_stages(TENANT, &task_id, worker_user).await.expect("list stages after cancel");
+    let stages_after = repo
+        .list_stages(TENANT, &task_id, worker_user)
+        .await
+        .expect("list stages after cancel");
     let stage2 = stages_after[1].id.clone();
     let late_submit = repo
         .submit_stage(
@@ -1551,7 +1892,10 @@ async fn postgres_dispatch_operator_partial_refund_and_terminal_stage_guard() {
             },
         )
         .await;
-    assert!(late_submit.is_err(), "terminal task must reject stage submits: {late_submit:?}");
+    assert!(
+        late_submit.is_err(),
+        "terminal task must reject stage submits: {late_submit:?}"
+    );
 }
 
 #[tokio::test]
@@ -1645,7 +1989,11 @@ async fn postgres_dispatch_claim_handoff_creates_order_then_record_task() {
         })
         .await
         .expect("record task after handoff payment");
-    let task = repo.find_task_any(TENANT, &outcome.task_id).await.expect("load handoff task").expect("task");
+    let task = repo
+        .find_task_any(TENANT, &outcome.task_id)
+        .await
+        .expect("load handoff task")
+        .expect("task");
     assert_eq!(task.source, "demand_claim");
     assert_eq!(task.status, "completed");
     assert_eq!(task.amount, "800.00");

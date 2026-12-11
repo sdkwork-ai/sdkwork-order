@@ -65,27 +65,66 @@ pub fn app_dispatch_task_router_with_postgres_pool(pool: PgPool) -> Router {
         repository: Arc::new(PostgresDispatchRepository::new(pool)),
     };
     Router::new()
-        .route("/app/v3/api/orders/dispatch_tasks", get(list_dispatch_tasks))
+        .route(
+            "/app/v3/api/orders/dispatch_tasks",
+            get(list_dispatch_tasks),
+        )
         .route(
             "/app/v3/api/orders/dispatch_tasks/statistics",
             get(dispatch_task_statistics),
         )
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}", get(retrieve_dispatch_task))
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}",
+            get(retrieve_dispatch_task),
+        )
         .route(
             "/app/v3/api/orders/dispatch_tasks/{taskId}/events",
             get(list_dispatch_events),
         )
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/grab", post(grab_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/accept", post(accept_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/decline", post(decline_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/arrive", post(arrive_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/start", post(start_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/deliver", post(deliver_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/complete", post(complete_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/rework", post(rework_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/release", post(release_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/cancel", post(cancel_dispatch_task))
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/stages", get(list_dispatch_stages))
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/grab",
+            post(grab_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/accept",
+            post(accept_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/decline",
+            post(decline_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/arrive",
+            post(arrive_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/start",
+            post(start_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/deliver",
+            post(deliver_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/complete",
+            post(complete_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/rework",
+            post(rework_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/release",
+            post(release_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/cancel",
+            post(cancel_dispatch_task),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/stages",
+            get(list_dispatch_stages),
+        )
         .route(
             "/app/v3/api/orders/dispatch_tasks/{taskId}/stages/{stageId}/submit",
             post(submit_dispatch_stage),
@@ -98,7 +137,10 @@ pub fn app_dispatch_task_router_with_postgres_pool(pool: PgPool) -> Router {
             "/app/v3/api/orders/dispatch_tasks/{taskId}/stages/{stageId}/reject",
             post(reject_dispatch_stage),
         )
-        .route("/app/v3/api/orders/dispatch_tasks/{taskId}/materials", get(list_dispatch_materials))
+        .route(
+            "/app/v3/api/orders/dispatch_tasks/{taskId}/materials",
+            get(list_dispatch_materials),
+        )
         .route(
             "/app/v3/api/orders/dispatch_tasks/{taskId}/materials/{materialId}/submit",
             post(submit_dispatch_material),
@@ -108,22 +150,46 @@ pub fn app_dispatch_task_router_with_postgres_pool(pool: PgPool) -> Router {
             post(review_dispatch_material),
         )
         .route("/app/v3/api/orders/dispatch_hall", get(list_dispatch_hall))
-        .route("/app/v3/api/orders/dispatch_hall/statistics", get(dispatch_hall_statistics))
-        .route("/app/v3/api/orders/dispatch_workers/me/apply", post(apply_dispatch_worker))
-        .route("/app/v3/api/orders/dispatch_workers/me", get(retrieve_my_worker).put(update_my_worker))
-        .route("/app/v3/api/orders/dispatch_workers/me/online", post(online_dispatch_worker))
-        .route("/app/v3/api/orders/dispatch_workers/me/offline", post(offline_dispatch_worker))
-        .route("/app/v3/api/orders/dispatch_workers/me/location", put(update_dispatch_location))
+        .route(
+            "/app/v3/api/orders/dispatch_hall/statistics",
+            get(dispatch_hall_statistics),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me/apply",
+            post(apply_dispatch_worker),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me",
+            get(retrieve_my_worker).put(update_my_worker),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me/online",
+            post(online_dispatch_worker),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me/offline",
+            post(offline_dispatch_worker),
+        )
+        .route(
+            "/app/v3/api/orders/dispatch_workers/me/location",
+            put(update_dispatch_location),
+        )
         .route(
             "/app/v3/api/orders/dispatch_workers/me/credentials",
             get(list_my_credentials).post(create_my_credential),
         )
-        .route("/app/v3/api/orders/dispatch_earnings", get(list_my_earnings))
+        .route(
+            "/app/v3/api/orders/dispatch_earnings",
+            get(list_my_earnings),
+        )
         .route(
             "/app/v3/api/orders/dispatch_workers/me/offers",
             get(list_my_offers),
         )
-        .route("/app/v3/api/orders/dispatch_earnings/summary", get(dispatch_earning_summary))
+        .route(
+            "/app/v3/api/orders/dispatch_earnings/summary",
+            get(dispatch_earning_summary),
+        )
         .with_state(state)
 }
 
@@ -131,7 +197,8 @@ fn subject_from(
     iam: Option<&Extension<IamAppContext>>,
     context: Option<&WebRequestContext>,
 ) -> Result<AppRuntimeSubject, CommerceServiceError> {
-    app_runtime_subject_from_contexts(iam.cloned(), context).map_err(CommerceServiceError::unauthorized)
+    app_runtime_subject_from_contexts(iam.cloned(), context)
+        .map_err(CommerceServiceError::unauthorized)
 }
 
 fn resolved_request_no(context: Option<&WebRequestContext>, headers: &HeaderMap) -> String {
@@ -153,7 +220,9 @@ fn status_filter_from(
     status: Option<&str>,
     status_group: Option<&str>,
 ) -> Result<Option<String>, CommerceServiceError> {
-    let group = status_group.map(str::trim).filter(|value| !value.is_empty());
+    let group = status_group
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     if let Some(group) = group {
         let statuses: &[&str] = match group {
             "offering" => &["pending", "offering", "reassigning"],
@@ -169,7 +238,10 @@ fn status_filter_from(
         };
         return Ok(Some(statuses.join(",")));
     }
-    Ok(status.map(str::trim).filter(|value| !value.is_empty()).map(ToOwned::to_owned))
+    Ok(status
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned))
 }
 
 async fn list_dispatch_tasks(
@@ -183,10 +255,11 @@ async fn list_dispatch_tasks(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
-    let page_params = match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
-        Ok(value) => value,
-        Err(response) => return *response,
-    };
+    let page_params =
+        match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
+            Ok(value) => value,
+            Err(response) => return *response,
+        };
     let role = match DispatchViewerRole::parse(params.role.as_deref()) {
         Ok(value) => value,
         Err(error) => return map_service_error(request_context, error),
@@ -194,13 +267,16 @@ async fn list_dispatch_tasks(
     if role == DispatchViewerRole::Operator {
         return map_service_error(
             request_context,
-            CommerceServiceError::unauthorized("operator task scope is not available on the app API"),
+            CommerceServiceError::unauthorized(
+                "operator task scope is not available on the app API",
+            ),
         );
     }
-    let status_filter = match status_filter_from(params.status.as_deref(), params.status_group.as_deref()) {
-        Ok(value) => value,
-        Err(error) => return map_service_error(request_context, error),
-    };
+    let status_filter =
+        match status_filter_from(params.status.as_deref(), params.status_group.as_deref()) {
+            Ok(value) => value,
+            Err(error) => return map_service_error(request_context, error),
+        };
     match state
         .repository
         .list_tasks(
@@ -263,7 +339,10 @@ async fn retrieve_dispatch_task(
         .await
     {
         Ok(Some(task)) => success_item(request_context, task),
-        Ok(None) => map_service_error(request_context, CommerceServiceError::not_found("dispatch task not found")),
+        Ok(None) => map_service_error(
+            request_context,
+            CommerceServiceError::not_found("dispatch task not found"),
+        ),
         Err(error) => map_service_error(request_context, error),
     }
 }
@@ -286,11 +365,18 @@ async fn list_dispatch_events(
     {
         Ok(Some(_)) => {}
         Ok(None) => {
-            return map_service_error(request_context, CommerceServiceError::not_found("dispatch task not found"))
+            return map_service_error(
+                request_context,
+                CommerceServiceError::not_found("dispatch task not found"),
+            )
         }
         Err(error) => return map_service_error(request_context, error),
     }
-    match state.repository.list_events(&subject.tenant_id, &task_id, 200).await {
+    match state
+        .repository
+        .list_events(&subject.tenant_id, &task_id, 200)
+        .await
+    {
         Ok(events) => {
             let total = events.len() as i64;
             success_items(
@@ -373,7 +459,12 @@ async fn decline_dispatch_task(
     let command = action_command(body);
     match state
         .repository
-        .decline_offer(&subject.tenant_id, &task_id, &subject.user_id, command.reason.as_deref().or(command.note.as_deref()))
+        .decline_offer(
+            &subject.tenant_id,
+            &task_id,
+            &subject.user_id,
+            command.reason.as_deref().or(command.note.as_deref()),
+        )
         .await
     {
         Ok(task) => success_item(request_context, task),
@@ -525,7 +616,13 @@ async fn submit_dispatch_stage(
     };
     match state
         .repository
-        .submit_stage(&subject.tenant_id, &task_id, &stage_id, &subject.user_id, &command)
+        .submit_stage(
+            &subject.tenant_id,
+            &task_id,
+            &stage_id,
+            &subject.user_id,
+            &command,
+        )
         .await
     {
         Ok(stages) => success_item(request_context, stages),
@@ -569,7 +666,13 @@ async fn reject_dispatch_stage(
     };
     match state
         .repository
-        .reject_stage(&subject.tenant_id, &task_id, &stage_id, &subject.user_id, &command)
+        .reject_stage(
+            &subject.tenant_id,
+            &task_id,
+            &stage_id,
+            &subject.user_id,
+            &command,
+        )
         .await
     {
         Ok(stages) => success_item(request_context, stages),
@@ -620,7 +723,13 @@ async fn submit_dispatch_material(
     };
     match state
         .repository
-        .submit_material(&subject.tenant_id, &task_id, &material_id, &subject.user_id, &command.attachment_urls)
+        .submit_material(
+            &subject.tenant_id,
+            &task_id,
+            &material_id,
+            &subject.user_id,
+            &command.attachment_urls,
+        )
         .await
     {
         Ok(materials) => success_item(request_context, materials),
@@ -642,7 +751,13 @@ async fn review_dispatch_material(
     };
     match state
         .repository
-        .review_material(&subject.tenant_id, &task_id, &material_id, &subject.user_id, &command)
+        .review_material(
+            &subject.tenant_id,
+            &task_id,
+            &material_id,
+            &subject.user_id,
+            &command,
+        )
         .await
     {
         Ok(materials) => success_item(request_context, materials),
@@ -669,10 +784,11 @@ async fn list_dispatch_hall(
             );
         }
     }
-    let page_params = match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
-        Ok(value) => value,
-        Err(response) => return *response,
-    };
+    let page_params =
+        match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
+            Ok(value) => value,
+            Err(response) => return *response,
+        };
     match state
         .repository
         .list_hall(
@@ -892,13 +1008,19 @@ async fn list_my_earnings(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
-    let page_params = match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
-        Ok(value) => value,
-        Err(response) => return *response,
-    };
+    let page_params =
+        match parse_offset_list_params_validated(request_context, params.page, params.page_size) {
+            Ok(value) => value,
+            Err(response) => return *response,
+        };
     match state
         .repository
-        .list_my_earnings(&subject.tenant_id, &subject.user_id, page_params.page, page_params.page_size)
+        .list_my_earnings(
+            &subject.tenant_id,
+            &subject.user_id,
+            page_params.page,
+            page_params.page_size,
+        )
         .await
     {
         Ok((earnings, total)) => success_items(request_context, earnings, total, page_params),
@@ -953,4 +1075,3 @@ async fn dispatch_earning_summary(
         Err(error) => map_service_error(request_context, error),
     }
 }
-

@@ -107,7 +107,10 @@ impl DispatchTaskStatus {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.iter().find(|status| status.as_str() == value.trim()).copied()
+        Self::ALL
+            .iter()
+            .find(|status| status.as_str() == value.trim())
+            .copied()
     }
 
     pub fn is_terminal(self) -> bool {
@@ -165,7 +168,10 @@ impl DispatchTaskAction {
         }
     }
 
-    pub fn validate(self, current: DispatchTaskStatus) -> Result<DispatchTaskStatus, CommerceServiceError> {
+    pub fn validate(
+        self,
+        current: DispatchTaskStatus,
+    ) -> Result<DispatchTaskStatus, CommerceServiceError> {
         if self.from_statuses().contains(&current) {
             Ok(self.to_status())
         } else {
@@ -921,8 +927,7 @@ pub fn haversine_meters(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     let phi2 = lat2.to_radians();
     let dphi = (lat2 - lat1).to_radians();
     let dlambda = (lng2 - lng1).to_radians();
-    let a = (dphi / 2.0).sin().powi(2)
-        + phi1.cos() * phi2.cos() * (dlambda / 2.0).sin().powi(2);
+    let a = (dphi / 2.0).sin().powi(2) + phi1.cos() * phi2.cos() * (dlambda / 2.0).sin().powi(2);
     2.0 * EARTH_RADIUS_M * a.sqrt().asin().min(1.0)
 }
 
@@ -997,7 +1002,11 @@ pub fn build_dispatch_no(now: &str, id: &str) -> String {
         .filter(|ch| ch.is_ascii_digit())
         .take(14)
         .collect();
-    let tail: String = id.chars().filter(|ch| ch.is_ascii_alphanumeric()).take(6).collect();
+    let tail: String = id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(6)
+        .collect();
     format!("DP{stamp}{tail}")
 }
 
@@ -1045,7 +1054,9 @@ mod tests {
     #[test]
     fn task_action_state_machine() {
         assert_eq!(
-            DispatchTaskAction::Grab.validate(DispatchTaskStatus::Offering).unwrap(),
+            DispatchTaskAction::Grab
+                .validate(DispatchTaskStatus::Offering)
+                .unwrap(),
             DispatchTaskStatus::Assigned
         );
         assert!(DispatchTaskAction::Arrive

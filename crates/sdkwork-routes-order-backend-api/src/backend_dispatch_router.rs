@@ -11,9 +11,7 @@ use axum::{Json, Router};
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_order_repository_sqlx::PostgresDispatchRepository;
-use sdkwork_order_service::{
-    DispatchPolicyUpsertCommand, DispatchStageTemplateCreateCommand,
-};
+use sdkwork_order_service::{DispatchPolicyUpsertCommand, DispatchStageTemplateCreateCommand};
 use sdkwork_web_core::WebRequestContext;
 use serde::Deserialize;
 use sqlx::PgPool;
@@ -111,7 +109,10 @@ pub fn backend_dispatch_router_with_postgres_pool(pool: PgPool) -> Router {
         repository: Arc::new(PostgresDispatchRepository::new(pool)),
     };
     Router::new()
-        .route("/backend/v3/api/orders/dispatch_tasks", get(list_dispatch_tasks_backend))
+        .route(
+            "/backend/v3/api/orders/dispatch_tasks",
+            get(list_dispatch_tasks_backend),
+        )
         .route(
             "/backend/v3/api/orders/{orderId}/dispatch_tasks",
             post(create_dispatch_task_backend),
@@ -140,7 +141,10 @@ pub fn backend_dispatch_router_with_postgres_pool(pool: PgPool) -> Router {
             "/backend/v3/api/orders/dispatch_tasks/{taskId}/cancel",
             post(cancel_dispatch_task_backend),
         )
-        .route("/backend/v3/api/orders/dispatch_workers", get(list_dispatch_workers_backend))
+        .route(
+            "/backend/v3/api/orders/dispatch_workers",
+            get(list_dispatch_workers_backend),
+        )
         .route(
             "/backend/v3/api/orders/dispatch_workers/credentials",
             get(list_dispatch_credentials_review),
@@ -181,7 +185,10 @@ pub fn backend_dispatch_router_with_postgres_pool(pool: PgPool) -> Router {
             "/backend/v3/api/orders/dispatch_stage_templates/{templateId}/activate",
             post(activate_dispatch_template),
         )
-        .route("/backend/v3/api/orders/dispatch_earnings", get(list_dispatch_earnings_backend))
+        .route(
+            "/backend/v3/api/orders/dispatch_earnings",
+            get(list_dispatch_earnings_backend),
+        )
         .route(
             "/backend/v3/api/orders/dispatch_earnings/{earningId}/settle",
             post(settle_dispatch_earning),
@@ -243,7 +250,10 @@ async fn retrieve_dispatch_task_backend(
         .await
     {
         Ok(Some(task)) => success_item(ctx, task),
-        Ok(None) => map_service_error(ctx, CommerceServiceError::not_found("dispatch task not found")),
+        Ok(None) => map_service_error(
+            ctx,
+            CommerceServiceError::not_found("dispatch task not found"),
+        ),
         Err(error) => map_service_error(ctx, error),
     }
 }
@@ -310,7 +320,12 @@ async fn assign_dispatch_task(
     };
     match state
         .repository
-        .assign_task(&subject.tenant_id, &task_id, &body.worker_user_id, &operator_id)
+        .assign_task(
+            &subject.tenant_id,
+            &task_id,
+            &body.worker_user_id,
+            &operator_id,
+        )
         .await
     {
         Ok(task) => success_item(ctx, task),
@@ -357,7 +372,12 @@ async fn cancel_dispatch_task_backend(
     let reason = body.and_then(|Json(value)| value.reason);
     match state
         .repository
-        .cancel_task_as_operator(&subject.tenant_id, &task_id, &operator_id, reason.as_deref())
+        .cancel_task_as_operator(
+            &subject.tenant_id,
+            &task_id,
+            &operator_id,
+            reason.as_deref(),
+        )
         .await
     {
         Ok(task) => success_item(ctx, task),
@@ -382,7 +402,12 @@ async fn list_dispatch_workers_backend(
     };
     match state
         .repository
-        .list_workers_backend(&subject.tenant_id, params.status.as_deref(), page_params.page, page_params.page_size)
+        .list_workers_backend(
+            &subject.tenant_id,
+            params.status.as_deref(),
+            page_params.page,
+            page_params.page_size,
+        )
         .await
     {
         Ok((items, total)) => success_items(ctx, items, total, page_params),
@@ -400,17 +425,20 @@ macro_rules! worker_review {
             _body: Option<Json<serde_json::Value>>,
         ) -> Response {
             let ctx = Some(&request_context.0);
-            let subject = match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE) {
-                Ok(subject) => subject,
-                Err(response) => return *response,
-            };
+            let subject =
+                match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE) {
+                    Ok(subject) => subject,
+                    Err(response) => return *response,
+                };
             match state
                 .repository
                 .review_worker(&subject.tenant_id, &worker_id, $approve)
                 .await
             {
                 Ok(Some(worker)) => success_item(ctx, worker),
-                Ok(None) => map_service_error(ctx, CommerceServiceError::not_found("worker not found")),
+                Ok(None) => {
+                    map_service_error(ctx, CommerceServiceError::not_found("worker not found"))
+                }
                 Err(error) => map_service_error(ctx, error),
             }
         }
@@ -454,7 +482,8 @@ async fn verify_dispatch_credential(
 ) -> Response {
     let ctx = Some(&request_context.0);
     let operator_id = runtime_context.user_id.clone();
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
@@ -477,14 +506,21 @@ async fn reject_dispatch_credential(
 ) -> Response {
     let ctx = Some(&request_context.0);
     let operator_id = runtime_context.user_id.clone();
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::WORKERS_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
     let reason = body.and_then(|Json(value)| value.reason);
     match state
         .repository
-        .review_credential(&subject.tenant_id, &credential_id, false, &operator_id, reason.as_deref())
+        .review_credential(
+            &subject.tenant_id,
+            &credential_id,
+            false,
+            &operator_id,
+            reason.as_deref(),
+        )
         .await
     {
         Ok(credential) => success_item(ctx, credential),
@@ -505,7 +541,11 @@ async fn list_dispatch_policies(
     };
     match state
         .repository
-        .list_policies(&subject.tenant_id, params.profile.as_deref(), params.service_type.as_deref())
+        .list_policies(
+            &subject.tenant_id,
+            params.profile.as_deref(),
+            params.service_type.as_deref(),
+        )
         .await
     {
         Ok(policies) => {
@@ -528,11 +568,16 @@ async fn create_dispatch_policy(
     Json(command): Json<DispatchPolicyUpsertCommand>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::POLICIES_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::POLICIES_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
-    match state.repository.upsert_policy(&subject.tenant_id, &command).await {
+    match state
+        .repository
+        .upsert_policy(&subject.tenant_id, &command)
+        .await
+    {
         Ok(policy) => success_created_item(ctx, policy),
         Err(error) => map_service_error(ctx, error),
     }
@@ -546,7 +591,8 @@ async fn update_dispatch_policy(
     Json(mut command): Json<DispatchPolicyUpsertCommand>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::POLICIES_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::POLICIES_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
@@ -557,21 +603,32 @@ async fn update_dispatch_policy(
     {
         Ok(Some(policy)) => policy,
         Ok(None) => {
-            return map_service_error(ctx, CommerceServiceError::not_found("dispatch policy not found"))
+            return map_service_error(
+                ctx,
+                CommerceServiceError::not_found("dispatch policy not found"),
+            )
         }
         Err(error) => return map_service_error(ctx, error),
     };
     // Scope (organization / service type / profile) is immutable on update.
-    if command.service_type.trim() != existing.service_type || command.profile.trim() != existing.profile {
+    if command.service_type.trim() != existing.service_type
+        || command.profile.trim() != existing.profile
+    {
         return map_service_error(
             ctx,
-            CommerceServiceError::validation("policy scope (serviceType/profile) cannot change on update"),
+            CommerceServiceError::validation(
+                "policy scope (serviceType/profile) cannot change on update",
+            ),
         );
     }
     if command.organization_id.is_none() {
         command.organization_id = Some(existing.organization_id.clone());
     }
-    match state.repository.upsert_policy(&subject.tenant_id, &command).await {
+    match state
+        .repository
+        .upsert_policy(&subject.tenant_id, &command)
+        .await
+    {
         Ok(policy) => success_item(ctx, policy),
         Err(error) => map_service_error(ctx, error),
     }
@@ -584,7 +641,8 @@ async fn list_dispatch_templates(
     Query(params): Query<BackendTemplatesQuery>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_READ) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_READ)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
@@ -614,10 +672,11 @@ async fn create_dispatch_template(
 ) -> Response {
     let ctx = Some(&request_context.0);
     let operator_id = runtime_context.user_id.clone();
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
-        Ok(subject) => subject,
-        Err(response) => return *response,
-    };
+    let subject =
+        match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
+            Ok(subject) => subject,
+            Err(response) => return *response,
+        };
     match state
         .repository
         .create_stage_template(
@@ -641,10 +700,11 @@ async fn update_dispatch_template(
     Json(command): Json<DispatchStageTemplateCreateCommand>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
-        Ok(subject) => subject,
-        Err(response) => return *response,
-    };
+    let subject =
+        match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
+            Ok(subject) => subject,
+            Err(response) => return *response,
+        };
     match state
         .repository
         .update_stage_template(&subject.tenant_id, &template_id, &command)
@@ -663,10 +723,11 @@ async fn activate_dispatch_template(
     _body: Option<Json<serde_json::Value>>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
-        Ok(subject) => subject,
-        Err(response) => return *response,
-    };
+    let subject =
+        match require_backend_operator(ctx, runtime_context, permissions::TEMPLATES_MANAGE) {
+            Ok(subject) => subject,
+            Err(response) => return *response,
+        };
     match state
         .repository
         .activate_stage_template(&subject.tenant_id, &template_id)
@@ -716,7 +777,8 @@ async fn settle_dispatch_earning(
     _body: Option<Json<serde_json::Value>>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::EARNINGS_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::EARNINGS_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
@@ -738,7 +800,8 @@ async fn freeze_dispatch_earning(
     _body: Option<Json<serde_json::Value>>,
 ) -> Response {
     let ctx = Some(&request_context.0);
-    let subject = match require_backend_operator(ctx, runtime_context, permissions::EARNINGS_MANAGE) {
+    let subject = match require_backend_operator(ctx, runtime_context, permissions::EARNINGS_MANAGE)
+    {
         Ok(subject) => subject,
         Err(response) => return *response,
     };
@@ -751,4 +814,3 @@ async fn freeze_dispatch_earning(
         Err(error) => map_service_error(ctx, error),
     }
 }
-

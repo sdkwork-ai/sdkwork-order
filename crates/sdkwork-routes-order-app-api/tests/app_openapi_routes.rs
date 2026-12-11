@@ -11,13 +11,12 @@ use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundl
 use sdkwork_routes_order_app_api::{
     app_after_sales_router_with_postgres_pool, app_app_template_order_router_with_postgres_pool,
     app_cart_router_with_postgres_pool, app_checkout_router_with_postgres_pool,
-    app_dispatch_task_router_with_postgres_pool,
-    app_demand_claim_router_with_postgres_pool, app_fulfillment_router_with_postgres_pool,
-    app_membership_order_router_with_postgres_pool, app_order_discount_router_with_postgres_pool,
-    app_order_router_with_postgres_pool, app_payment_webhook_router_with_postgres_pool,
-    app_recharge_checkout_router_with_postgres_pool, app_refund_webhook_router_with_postgres_pool,
-    app_shipment_router_with_postgres_pool, build_app_cashier_router,
-    openapi_contract::mount_app_openapi,
+    app_demand_claim_router_with_postgres_pool, app_dispatch_task_router_with_postgres_pool,
+    app_fulfillment_router_with_postgres_pool, app_membership_order_router_with_postgres_pool,
+    app_order_discount_router_with_postgres_pool, app_order_router_with_postgres_pool,
+    app_payment_webhook_router_with_postgres_pool, app_recharge_checkout_router_with_postgres_pool,
+    app_refund_webhook_router_with_postgres_pool, app_shipment_router_with_postgres_pool,
+    build_app_cashier_router, openapi_contract::mount_app_openapi,
     owner_order_payment_enrich::enriched_postgres_owner_order_payments,
 };
 use serde_json::Value;

@@ -9,8 +9,7 @@ use crate::web_bootstrap::wrap_router_with_web_framework_from_env;
 use crate::{
     app_after_sales_router_with_postgres_pool, app_app_template_order_router_with_postgres_pool,
     app_cart_router_with_postgres_pool, app_demand_claim_router_with_postgres_pool,
-    app_dispatch_task_router_with_postgres_pool,
-    app_fulfillment_router_with_postgres_pool,
+    app_dispatch_task_router_with_postgres_pool, app_fulfillment_router_with_postgres_pool,
     app_membership_order_router_with_postgres_pool_and_payments,
     app_order_discount_router_with_postgres_pool,
     app_order_router_with_postgres_pool_and_inventory_and_promotion,

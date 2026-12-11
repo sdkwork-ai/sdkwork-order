@@ -18,9 +18,9 @@ use sdkwork_contract_service::CommerceMoney;
 use sdkwork_database_sqlx::DatabasePool;
 use sdkwork_order_repository_sqlx::PostgresDispatchRepository;
 use sdkwork_order_service::{
-    dispatch_earning_credit_idempotency_key, dispatch_minor_to_major,
-    AccountValueAssetCode, AccountValueLedgerCommand, AccountValueLedgerPort,
-    DispatchTaskStore, PaymentNotifyHandlerRegistry,
+    dispatch_earning_credit_idempotency_key, dispatch_minor_to_major, AccountValueAssetCode,
+    AccountValueLedgerCommand, AccountValueLedgerPort, DispatchTaskStore,
+    PaymentNotifyHandlerRegistry,
 };
 use sqlx::PgPool;
 use tokio::time::{interval, MissedTickBehavior};
@@ -39,11 +39,8 @@ static SCHEDULER_STARTED: AtomicBool = AtomicBool::new(false);
 /// The one payment-notify registry production settlement entry points must
 /// use: standard handlers plus both dispatch tracks bound to a PostgreSQL
 /// dispatch store on this pool.
-pub fn order_dispatch_notify_registry(
-    pool: &PgPool,
-) -> Arc<dyn PaymentNotifyHandlerRegistry> {
-    let store: Arc<dyn DispatchTaskStore> =
-        Arc::new(PostgresDispatchRepository::new(pool.clone()));
+pub fn order_dispatch_notify_registry(pool: &PgPool) -> Arc<dyn PaymentNotifyHandlerRegistry> {
+    let store: Arc<dyn DispatchTaskStore> = Arc::new(PostgresDispatchRepository::new(pool.clone()));
     sdkwork_order_service::composed_payment_notify_registry_with_dispatch(store)
 }
 
@@ -81,8 +78,7 @@ pub fn spawn_dispatch_scheduler(
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            if let Err(error) =
-                run_dispatch_pass(&host, tenant_filter.as_deref(), batch_size).await
+            if let Err(error) = run_dispatch_pass(&host, tenant_filter.as_deref(), batch_size).await
             {
                 tracing::error!(
                     target = "order.dispatch",
@@ -124,7 +120,12 @@ async fn run_dispatch_pass(
         tasks_created_from_missing = summary.tasks_created_from_missing,
         "dispatch tick complete"
     );
-    settle_due_earnings(&repository, host.account_value_ledger_port().as_ref(), tenant_filter).await
+    settle_due_earnings(
+        &repository,
+        host.account_value_ledger_port().as_ref(),
+        tenant_filter,
+    )
+    .await
 }
 
 /// Credit earned (dispute window elapsed) worker earnings into their cash
@@ -155,7 +156,10 @@ async fn settle_due_earnings(
             &dispatch_earning_credit_idempotency_key(&row.earning_id),
         )
         .map_err(|error| format!("build earning credit command failed: {error:?}"))?;
-        match ledger_port.apply_account_value_ledger_command(command).await {
+        match ledger_port
+            .apply_account_value_ledger_command(command)
+            .await
+        {
             Ok(outcome) => {
                 let entry_id = outcome
                     .ledger_entry_id
@@ -190,7 +194,10 @@ fn scheduler_enabled_from_env() -> bool {
     std::env::var("SDKWORK_ORDER_DISPATCH_SCHEDULER_ENABLED")
         .map(|value| {
             let normalized = value.trim().to_ascii_lowercase();
-            !(normalized == "0" || normalized == "false" || normalized == "off" || normalized == "no")
+            !(normalized == "0"
+                || normalized == "false"
+                || normalized == "off"
+                || normalized == "no")
         })
         .unwrap_or(true)
 }
@@ -215,8 +222,8 @@ fn scheduler_batch_size() -> i64 {
 mod tests {
     use super::*;
     use sdkwork_order_service::{
-        AccountValueFuture, AccountValueLedgerOutcome, AccountValueLedgerPort,
-        AccountValueLedgerOperation,
+        AccountValueFuture, AccountValueLedgerOperation, AccountValueLedgerOutcome,
+        AccountValueLedgerPort,
     };
     use std::sync::Mutex as StdMutex;
 
@@ -230,7 +237,10 @@ mod tests {
             &'a self,
             command: AccountValueLedgerCommand,
         ) -> AccountValueFuture<'a, AccountValueLedgerOutcome> {
-            self.commands.lock().expect("ledger capture lock").push(command);
+            self.commands
+                .lock()
+                .expect("ledger capture lock")
+                .push(command);
             Box::pin(async move {
                 Ok(AccountValueLedgerOutcome {
                     accepted: true,
@@ -321,7 +331,10 @@ mod tests {
         assert_eq!(command.asset, AccountValueAssetCode::Cash);
         assert_eq!(command.owner_user_id, "dispatch-settle-worker-1");
         assert_eq!(command.amount.as_str(), "10.80");
-        assert_eq!(command.idempotency_key, "dispatch-earning:dispatch-settle-earning-1");
+        assert_eq!(
+            command.idempotency_key,
+            "dispatch-earning:dispatch-settle-earning-1"
+        );
         assert_eq!(command.business_type, "dispatch_earning");
         drop(captured);
         let settled = repository

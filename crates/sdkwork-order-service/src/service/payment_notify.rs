@@ -198,42 +198,46 @@ fn build_payment_notify_registry(
     dispatch_store: Option<Arc<dyn crate::DispatchTaskStore>>,
 ) -> DefaultPaymentNotifyHandlerRegistry {
     let registry = DefaultPaymentNotifyHandlerRegistry::new()
-            .with(Arc::new(PointsRechargeNotifyHandler))
-            .with(Arc::new(AccountValueNotifyHandler {
-                business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE,
-                account_value_subject: AccountValueOrderSubject::TokenBankRecharge,
-            }))
-            .with(Arc::new(AccountValueNotifyHandler {
-                business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_PURCHASE,
-                account_value_subject: AccountValueOrderSubject::TokenBankPlanPurchase,
-            }))
-            .with(Arc::new(AccountValueNotifyHandler {
-                business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_RENEWAL,
-                account_value_subject: AccountValueOrderSubject::TokenBankPlanRenewal,
-            }))
-            .with(Arc::new(AccountValueNotifyHandler {
-                business_type: PAYMENT_NOTIFY_BUSINESS_ACCOUNT_RECHARGE_PACKAGE,
-                account_value_subject: AccountValueOrderSubject::AccountRechargePackage,
-            }))
-            .with(Arc::new(CouponRechargeNotifyHandler))
-            .with(Arc::new(MembershipNotifyHandler))
-            .with(Arc::new(AppTemplateNotifyHandler))
-            .with(Arc::new(PhysicalGoodsNotifyHandler))
-            .with(Arc::new(VirtualGoodsNotifyHandler))
-            .with(Arc::new(ExternalFulfillmentNotifyHandler))
-            .with(Arc::new(UnknownSubjectNotifyHandler));
+        .with(Arc::new(PointsRechargeNotifyHandler))
+        .with(Arc::new(AccountValueNotifyHandler {
+            business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_RECHARGE,
+            account_value_subject: AccountValueOrderSubject::TokenBankRecharge,
+        }))
+        .with(Arc::new(AccountValueNotifyHandler {
+            business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_PURCHASE,
+            account_value_subject: AccountValueOrderSubject::TokenBankPlanPurchase,
+        }))
+        .with(Arc::new(AccountValueNotifyHandler {
+            business_type: PAYMENT_NOTIFY_BUSINESS_TOKEN_BANK_PLAN_RENEWAL,
+            account_value_subject: AccountValueOrderSubject::TokenBankPlanRenewal,
+        }))
+        .with(Arc::new(AccountValueNotifyHandler {
+            business_type: PAYMENT_NOTIFY_BUSINESS_ACCOUNT_RECHARGE_PACKAGE,
+            account_value_subject: AccountValueOrderSubject::AccountRechargePackage,
+        }))
+        .with(Arc::new(CouponRechargeNotifyHandler))
+        .with(Arc::new(MembershipNotifyHandler))
+        .with(Arc::new(AppTemplateNotifyHandler))
+        .with(Arc::new(PhysicalGoodsNotifyHandler))
+        .with(Arc::new(VirtualGoodsNotifyHandler))
+        .with(Arc::new(ExternalFulfillmentNotifyHandler))
+        .with(Arc::new(UnknownSubjectNotifyHandler));
     match dispatch_store {
         Some(store) => registry
-            .with(Arc::new(crate::service::dispatch_notify::DispatchNotifyHandler::new(
-                PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE,
-                crate::DispatchProfile::Instant,
-                store.clone(),
-            )))
-            .with(Arc::new(crate::service::dispatch_notify::DispatchNotifyHandler::new(
-                PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
-                crate::DispatchProfile::Professional,
-                store.clone(),
-            )))
+            .with(Arc::new(
+                crate::service::dispatch_notify::DispatchNotifyHandler::new(
+                    PAYMENT_NOTIFY_BUSINESS_LOCAL_SERVICE,
+                    crate::DispatchProfile::Instant,
+                    store.clone(),
+                ),
+            ))
+            .with(Arc::new(
+                crate::service::dispatch_notify::DispatchNotifyHandler::new(
+                    PAYMENT_NOTIFY_BUSINESS_PROFESSIONAL_SERVICE,
+                    crate::DispatchProfile::Professional,
+                    store.clone(),
+                ),
+            ))
             .with(Arc::new(
                 crate::service::dispatch_notify::DemandClaimRecordNotifyHandler::new(store),
             )),
