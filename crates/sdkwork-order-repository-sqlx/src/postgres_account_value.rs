@@ -339,7 +339,7 @@ impl PostgresCommerceRechargeStore {
         let package_id = command
             .package_id
             .clone()
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+            .unwrap_or_else(crate::entity_identity::next_snowflake_id);
         let now = current_command_timestamp();
         let mut tx =
             self.pool().begin().await.map_err(|error| {
@@ -594,7 +594,7 @@ impl PostgresCommerceRechargeStore {
                      $12, $13, $14, $15, CAST($16 AS TIMESTAMPTZ), CAST($17 AS TIMESTAMPTZ), CASE WHEN $18 = 'retired' THEN CAST($19 AS TIMESTAMPTZ) ELSE NULL END)
                 "#,
             )
-            .bind(Uuid::new_v4().to_string())
+            .bind(crate::entity_identity::next_snowflake_id())
             .bind(&command.tenant_id)
             .bind(command.organization_id.as_deref())
             .bind(&command.plan_code)

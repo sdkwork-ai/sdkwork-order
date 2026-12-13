@@ -1,5 +1,6 @@
 mod app_template_order_identity;
 pub mod cashier_order;
+mod entity_identity;
 mod membership_order_identity;
 mod money_amount;
 mod order_facets;

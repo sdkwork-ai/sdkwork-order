@@ -450,7 +450,7 @@ async fn lock_active_cart(
         ON CONFLICT (tenant_id, owner_user_id) WHERE status = 'active' DO NOTHING
         "#,
     )
-    .bind(Uuid::new_v4().to_string())
+    .bind(crate::entity_identity::next_snowflake_id())
     .bind(tenant_id)
     .bind(organization_id.unwrap_or("0"))
     .bind(owner_user_id)
@@ -592,7 +592,7 @@ async fn upsert_cart_line(
         RETURNING id
         "#,
     )
-    .bind(Uuid::new_v4().to_string())
+    .bind(crate::entity_identity::next_snowflake_id())
     .bind(&command.tenant_id)
     .bind(command.organization_id.as_deref().unwrap_or("0"))
     .bind(cart_id)
@@ -810,7 +810,7 @@ async fn resume_idempotent_add(
         ON CONFLICT (tenant_id, scope, idempotency_key) DO NOTHING
         "#,
     )
-    .bind(Uuid::new_v4().to_string())
+    .bind(crate::entity_identity::next_snowflake_id())
     .bind(&command.tenant_id)
     .bind(command.organization_id.as_deref().unwrap_or("0"))
     .bind(CART_ITEM_CREATE_IDEMPOTENCY_SCOPE)
