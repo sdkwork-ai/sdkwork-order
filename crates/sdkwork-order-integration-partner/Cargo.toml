@@ -19,6 +19,7 @@ sdkwork_contract_service.workspace = true
 sdkwork_order_service.workspace = true
 sdkwork_commerce_partner_service.workspace = true
 sdkwork_commerce_partner_repository_sqlx.workspace = true
+sdkwork-utils-rust.workspace = true
 sdkwork-database-sqlx.workspace = true
 sqlx = { workspace = true }
 chrono = { workspace = true }

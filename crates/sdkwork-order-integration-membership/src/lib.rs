@@ -328,14 +328,12 @@ fn positive_identifier(value: &str, name: &str) -> Result<i64, CommerceServiceEr
 }
 
 /// 组织主体 id 在上游是字符串（团队/组织套餐可能使用非数字主体标识），而
-/// `AppMembershipSubject.organization_id` 仍是 i64：数字主体原样传递，非数字
-/// 或非法主体映射为 0，原始字符串由 `organization_subject_id` 继续透传。
+/// `AppMembershipSubject.organization_id` 仍是 i64：数字主体原样传递，字符串
+/// 平面主体（`iamorg-<uuid>`）经 canonical 投影映射为确定性数值作用域，
+/// 原始字符串仍由 `organization_subject_id` 继续透传。
 fn organization_identifier(value: Option<&str>) -> i64 {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|value| *value >= 0)
+    sdkwork_utils_rust::organization_scope_id(value)
+        .and_then(|mapped| i64::try_from(mapped).ok())
         .unwrap_or(0)
 }
 

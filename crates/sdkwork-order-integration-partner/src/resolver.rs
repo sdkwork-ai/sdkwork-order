@@ -47,9 +47,12 @@ impl OrderPartnerRelationPort for StoreOrderPartnerRelationAdapter {
             let Ok(tenant_id) = tenant_id.parse::<i64>() else {
                 return Ok(None);
             };
-            let organization_id = organization_id
-                .and_then(|value| value.parse::<i64>().ok())
-                .unwrap_or(0);
+            // Canonical projection: string-plane enterprise ids resolve
+            // to their own deterministic numeric scope (see utils).
+            let organization_id =
+                sdkwork_utils_rust::organization_scope_id(organization_id.as_deref())
+                    .and_then(|value| i64::try_from(value).ok())
+                    .unwrap_or(0);
             let Ok(customer_user_id) = owner_user_id.parse::<i64>() else {
                 return Ok(None);
             };
