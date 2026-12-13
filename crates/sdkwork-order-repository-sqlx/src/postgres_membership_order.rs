@@ -7,6 +7,7 @@ use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::membership_order_identity::{
+    ensure_membership_intent_fingerprint_matches,
     ensure_membership_request_fingerprint_matches, membership_order_request_fingerprint,
     membership_purchase_intent_key,
 };
@@ -30,6 +31,46 @@ fn catalog_sql(template: &'static str) -> String {
 /// The order neither extends `starts_at`/`expires_at` nor prorates the remaining
 /// term, so the total is computed exactly like a first purchase. Day-based
 /// proration is deliberately not implemented.
+/// Enforces the catalog's own seat bounds at order creation, before any
+/// payment exists: seat-priced packages sell `seat_min..=seat_max` seats
+/// (add_seats adds 1..=seat_max to the existing pool), while package-priced
+/// packages are single-unit products — charging `price × quantity` for them
+/// would bill multiples for one granted period.
+fn validate_membership_order_quantity_bounds(
+    package: &MembershipPackageCatalog,
+    action: &str,
+    quantity: i64,
+) -> Result<(), CommerceServiceError> {
+    if package.price_unit == "seat" {
+        let min = if action == "add_seats" {
+            1
+        } else {
+            package.seat_min.unwrap_or(1).max(1)
+        };
+        let max = package
+            .seat_max
+            .unwrap_or(MAX_MEMBERSHIP_ORDER_QUANTITY)
+            .clamp(1, MAX_MEMBERSHIP_ORDER_QUANTITY);
+        if !(min..=max).contains(&quantity) {
+            return Err(CommerceServiceError::validation(format!(
+                "membership order quantity must be between {min} and {max} for this seat-priced package"
+            )));
+        }
+        return Ok(());
+    }
+    if action == "add_seats" {
+        return Err(CommerceServiceError::validation(
+            "membership seat expansion requires a seat-priced package",
+        ));
+    }
+    if quantity != 1 {
+        return Err(CommerceServiceError::validation(
+            "membership order quantity must be 1 for a package-priced package",
+        ));
+    }
+    Ok(())
+}
+
 fn membership_order_total(unit_price: &str, quantity: i64) -> Result<String, CommerceServiceError> {
     if !(1..=MAX_MEMBERSHIP_ORDER_QUANTITY).contains(&quantity) {
         return Err(CommerceServiceError::validation(
@@ -51,7 +92,10 @@ SELECT
     -- resolve it through `commerce_product_sku` / `commerce_product_spu`; merchandise
     -- owns those tables and nothing in this repo writes them any more, so there is no
     -- cross-owner row left to join.
-    p.name AS product_name
+    p.name AS product_name,
+    p.price_unit,
+    CAST(p.seat_min AS BIGINT) AS seat_min,
+    CAST(p.seat_max AS BIGINT) AS seat_max
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
@@ -86,7 +130,10 @@ SELECT
     CAST(p.duration_days AS BIGINT) AS duration_days,
     p.sku_id,
     -- See the scoped query above: `product_name` is membership-owned.
-    p.name AS product_name
+    p.name AS product_name,
+    p.price_unit,
+    CAST(p.seat_min AS BIGINT) AS seat_min,
+    CAST(p.seat_max AS BIGINT) AS seat_max
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
@@ -202,6 +249,8 @@ struct MembershipPackageCatalog {
     product_name: String,
     price_unit: String,
     quota_grant_quantity: Option<i64>,
+    seat_min: Option<i64>,
+    seat_max: Option<i64>,
 }
 
 impl PostgresCommerceMembershipOrderStore {
@@ -231,6 +280,9 @@ impl PostgresCommerceMembershipOrderStore {
         } else {
             load_membership_package(&mut tx, &command).await?
         };
+        if command.action != "recharge" {
+            validate_membership_order_quantity_bounds(&package, &command.action, command.quantity)?;
+        }
         if command.action == "recharge" {
             validate_membership_quota_recharge_package(&package, &command)?;
             // Recharge grants quota to the current subscription period and does
@@ -284,6 +336,16 @@ impl PostgresCommerceMembershipOrderStore {
         )
         .await?
         {
+            // The intent key binds package+total, but the payment method /
+            // product ride in the fingerprint: reusing a pending order
+            // created through a different method would silently charge the
+            // wrong rail. Per-attempt identifiers (idempotency key, client
+            // request number) are not bound here, so concurrent attempts at
+            // the same intent still deduplicate onto the pending order.
+            ensure_membership_intent_fingerprint_matches(
+                outcome.request_fingerprint.as_deref().unwrap_or_default(),
+                &request_fingerprint,
+            )?;
             tx.commit().await.map_err(|error| {
                 store_error("failed to commit reusable membership order", error)
             })?;
@@ -395,6 +457,10 @@ async fn load_membership_order_in_tx(
                     CAST(mp.duration_days AS TEXT),
                     '0'
                 ) AS BIGINT) AS duration_days,
+                CAST(COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'quantity', ''),
+                    '1'
+                ) AS BIGINT) AS quantity,
                 $3 AS payment_method,
                 o.status AS order_status
             FROM commerce_order o
@@ -474,6 +540,7 @@ async fn load_membership_order_in_tx(
             &out_trade_no,
             cashier_base_url,
         ),
+        row.try_get::<i64, _>("quantity").unwrap_or(1).max(1),
     )?;
     Ok(Some(StoredMembershipOrderOutcome {
         request_fingerprint: optional_string_cell(&row, "request_fingerprint"),
@@ -658,6 +725,8 @@ fn map_membership_package_row(
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "package".to_owned()),
         quota_grant_quantity,
+        seat_min: row.try_get::<Option<i64>, _>("seat_min").ok().flatten(),
+        seat_max: row.try_get::<Option<i64>, _>("seat_max").ok().flatten(),
     })
 }
 
@@ -853,6 +922,7 @@ fn build_membership_order_outcome(
         "pending_payment",
         false,
         &membership_cashier_url(&command.order_id, &command.out_trade_no, cashier_base_url),
+        command.quantity,
     )
 }
 
@@ -1108,6 +1178,8 @@ mod tests {
             product_name: "Team Seats".to_owned(),
             price_unit: "seat".to_owned(),
             quota_grant_quantity: None,
+            seat_min: None,
+            seat_max: None,
         };
 
         let snapshot =
@@ -1157,6 +1229,8 @@ mod tests {
             product_name: "Team Seats".to_owned(),
             price_unit: "seat".to_owned(),
             quota_grant_quantity: None,
+            seat_min: None,
+            seat_max: None,
         };
 
         let snapshot =
@@ -1205,7 +1279,31 @@ mod tests {
             product_name: "Basic Monthly".to_owned(),
             price_unit: "package".to_owned(),
             quota_grant_quantity: Some(500),
+            seat_min: None,
+            seat_max: None,
         }
+    }
+
+    #[test]
+    fn seat_priced_packages_enforce_catalog_bounds_before_payment() {
+        let mut package = recharge_package();
+        package.price_unit = "seat".to_owned();
+        package.seat_min = Some(3);
+        package.seat_max = Some(200);
+        assert!(validate_membership_order_quantity_bounds(&package, "purchase", 2).is_err());
+        assert!(validate_membership_order_quantity_bounds(&package, "purchase", 3).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "renew", 200).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "renew", 201).is_err());
+        assert!(validate_membership_order_quantity_bounds(&package, "add_seats", 1).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "add_seats", 201).is_err());
+    }
+
+    #[test]
+    fn package_priced_packages_reject_quantity_multiplication_and_expansion() {
+        let package = recharge_package();
+        assert!(validate_membership_order_quantity_bounds(&package, "purchase", 1).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "purchase", 3).is_err());
+        assert!(validate_membership_order_quantity_bounds(&package, "add_seats", 1).is_err());
     }
 
     #[test]

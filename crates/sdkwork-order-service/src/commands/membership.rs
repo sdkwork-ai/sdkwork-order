@@ -117,7 +117,7 @@ impl CreateMembershipOrderCommand {
         if action == "add_seats"
             && organization_id
                 .map(str::trim)
-                .filter(|value| !value.is_empty())
+                .filter(|value| !value.is_empty() && *value != "0")
                 .is_none()
         {
             // Seat expansion grows the buyer organization's existing team

@@ -19,6 +19,8 @@ export interface MembershipOrderCreateResult {
   /** True when an idempotency replay or an existing active purchase intent was returned. */
   reused: boolean;
   cashierUrl: string;
+  /** Seat quantity the order was priced for (for add_seats, seats to ADD). */
+  quantity: string;
   /** Quota units granted by a membership quota recharge order (present when action=recharge). */
   grantQuantity: string;
 }

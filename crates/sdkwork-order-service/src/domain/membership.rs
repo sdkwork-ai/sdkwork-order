@@ -16,6 +16,8 @@ pub struct CreateMembershipOrderOutcome {
     pub status: String,
     pub reused: bool,
     pub cashier_url: String,
+    /// Seat quantity the order was priced for (for `add_seats`, seats to ADD).
+    pub quantity: i64,
 }
 
 impl CreateMembershipOrderOutcome {
@@ -35,6 +37,7 @@ impl CreateMembershipOrderOutcome {
         status: &str,
         reused: bool,
         cashier_url: &str,
+        quantity: i64,
     ) -> Result<Self, CommerceServiceError> {
         crate::validation::require_non_empty("order_id", order_id)?;
         crate::validation::require_non_empty("action", action)?;
@@ -47,6 +50,11 @@ impl CreateMembershipOrderOutcome {
         crate::validation::require_non_empty("expires_at", expires_at)?;
         crate::validation::require_non_empty("status", status)?;
         crate::validation::require_non_empty("cashier_url", cashier_url)?;
+        if quantity < 1 {
+            return Err(CommerceServiceError::validation(
+                "membership order quantity must be positive",
+            ));
+        }
         if duration_days <= 0 && !action.trim().eq_ignore_ascii_case("recharge") {
             return Err(CommerceServiceError::validation(
                 "membership package duration must be greater than zero",
@@ -68,6 +76,7 @@ impl CreateMembershipOrderOutcome {
             status: status.trim().to_string(),
             reused,
             cashier_url: cashier_url.trim().to_string(),
+            quantity,
         })
     }
 }

@@ -37,6 +37,15 @@ fn now_ts() -> String {
     now_canonical()
 }
 
+/// Whether a failed grab attempt hit transient PostgreSQL contention
+/// (deadlock 40P01 or serialization failure 40001) and may be replayed.
+/// The store-error mapping keeps the database message text, which carries
+/// both conditions verbatim.
+fn is_retryable_grab_contention(error: &CommerceServiceError) -> bool {
+    let message = error.message().to_ascii_lowercase();
+    message.contains("deadlock detected") || message.contains("could not serialize access")
+}
+
 const TASK_SELECT: &str = r#"
 SELECT
     t.id, t.tenant_id, t.organization_id, t.dispatch_no, t.order_id, t.order_no,
@@ -2518,10 +2527,41 @@ async fn activate_first_stage_tx(
 }
 
 impl PostgresDispatchRepository {
+    /// Grab an open task, retrying the whole attempt on transient
+    /// contention (deadlock / serialization failure). Concurrent grabbers
+    /// lock the worker row, the offer insert, and the task row in an order
+    /// that can deadlock under load; PostgreSQL aborts one transaction
+    /// with 40P01 instead of serializing it. The attempt is safe to replay:
+    /// it starts with the assigned-to-self idempotency check and the
+    /// single-winner guarded UPDATE.
+    pub async fn grab_task(
+        &self,
+        tenant_id: &str,
+        task_id: &str,
+        user_id: &str,
+        request_no: &str,
+    ) -> Result<DispatchTaskView, CommerceServiceError> {
+        const MAX_ATTEMPTS: usize = 3;
+        let mut attempt = 0;
+        loop {
+            match self
+                .grab_task_once(tenant_id, task_id, user_id, request_no)
+                .await
+            {
+                Err(error) if attempt + 1 < MAX_ATTEMPTS && is_retryable_grab_contention(&error) => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(25 * attempt as u64))
+                        .await;
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// Grab an open task from the hall. Single-winner arbitration is the
     /// guarded task-row UPDATE; the accepted hall offer is inserted inside
     /// the same transaction so a lost race rolls back cleanly.
-    pub async fn grab_task(
+    async fn grab_task_once(
         &self,
         tenant_id: &str,
         task_id: &str,

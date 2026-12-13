@@ -13406,6 +13406,7 @@
           "status",
           "reused",
           "cashierUrl",
+          "quantity",
           "grantQuantity"
         ],
         "properties": {
@@ -13491,6 +13492,13 @@
           },
           "cashierUrl": {
             "type": "string"
+          },
+          "quantity": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Seat quantity the order was priced for (for add_seats, seats to ADD).",
+            "x-sdkwork-int64-string": true
           },
           "grantQuantity": {
             "type": "string",

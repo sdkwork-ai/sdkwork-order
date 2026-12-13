@@ -643,7 +643,7 @@ CREATE INDEX IF NOT EXISTS idx_order_withdrawal_request_owner
     ON commerce_order_withdrawal_request(tenant_id, organization_id, owner_user_id, status, created_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS commerce_product_spu (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
     spu_no TEXT NOT NULL,
@@ -656,10 +656,10 @@ CREATE TABLE IF NOT EXISTS commerce_product_spu (
 );
 
 CREATE TABLE IF NOT EXISTS commerce_product_sku (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
-    spu_id TEXT NOT NULL,
+    spu_id BIGINT NOT NULL,
     sku_no TEXT NOT NULL,
     name TEXT,
     title TEXT,
@@ -673,7 +673,7 @@ CREATE TABLE IF NOT EXISTS commerce_product_sku (
 );
 
 CREATE TABLE IF NOT EXISTS membership_package_group (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT,
     organization_id TEXT NOT NULL DEFAULT '0',
     external_id INTEGER,
@@ -686,16 +686,18 @@ CREATE TABLE IF NOT EXISTS membership_package_group (
 );
 
 CREATE TABLE IF NOT EXISTS membership_package (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT,
     organization_id TEXT NOT NULL DEFAULT '0',
     external_id INTEGER NOT NULL,
     package_no TEXT,
-    package_group_id TEXT NOT NULL,
+    package_group_id BIGINT NOT NULL,
     sku_id TEXT,
     name TEXT NOT NULL,
     price_amount NUMERIC(20,0) NOT NULL,
     price_unit TEXT NOT NULL DEFAULT 'package',
+    seat_min BIGINT,
+    seat_max BIGINT,
     plan_id TEXT,
     plan_version_id TEXT,
     currency_code TEXT NOT NULL DEFAULT 'CNY',
@@ -707,7 +709,7 @@ CREATE TABLE IF NOT EXISTS membership_package (
 );
 
 CREATE TABLE IF NOT EXISTS membership_plan_benefit (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT,
     organization_id TEXT NOT NULL DEFAULT '0',
     plan_id TEXT NOT NULL,
@@ -721,7 +723,7 @@ CREATE TABLE IF NOT EXISTS membership_plan_benefit (
 );
 
 CREATE TABLE IF NOT EXISTS commerce_payment_method (
-    id TEXT NOT NULL PRIMARY KEY,
+    id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
     method_key TEXT NOT NULL,
@@ -743,31 +745,31 @@ CREATE TABLE IF NOT EXISTS commerce_payment_method (
 INSERT INTO commerce_product_spu (
     id, tenant_id, organization_id, spu_no, name, title, sales_status, status, created_at, updated_at
 ) VALUES (
-    'seed-product-membership', '100001', '0', 'membership-catalog', 'Membership Catalog', 'Membership Catalog', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710001, '100001', '0', 'membership-catalog', 'Membership Catalog', 'Membership Catalog', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO commerce_product_sku (
     id, tenant_id, organization_id, spu_id, sku_no, name, title, price_amount, currency_code, sales_status, status, created_at, updated_at
 ) VALUES (
-    'sku-basic-monthly', '100001', '0', 'seed-product-membership', 'basic-monthly', 'Basic Monthly', 'Basic Monthly', '68.00', 'CNY', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710002, '100001', '0', 710001, 'basic-monthly', 'Basic Monthly', 'Basic Monthly', '68.00', 'CNY', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO membership_package_group (
     id, tenant_id, organization_id, external_id, group_no, name, status, sort_weight, created_at, updated_at
 ) VALUES (
-    'package-group-monthly', '100001', '0', 2, 'monthly', '连续包月', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710003, '100001', '0', 2, 'monthly', '连续包月', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO membership_package (
     id, tenant_id, organization_id, external_id, package_no, package_group_id, sku_id, name, price_amount, price_unit, plan_id, plan_version_id, currency_code, duration_days, sort_weight, status, created_at, updated_at
 ) VALUES (
-    'package-basic-monthly', '100001', '0', 201, 'basic-monthly', 'package-group-monthly', 'sku-basic-monthly', '基础会员·月卡', '68.00', 'package', 'basic-monthly', NULL, 'CNY', 30, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710004, '100001', '0', 201, 'basic-monthly', 710003, 'sku-basic-monthly', '基础会员·月卡', '68.00', 'package', 'basic-monthly', NULL, 'CNY', 30, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO membership_plan_benefit (
     id, tenant_id, organization_id, plan_id, plan_version_id, benefit_code, grant_quantity, status, sort_weight, created_at, updated_at
 ) VALUES (
-    'benefit-basic-monthly-ai-quota', '100001', '0', 'basic-monthly', NULL, 'ai_quota', 500, 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710005, '100001', '0', 'basic-monthly', NULL, 'ai_quota', 500, 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO commerce_payment_method (
@@ -775,7 +777,7 @@ INSERT INTO commerce_payment_method (
     sort_order, scope, currency_code, metadata, request_no, idempotency_key, version,
     created_at, updated_at
 ) VALUES (
-    'pm-wechat', '100001', '0', 'wechat_pay', 'WeChat Pay', 'wechat_pay', 'active',
+    710006, '100001', '0', 'wechat_pay', 'WeChat Pay', 'wechat_pay', 'active',
     1, 'tenant', 'CNY', '{}', 'seed-payment-method-wechat-pay',
     'seed-payment-method-wechat-pay', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;

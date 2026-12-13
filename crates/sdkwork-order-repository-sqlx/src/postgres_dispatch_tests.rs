@@ -12,7 +12,10 @@ use sdkwork_order_service::{
     DispatchWorkerLocationCommand,
 };
 
-use crate::test_postgres_pool::order_points_recharge_e2e_postgres_pool_required_from_env;
+use crate::test_postgres_pool::{
+    order_points_recharge_e2e_postgres_pool_required_from_env,
+    order_postgres_test_pool_options,
+};
 use crate::PostgresDispatchRepository;
 
 const MIGRATION_0019: &str =
@@ -41,8 +44,11 @@ async fn dispatch_pool() -> sqlx::PgPool {
         .expect("PostgreSQL contract test database");
     let url = std::env::var("SDKWORK_DATABASE_TEST_POSTGRES_URL")
         .expect("SDKWORK_DATABASE_TEST_POSTGRES_URL is required for PostgreSQL contract tests");
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(50)
+    // Honor the optional isolated test schema: building this pool straight
+    // from the URL would apply the dispatch migrations below (and all test
+    // DML) to `public` while the fixture lives in the dedicated schema.
+    let pool = order_postgres_test_pool_options(50)
+        .expect("dispatch test pool options")
         .connect(&url)
         .await
         .expect("connect dedicated dispatch test pool");

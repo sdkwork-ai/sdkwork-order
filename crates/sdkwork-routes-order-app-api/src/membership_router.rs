@@ -102,6 +102,9 @@ struct CreateMembershipOrderResponse {
     status: String,
     reused: bool,
     cashier_url: String,
+    /// Seat quantity the order was priced for (for `add_seats`, seats to ADD).
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    quantity: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     grant_quantity: Option<i64>,
 }
@@ -666,6 +669,7 @@ fn map_membership_order_outcome(
         status: payment_status.unwrap_or(value.status),
         reused: value.reused,
         cashier_url,
+        quantity: value.quantity,
         grant_quantity,
     }
 }
@@ -824,6 +828,7 @@ mod tests {
             "pending_payment",
             false,
             "https://platform.birdcoder.com/cashier/order-1?scene=virtual&outTradeNo=MEMBERSHIP-1",
+            1,
         )
         .expect("membership outcome");
 
@@ -948,6 +953,7 @@ mod tests {
             "pending_payment",
             true,
             "https://cashier.example.test/orders/order-1",
+            5,
         )
         .expect("membership order outcome");
 

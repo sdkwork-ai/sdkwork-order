@@ -5,9 +5,15 @@ use sdkwork_utils_rust::sha256_hash;
 pub(crate) fn membership_order_request_fingerprint(
     command: &CreateMembershipOrderCommand,
 ) -> String {
+    // `clientRequestNo` is deliberately excluded: it is a per-attempt
+    // transport identifier, not part of the business payload. Concurrent
+    // attempts at the same purchase intent carry different request numbers
+    // and must still deduplicate onto the one pending order; binding it
+    // here would turn every such race into a spurious conflict. The
+    // business fields below (action/package/method/product/quantity/
+    // source/grant) are what both idempotency replay and intent reuse bind.
     let mut fingerprint = serde_json::json!({
         "action": command.action,
-        "clientRequestNo": command.client_request_no,
         "packageId": command.package_id,
         "paymentMethod": command.method,
         "paymentProduct": command.payment_product,
@@ -74,6 +80,21 @@ pub(crate) fn ensure_membership_request_fingerprint_matches(
     ))
 }
 
+/// Intent-reuse mismatch: a different attempt (different idempotency key)
+/// asked to reuse the pending order, but its payment selection differs
+/// from the order that is already waiting to be paid.
+pub(crate) fn ensure_membership_intent_fingerprint_matches(
+    persisted: &str,
+    expected: &str,
+) -> Result<(), CommerceServiceError> {
+    if persisted == expected {
+        return Ok(());
+    }
+    Err(CommerceServiceError::conflict(
+        "a pending membership order for the same purchase intent exists with a different payment selection",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use sdkwork_order_service::CreateMembershipOrderCommand;
@@ -134,6 +155,20 @@ mod tests {
     }
 
     #[test]
+    fn client_request_number_is_a_per_attempt_identifier_not_business_identity() {
+        let mut first = command("wechat_pay", "wechat_native");
+        first.client_request_no = Some("req-1".to_owned());
+        let mut second = command("wechat_pay", "wechat_native");
+        second.client_request_no = Some("req-2".to_owned());
+        // Concurrent attempts at one purchase intent carry different
+        // request numbers and must deduplicate, not conflict.
+        assert_eq!(
+            membership_order_request_fingerprint(&first),
+            membership_order_request_fingerprint(&second)
+        );
+    }
+
+    #[test]
     fn payment_selection_changes_transport_fingerprint_not_purchase_intent() {
         let wechat = command("wechat_pay", "wechat_native");
         let alipay = command("alipay", "alipay_native");
@@ -149,9 +184,12 @@ mod tests {
     }
 
     fn command_for_action(action: &str) -> CreateMembershipOrderCommand {
+        // Seat expansion must target an organization scope; the other
+        // actions exercise the personal scope here.
+        let organization_id = if action == "add_seats" { "org-1" } else { "0" };
         CreateMembershipOrderCommand::new(
             "tenant-1",
-            Some("0"),
+            Some(organization_id),
             "user-1",
             "201",
             action,
