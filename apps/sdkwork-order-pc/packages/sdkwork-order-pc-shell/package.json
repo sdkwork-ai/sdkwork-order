@@ -17,9 +17,7 @@
     "@sdkwork/order-pc-core": "workspace:*",
     "@sdkwork/order-pc-dispatch": "workspace:*",
     "@sdkwork/order-pc-order": "workspace:*",
-    "@sdkwork/ui-pc-react": "workspace:*",
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "@sdkwork/ui-pc-react": "workspace:*"
   },
   "peerDependencies": {
     "react": ">=18.2.0 <20.0.0",

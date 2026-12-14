@@ -21,7 +21,6 @@
     "@sdkwork/ui-mobile-react": "workspace:*",
     "lucide-react": "catalog:",
     "qrcode": "catalog:",
-    "react": "catalog:",
     "react-i18next": "catalog:",
     "react-router": ">=7.0.0"
   },
@@ -29,5 +28,8 @@
     "@types/qrcode": "catalog:",
     "@types/react": "catalog:"
   },
-  "private": true
+  "private": true,
+  "peerDependencies": {
+    "react": "catalog:"
+  }
 }
