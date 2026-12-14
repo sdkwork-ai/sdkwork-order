@@ -39,8 +39,8 @@
     "@sdkwork/ui-pc-react": "workspace:*",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "react": "catalog:",
-    "react-dom": "catalog:",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "catalog:"
   },
   "peerDependencies": {
