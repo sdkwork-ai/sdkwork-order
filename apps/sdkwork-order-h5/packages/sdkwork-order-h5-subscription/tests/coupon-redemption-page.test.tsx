@@ -114,25 +114,28 @@ describe("CouponRedemptionPage failure experience", () => {
     expect(secondKey).toBe(firstKey);
   });
 
-  it("shows the already-used message for a 409 and does not offer a retry", async () => {
+  it("shows the organization-scope message for code 61102 and does not offer a retry", async () => {
     const redeemCoupon = vi.fn().mockRejectedValue({
       httpStatus: 409,
       traceId: "trace-409",
-      problem: { status: 409, code: 40901, traceId: "trace-409" },
+      problem: { status: 409, code: 61102, traceId: "trace-409" },
     });
     renderPage(createPort({ redeemCoupon }));
 
     await submitCode("SAVE-100");
 
-    expect(await screen.findByText("该优惠券已被使用。")).toBeInTheDocument();
+    expect(
+      await screen.findByText("该兑换码属于其他组织，请切换到发放该券的组织后重试。"),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
     expect(screen.getByText("trace-409")).toBeInTheDocument();
+    expect(screen.getByText("61102")).toBeInTheDocument();
   });
 
-  it("shows the invalid-or-expired message for a 400 and starts a new intent when the code changes", async () => {
+  it("shows the unavailable-code message for 61101 and starts a new intent when the code changes", async () => {
     const redeemCoupon = vi
       .fn()
-      .mockRejectedValueOnce({ httpStatus: 400, problem: { status: 400, code: 40001 } })
+      .mockRejectedValueOnce({ httpStatus: 409, problem: { status: 409, code: 61101 } })
       .mockResolvedValueOnce({
         orderId: "coupon-order-2",
         status: "completed",
@@ -142,7 +145,9 @@ describe("CouponRedemptionPage failure experience", () => {
     renderPage(createPort({ redeemCoupon }));
 
     await submitCode("BAD-CODE");
-    expect(await screen.findByText("兑换码无效或已过期，请检查兑换码。")).toBeInTheDocument();
+    expect(
+      await screen.findByText("兑换码无效或当前账号不可用，请核对兑换码。"),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
 
     await submitCode("GOOD-CODE");

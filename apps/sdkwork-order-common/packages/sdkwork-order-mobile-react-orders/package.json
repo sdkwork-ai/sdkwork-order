@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@sdkwork/order-app-sdk": "workspace:*",
+    "@sdkwork/order-service": "workspace:*",
     "@sdkwork/ui-mobile-react": "workspace:*",
     "@sdkwork/utils": "workspace:*",
     "qrcode": "catalog:"

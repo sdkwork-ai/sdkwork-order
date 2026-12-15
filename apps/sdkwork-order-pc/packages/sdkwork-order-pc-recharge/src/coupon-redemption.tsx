@@ -13,8 +13,10 @@ import {
   StatusNotice,
 } from "@sdkwork/ui-pc-react";
 import {
+  classifyCouponRedemptionFailure,
   createSdkworkCouponRedemptionService,
   createSdkworkIdempotencyParams,
+  type CouponRedemptionFailureKind,
   type SdkworkCouponRedemptionResult,
   type SdkworkCouponRedemptionService,
 } from "@sdkwork/order-service";
@@ -27,6 +29,8 @@ export interface SdkworkCouponRedemptionCopy {
   cashCredited: string;
   dailyQuota: string;
   description: string;
+  errorCodeLabel: string;
+  couponErrors?: Partial<Record<CouponRedemptionFailureKind, string>>;
   expiresAt: string;
   invalidCode: string;
   pointsCredited: string;
@@ -35,6 +39,7 @@ export interface SdkworkCouponRedemptionCopy {
   subscriptionActivated: string;
   title: string;
   tokenBankCredited: string;
+  traceIdLabel: string;
   totalQuota: string;
 }
 
@@ -59,8 +64,33 @@ const DEFAULT_COPY: SdkworkCouponRedemptionCopy = {
   close: "Close",
   codeLabel: "Coupon code",
   codePlaceholder: "Enter your coupon code",
+  couponErrors: {
+    code_unavailable: "This coupon code is invalid or unavailable for this account.",
+    organization_mismatch:
+      "This coupon belongs to a different organization. Switch to the organization that issued it and try again.",
+    not_started: "This coupon is not active yet. Try again during its validity window.",
+    expired: "This coupon has expired.",
+    disabled: "This coupon has been disabled and can no longer be redeemed.",
+    issue_limit_reached: "This coupon has reached its redemption limit.",
+    already_redeemed: "This coupon has already been redeemed.",
+    already_redeemed_by_subject: "This account has already redeemed this coupon.",
+    per_user_limit_reached: "This account has reached the redemption limit for this coupon.",
+    idempotency_conflict:
+      "This redemption request differs from the earlier request with the same Idempotency-Key. Start a new redemption.",
+    redemption_in_progress: "This redemption is still being processed. Please try again shortly.",
+    benefit_invalid: "This coupon's benefit configuration is invalid. Please contact support.",
+    rate_limited: "Too many coupon redemption attempts. Please try again later.",
+    coupon_not_redeemable: "The coupon in this wallet is no longer redeemable.",
+    coupon_expired: "The coupon in this wallet has expired.",
+    audience_not_eligible: "This account is not eligible for this coupon.",
+    benefit_delivery_failed:
+      "The coupon was consumed and the order was created, but the benefit was not delivered. Retry with the same Idempotency-Key; retrying will not consume another coupon.",
+    benefit_changed: "The coupon benefit changed. Refresh the coupon and try again.",
+    request_failed: "The coupon redemption request did not complete. Please try again.",
+  },
   dailyQuota: "Daily quota",
   description: "Redeem Compute Credits, membership points, cash, or activate a quota-limited subscription.",
+  errorCodeLabel: "Error code",
   expiresAt: "Valid until",
   invalidCode: "Enter a valid coupon code.",
   pointsCredited: "Membership points credited",
@@ -69,6 +99,7 @@ const DEFAULT_COPY: SdkworkCouponRedemptionCopy = {
   subscriptionActivated: "Subscription activated",
   title: "Redeem coupon",
   tokenBankCredited: "Compute Credits added to Token Bank",
+  traceIdLabel: "Trace ID",
   totalQuota: "Total quota",
 };
 
@@ -105,7 +136,17 @@ function CouponRedemptionExperience({
 }: CouponRedemptionExperienceProps) {
   const titleId = useId();
   const inputId = useId();
-  const copy = useMemo(() => ({ ...DEFAULT_COPY, ...copyOverrides }), [copyOverrides]);
+  const copy = useMemo(
+    () => ({
+      ...DEFAULT_COPY,
+      ...copyOverrides,
+      couponErrors: {
+        ...DEFAULT_COPY.couponErrors,
+        ...copyOverrides?.couponErrors,
+      },
+    }),
+    [copyOverrides],
+  );
   const service = useMemo(
     () => serviceProp ?? createSdkworkCouponRedemptionService(),
     [serviceProp],
@@ -159,7 +200,16 @@ function CouponRedemptionExperience({
       setResult(next);
       await onCompleted?.(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : copy.invalidCode);
+      const failure = classifyCouponRedemptionFailure(cause);
+      const failureCopy =
+        failure.kind === "request_failed" && failure.detail
+          ? failure.detail
+          : copy.couponErrors?.[failure.kind] ?? failure.detail ?? copy.invalidCode;
+      const metadata = [
+        failure.code === undefined ? null : `${copy.errorCodeLabel}: ${failure.code}`,
+        failure.traceId ? `${copy.traceIdLabel}: ${failure.traceId}` : null,
+      ].filter((value): value is string => value !== null);
+      setError(metadata.length > 0 ? `${failureCopy} (${metadata.join(" · ")})` : failureCopy);
     } finally {
       setIsRedeeming(false);
     }

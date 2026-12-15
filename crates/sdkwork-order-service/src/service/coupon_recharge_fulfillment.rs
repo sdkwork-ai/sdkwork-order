@@ -1,6 +1,6 @@
 use std::{error::Error, fmt};
 
-use sdkwork_contract_service::CommerceServiceError;
+use sdkwork_contract_service::{CommerceServiceError, PromotionCodeRedemptionFailure};
 
 use crate::{
     coupon_recharge_redemption_idempotency_key, fulfill_account_value_order, AccountValueAssetCode,
@@ -160,7 +160,10 @@ where
         .map_err(CouponFulfillmentError::BeforeRedemption)?;
     if !redemption.accepted || redemption.benefit != expected_benefit {
         return Err(CouponFulfillmentError::BeforeRedemption(
-            CommerceServiceError::conflict("coupon benefit changed before fulfillment"),
+            CommerceServiceError::conflict("coupon benefit changed before fulfillment")
+                .with_promotion_code_redemption_failure(
+                    PromotionCodeRedemptionFailure::BenefitChanged,
+                ),
         ));
     }
 
@@ -241,6 +244,9 @@ where
                 return Err(CouponFulfillmentError::BeforeRedemption(
                     CommerceServiceError::conflict(
                         "coupon order subscription snapshot has an invalid target",
+                    )
+                    .with_promotion_code_redemption_failure(
+                        PromotionCodeRedemptionFailure::BenefitChanged,
                     ),
                 ));
             }
@@ -335,6 +341,9 @@ where
     if context.target_asset != expected_asset || context.grant_amount != *grant_amount {
         return Err(CommerceServiceError::conflict(
             "coupon order asset snapshot does not match its benefit",
+        )
+        .with_promotion_code_redemption_failure(
+            PromotionCodeRedemptionFailure::BenefitChanged,
         ));
     }
     fulfill_account_value_order(store, ledger_port, command).await
@@ -404,6 +413,9 @@ where
     if !redemption.accepted || !benefit_matches {
         return Err(CommerceServiceError::conflict(
             "coupon benefit changed before asset fulfillment",
+        )
+        .with_promotion_code_redemption_failure(
+            PromotionCodeRedemptionFailure::BenefitChanged,
         ));
     }
 

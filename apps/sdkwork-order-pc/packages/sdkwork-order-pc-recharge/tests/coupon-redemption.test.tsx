@@ -6,7 +6,7 @@ import type { SdkworkCouponRedemptionService } from "@sdkwork/order-service";
 import {
   SdkworkCouponRedemptionDialog,
   SdkworkCouponRedemptionInline,
-} from "../src";
+} from "../src/index.ts";
 
 function renderWithTheme(node: ReactNode) {
   return render(<SdkworkThemeProvider defaultTheme="light">{node}</SdkworkThemeProvider>);
@@ -177,6 +177,27 @@ describe("SDKWork coupon redemption surfaces", () => {
       target: { value: "NEW-CODE" },
     });
     expect(screen.queryByText("Coupon has expired")).not.toBeInTheDocument();
+  });
+
+  it("uses the coupon domain code for an actionable organization-scope message", async () => {
+    const service: SdkworkCouponRedemptionService = {
+      redeem: vi.fn().mockRejectedValue({
+        httpStatus: 409,
+        traceId: "trace-org",
+        problem: { status: 409, code: 61102, traceId: "trace-org" },
+      }),
+    };
+
+    renderWithTheme(
+      <SdkworkCouponRedemptionInline initialCode="ORG-ONLY" service={service} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Redeem" }));
+    expect(
+      await screen.findByText(/belongs to a different organization/u),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Error code: 61102/u)).toBeInTheDocument();
+    expect(screen.getByText(/Trace ID: trace-org/u)).toBeInTheDocument();
   });
 
   it("resets result and code after the dialog is closed and reopened", async () => {

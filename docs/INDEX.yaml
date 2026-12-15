@@ -26,6 +26,8 @@ entries:
     topic: dispatch-operations
   - path: docs/engineering/plans/PLAN-2026-1209-order-dispatch.md
     topic: order-dispatch-plan
+  - path: docs/changelogs/CHANGELOG.md
+    topic: changelog
 domains:
   - commerce
   - checkout

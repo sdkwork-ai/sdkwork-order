@@ -7,7 +7,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
+use sdkwork_contract_service::{
+    CommerceMoney, CommerceServiceError, PromotionCodeRedemptionFailure,
+};
 use std::collections::BTreeMap;
 
 use sdkwork_iam_context_service::IamAppContext;
@@ -56,23 +58,6 @@ const DEFAULT_PAYMENT_PRODUCT: &str = "mobile_cashier_h5";
 /// Mirrors the `LEFT($1, 512)` bound in the store failure-evidence statement.
 const MAX_FULFILLMENT_FAILURE_REASON_CHARS: usize = 512;
 const DEFAULT_FULFILLMENT_FAILURE_REASON: &str = "coupon redemption fulfillment failed";
-/// Stable domain `ProblemDetail.code` for a coupon redemption that consumed the
-/// coupon but could not deliver the benefit.
-///
-/// Registered by the order app-api authority for
-/// `orders.couponRedemptions.create` (see the `503` response description in
-/// `apis/app-api/order/order-app-api.openapi.json`). Deliberately distinct from
-/// the generic platform `50001` and from `50301` so clients can branch on the
-/// retry-safe coupon outcome without parsing human text.
-const COUPON_BENEFIT_DELIVERY_FAILED_CODE: i32 = 50302;
-/// Client localization hook for [`COUPON_BENEFIT_DELIVERY_FAILED_CODE`].
-const COUPON_BENEFIT_DELIVERY_FAILED_I18N_KEY: &str =
-    "orders.coupon_redemptions.benefit_delivery_failed";
-const COUPON_BENEFIT_DELIVERY_FAILED_TITLE: &str = "Coupon redeemed but benefit not delivered";
-/// Client-safe outcome statement: no internal error text, and an explicit
-/// retry guarantee. The internal cause is logged with the trace id instead.
-const COUPON_BENEFIT_DELIVERY_FAILED_DETAIL: &str = "The coupon was consumed and the order was created, but the benefit was not delivered. Retrying the same request is safe and will not consume another coupon.";
-
 /// Payment countdown in minutes, backed by the shared expiry window
 /// (`SDKWORK_ORDER_PAYMENT_EXPIRE_SECONDS`, default 30 minutes).
 fn payment_expire_minutes() -> i64 {
@@ -1711,7 +1696,10 @@ async fn create_coupon_redemption_order(
         Ok(_) => {
             return map_service_error(
                 ctx,
-                CommerceServiceError::conflict("coupon redemption preview was rejected"),
+                CommerceServiceError::conflict("coupon redemption preview was rejected")
+                    .with_promotion_code_redemption_failure(
+                        PromotionCodeRedemptionFailure::BenefitInvalid,
+                    ),
             )
         }
         Err(error) => return map_service_error(ctx, error),
@@ -1839,6 +1827,9 @@ fn validate_coupon_redemption_replay(
     if stored_coupon_code.map(str::trim) != Some(requested_coupon_code.trim()) {
         return Err(CommerceServiceError::conflict(
             "idempotency key was replayed with a different coupon code",
+        )
+        .with_promotion_code_redemption_failure(
+            PromotionCodeRedemptionFailure::IdempotencyConflict,
         ));
     }
     Ok(())
@@ -1961,6 +1952,7 @@ fn coupon_benefit_delivery_failed_problem(
     ctx: Option<&WebRequestContext>,
     internal: &CommerceServiceError,
 ) -> Response {
+    let failure = PromotionCodeRedemptionFailure::BenefitDeliveryFailed;
     let trace_id = resolve_trace_id(ctx);
     let operation_id = ctx
         .and_then(|context| context.operation.as_ref())
@@ -1977,11 +1969,11 @@ fn coupon_benefit_delivery_failed_problem(
     problem_with_presentation(
         ctx,
         &trace_id,
-        StatusCode::SERVICE_UNAVAILABLE,
-        COUPON_BENEFIT_DELIVERY_FAILED_CODE,
-        COUPON_BENEFIT_DELIVERY_FAILED_TITLE,
-        COUPON_BENEFIT_DELIVERY_FAILED_DETAIL,
-        COUPON_BENEFIT_DELIVERY_FAILED_I18N_KEY,
+        StatusCode::from_u16(failure.http_status()).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+        failure.code(),
+        failure.title(),
+        failure.detail(),
+        failure.i18n_key(),
     )
 }
 
@@ -3631,11 +3623,12 @@ mod tests {
                 .and_then(|value| value.to_str().ok())
         );
         let problem = response_json(failure).await;
+        let delivery_failure = PromotionCodeRedemptionFailure::BenefitDeliveryFailed;
         assert_eq!(503, problem["status"]);
-        assert_eq!(COUPON_BENEFIT_DELIVERY_FAILED_CODE, problem["code"]);
-        assert_eq!(COUPON_BENEFIT_DELIVERY_FAILED_TITLE, problem["title"]);
-        assert_eq!(COUPON_BENEFIT_DELIVERY_FAILED_DETAIL, problem["detail"]);
-        assert_eq!(COUPON_BENEFIT_DELIVERY_FAILED_I18N_KEY, problem["i18nKey"]);
+        assert_eq!(delivery_failure.code(), problem["code"]);
+        assert_eq!(delivery_failure.title(), problem["title"]);
+        assert_eq!(delivery_failure.detail(), problem["detail"]);
+        assert_eq!(delivery_failure.i18n_key(), problem["i18nKey"]);
         assert_eq!(COUPON_TRACE_ID, problem["traceId"]);
         assert_eq!("orders.couponRedemptions.create", problem["operationId"]);
         assert_eq!(
@@ -3672,7 +3665,10 @@ mod tests {
         assert_eq!(replay.status(), StatusCode::SERVICE_UNAVAILABLE);
         let replay_body = response_json(replay).await;
         assert_eq!(503, replay_body["status"]);
-        assert_eq!(COUPON_BENEFIT_DELIVERY_FAILED_CODE, replay_body["code"]);
+        assert_eq!(
+            PromotionCodeRedemptionFailure::BenefitDeliveryFailed.code(),
+            replay_body["code"]
+        );
         assert_eq!(1, harness.store.insert_calls());
         assert_eq!(1, harness.coupon.consumed_redemptions());
         assert_eq!(0, harness.ledger.applied_commands());
@@ -3748,13 +3744,23 @@ mod tests {
     async fn coupon_redemption_pre_redemption_errors_keep_their_http_class() {
         let response = map_coupon_fulfillment_error(
             Some(&coupon_redemption_web_context()),
-            CouponFulfillmentError::BeforeRedemption(CommerceServiceError::conflict(
-                "coupon redemption preview was rejected",
-            )),
+            CouponFulfillmentError::BeforeRedemption(
+                CommerceServiceError::conflict(
+                    "promotion code belongs to a different organization",
+                )
+                .with_promotion_code_redemption_failure(
+                    PromotionCodeRedemptionFailure::CodeOrganizationMismatch,
+                ),
+            ),
         );
         assert_eq!(response.status(), StatusCode::CONFLICT);
         let body = response_json(response).await;
-        assert_eq!(40901, body["code"]);
+        let failure = PromotionCodeRedemptionFailure::CodeOrganizationMismatch;
+        assert_eq!(failure.code(), body["code"]);
+        assert_eq!(failure.title(), body["title"]);
+        assert_eq!(failure.detail(), body["detail"]);
+        assert_eq!(failure.i18n_key(), body["i18nKey"]);
+        assert_eq!("orders.couponRedemptions.create", body["operationId"]);
     }
 
     struct MockCouponRedemptionPort {

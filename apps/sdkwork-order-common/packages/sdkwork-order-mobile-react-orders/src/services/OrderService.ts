@@ -1,6 +1,10 @@
 import { uuid } from "@sdkwork/utils";
 import { formatMoneyMinorUnits } from "@sdkwork/utils/money";
 import type { SdkworkAppClient } from "@sdkwork/order-app-sdk";
+import {
+  classifyCouponRedemptionFailure,
+  type CouponRedemptionFailure,
+} from "@sdkwork/order-service";
 
 import { setPaymentRegionOverride, type PaymentEnvironment, type PaymentRegion } from "./PaymentEnvironment";
 import type { WechatPaymentOAuthChannel } from "./WechatPaymentOAuth";
@@ -250,6 +254,7 @@ export interface VoucherRedemptionResult {
   readonly message: string;
   readonly orderId?: string;
   readonly orderNo?: string;
+  readonly failure?: CouponRedemptionFailure;
 }
 
 export interface OrderRuntime {
@@ -703,9 +708,11 @@ export class OrderService {
         orderNo: (result as { orderNo?: string }).orderNo,
       };
     } catch (error) {
+      const failure = classifyCouponRedemptionFailure(error);
       return {
         success: false,
-        message: error instanceof Error ? error.message : "核销失败",
+        message: failure.detail ?? (error instanceof Error ? error.message : "核销失败"),
+        failure,
       };
     }
   }

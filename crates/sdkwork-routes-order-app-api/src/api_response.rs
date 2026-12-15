@@ -181,6 +181,20 @@ pub fn map_service_error(
     context: Option<&WebRequestContext>,
     error: CommerceServiceError,
 ) -> Response {
+    if let Some(failure) = error.promotion_code_redemption_failure() {
+        let trace_id = resolve_trace_id(context);
+        let status = StatusCode::from_u16(failure.http_status())
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        return problem_with_presentation(
+            context,
+            &trace_id,
+            status,
+            failure.code(),
+            failure.title(),
+            failure.detail(),
+            failure.i18n_key(),
+        );
+    }
     let (status, result_code, detail) = match error.code() {
         "validation" => (
             StatusCode::BAD_REQUEST,

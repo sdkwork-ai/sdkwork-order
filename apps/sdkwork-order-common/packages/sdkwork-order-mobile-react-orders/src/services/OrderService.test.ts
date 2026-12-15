@@ -384,6 +384,23 @@ describe("voucher redemption", () => {
     expect(result.success).toBe(false);
     expect(result.message).toContain("coupon code is invalid");
   });
+
+  it("keeps the coupon domain code and trace id for the redemption modal", async () => {
+    const client = createMockClient();
+    configureMockClient(client);
+    client.orderOrders.orders.couponRedemptions.create.mockRejectedValue({
+      httpStatus: 409,
+      traceId: "trace-org",
+      problem: { status: 409, code: 61102, traceId: "trace-org" },
+    });
+
+    const result = await OrderService.redeemVoucher("ORG-ONLY");
+
+    expect(result.success).toBe(false);
+    expect(result.failure?.kind).toBe("organization_mismatch");
+    expect(result.failure?.code).toBe(61102);
+    expect(result.failure?.traceId).toBe("trace-org");
+  });
 });
 
 describe("receipt confirmation", () => {

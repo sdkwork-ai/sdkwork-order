@@ -31,17 +31,77 @@ export interface CouponRedemptionPageProps {
  * never collapsed into one generic "redemption failed" line.
  */
 const FAILURE_COPY: Record<CouponRedemptionFailureKind, { key: string; fallback: string }> = {
+  code_unavailable: {
+    key: "subscription.coupon_invalid_or_expired",
+    fallback: "兑换码无效或当前账号不可用，请核对兑换码。",
+  },
+  organization_mismatch: {
+    key: "subscription.coupon_organization_mismatch",
+    fallback: "该兑换码属于其他组织，请切换到发放该券的组织后重试。",
+  },
+  not_started: {
+    key: "subscription.coupon_not_started",
+    fallback: "该兑换码尚未到生效时间，请在有效期内重试。",
+  },
+  expired: {
+    key: "subscription.coupon_expired",
+    fallback: "该兑换码已过期。",
+  },
+  disabled: {
+    key: "subscription.coupon_disabled",
+    fallback: "该兑换码已停用，无法兑换。",
+  },
+  issue_limit_reached: {
+    key: "subscription.coupon_issue_limit_reached",
+    fallback: "该兑换码已达兑换上限。",
+  },
+  already_redeemed: {
+    key: "subscription.coupon_already_used",
+    fallback: "该优惠券已被使用。",
+  },
+  already_redeemed_by_subject: {
+    key: "subscription.coupon_already_redeemed_by_subject",
+    fallback: "你已使用过该兑换码。",
+  },
+  per_user_limit_reached: {
+    key: "subscription.coupon_subject_limit_reached",
+    fallback: "当前账号已达到该兑换码的使用上限。",
+  },
+  idempotency_conflict: {
+    key: "subscription.coupon_idempotency_conflict",
+    fallback: "本次兑换请求与之前提交的内容不一致，请重新发起兑换。",
+  },
+  redemption_in_progress: {
+    key: "subscription.coupon_redemption_in_progress",
+    fallback: "该兑换请求正在处理中，请稍后重试。",
+  },
+  benefit_invalid: {
+    key: "subscription.coupon_benefit_invalid",
+    fallback: "该兑换码的权益配置异常，请联系客服。",
+  },
+  rate_limited: {
+    key: "subscription.coupon_rate_limited",
+    fallback: "兑换尝试过于频繁，请稍后重试。",
+  },
+  coupon_not_redeemable: {
+    key: "subscription.coupon_not_redeemable",
+    fallback: "钱包中的该优惠券已不可兑换。",
+  },
+  coupon_expired: {
+    key: "subscription.coupon_wallet_expired",
+    fallback: "钱包中的该优惠券已过期。",
+  },
+  audience_not_eligible: {
+    key: "subscription.coupon_audience_not_eligible",
+    fallback: "当前账号不符合该优惠券的使用条件。",
+  },
   benefit_delivery_failed: {
     key: "subscription.coupon_benefit_delivery_failed",
     fallback: "券已核销，但权益发放失败；请重试，重试不会重复扣券。",
   },
-  invalid_or_expired: {
-    key: "subscription.coupon_invalid_or_expired",
-    fallback: "兑换码无效或已过期，请检查兑换码。",
-  },
-  already_used: {
-    key: "subscription.coupon_already_used",
-    fallback: "该优惠券已被使用。",
+  benefit_changed: {
+    key: "subscription.coupon_benefit_changed",
+    fallback: "优惠权益已发生变化，请刷新后重试。",
   },
   request_failed: {
     key: "subscription.coupon_request_failed",
@@ -279,6 +339,14 @@ function CouponRedemptionFailureCard({
               ? t("subscription.coupon_trace_id_copied", "已复制")
               : t("subscription.coupon_trace_id_copy", "复制")}
           </button>
+        </div>
+      )}
+      {failure.code !== undefined && (
+        <div className="mt-1 text-[12px] text-red-500 dark:text-red-400">
+          <span>{t("subscription.coupon_error_code", "错误码")}</span>
+          <code className="ml-1.5 rounded bg-white/70 px-1.5 py-0.5 font-mono text-[11px] text-text-main dark:bg-white/10">
+            {failure.code}
+          </code>
         </div>
       )}
       {failure.retryable && (

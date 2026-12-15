@@ -1284,6 +1284,15 @@ export {
 } from "./idempotency.ts";
 
 export {
+  COUPON_BENEFIT_DELIVERY_FAILED_I18N_KEY,
+  SDKWORK_COUPON_REDEMPTION_ERROR_CODES,
+  classifyCouponRedemptionFailure,
+  type CouponRedemptionFailure,
+  type CouponRedemptionFailureKind,
+  type SdkworkCouponRedemptionErrorCode,
+} from "./coupon-redemption-failure.ts";
+
+export {
   countSdkworkOrderActiveFacets,
   isSdkworkOrderScene,
   normalizeSdkworkOrderScene,

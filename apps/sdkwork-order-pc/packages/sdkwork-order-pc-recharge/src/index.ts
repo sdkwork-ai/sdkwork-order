@@ -1,5 +1,5 @@
-export * from "./coupon-redemption";
-export * from "./points-recharge-dialog";
+export * from "./coupon-redemption.tsx";
+export * from "./points-recharge-dialog.tsx";
 export type {
   SdkworkCouponRedemptionResult,
   SdkworkCouponRedemptionService,

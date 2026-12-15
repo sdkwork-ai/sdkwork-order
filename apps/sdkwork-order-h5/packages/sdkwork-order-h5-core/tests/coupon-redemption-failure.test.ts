@@ -35,22 +35,39 @@ describe("classifyCouponRedemptionFailure", () => {
     expect(failure.status).toBe(503);
   });
 
-  it("classifies the legacy generic 500/50001 fulfillment failure as retryable", () => {
+  it("classifies the new 61117 benefit-delivery failure as retryable", () => {
+    const failure = classifyCouponRedemptionFailure({
+      httpStatus: 503,
+      problem: {
+        status: 503,
+        code: 61117,
+        traceId: "trace-61117",
+        i18nKey: COUPON_BENEFIT_DELIVERY_FAILED_I18N_KEY,
+      },
+    });
+
+    expect(failure.kind).toBe("benefit_delivery_failed");
+    expect(failure.retryable).toBe(true);
+    expect(failure.code).toBe(61117);
+    expect(failure.traceId).toBe("trace-61117");
+  });
+
+  it("does not claim a generic 500 fulfillment failure consumed the coupon", () => {
     const failure = classifyCouponRedemptionFailure({
       httpStatus: 500,
       traceId: "trace-legacy",
       problem: { status: 500, code: 50001, traceId: "trace-legacy" },
     });
 
-    expect(failure.kind).toBe("benefit_delivery_failed");
+    expect(failure.kind).toBe("request_failed");
     expect(failure.retryable).toBe(true);
     expect(failure.traceId).toBe("trace-legacy");
   });
 
-  it("classifies a 503 without the i18n metadata as retryable", () => {
-    expect(classifyCouponRedemptionFailure({ httpStatus: 503 }).kind).toBe(
-      "benefit_delivery_failed",
-    );
+  it("keeps a 503 without the coupon marker as an unknown retryable failure", () => {
+    const failure = classifyCouponRedemptionFailure({ httpStatus: 503 });
+    expect(failure.kind).toBe("request_failed");
+    expect(failure.retryable).toBe(true);
   });
 
   it("does not claim the coupon was consumed for a gateway 5xx", () => {
@@ -60,23 +77,65 @@ describe("classifyCouponRedemptionFailure", () => {
     expect(failure.retryable).toBe(true);
   });
 
-  it("classifies 400/404/422 as an invalid or expired code", () => {
-    for (const status of [400, 404, 422]) {
-      const failure = classifyCouponRedemptionFailure({ httpStatus: status });
-      expect(failure.kind).toBe("invalid_or_expired");
-      expect(failure.retryable).toBe(false);
+  it("classifies the numeric coupon codes without relying on HTTP status", () => {
+    const cases = [
+      [61101, "code_unavailable"],
+      [61102, "organization_mismatch"],
+      [61103, "not_started"],
+      [61104, "expired"],
+      [61105, "disabled"],
+      [61106, "issue_limit_reached"],
+      [61107, "already_redeemed"],
+      [61108, "already_redeemed_by_subject"],
+      [61109, "per_user_limit_reached"],
+      [61110, "idempotency_conflict"],
+      [61111, "redemption_in_progress"],
+      [61112, "benefit_invalid"],
+      [61113, "rate_limited"],
+      [61114, "coupon_not_redeemable"],
+      [61115, "coupon_expired"],
+      [61116, "audience_not_eligible"],
+      [61117, "benefit_delivery_failed"],
+      [61118, "benefit_changed"],
+    ] as const;
+    for (const [code, kind] of cases) {
+      const failure = classifyCouponRedemptionFailure({
+        httpStatus: 409,
+        problem: { status: 409, code },
+      });
+      expect(failure.kind).toBe(kind);
+      expect(failure.code).toBe(code);
     }
   });
 
-  it("classifies 409 as an already-used coupon", () => {
+  it("does not classify a plain 409 or 40901 as already used", () => {
     const failure = classifyCouponRedemptionFailure({
       httpStatus: 409,
-      problem: { status: 409, code: 40901, detail: "coupon redemption preview was rejected" },
+      problem: { status: 409, code: 40901, detail: "unexpected coupon conflict" },
     });
 
-    expect(failure.kind).toBe("already_used");
+    expect(failure.kind).toBe("request_failed");
     expect(failure.retryable).toBe(false);
     expect(failure.code).toBe(40901);
+  });
+
+  it("recognizes the organization-scope mismatch code and its legacy message", () => {
+    const numeric = classifyCouponRedemptionFailure({
+      httpStatus: 409,
+      problem: { status: 409, code: 61102 },
+    });
+    expect(numeric.kind).toBe("organization_mismatch");
+    expect(numeric.retryable).toBe(false);
+
+    const legacy = classifyCouponRedemptionFailure({
+      httpStatus: 409,
+      problem: {
+        status: 409,
+        code: 40901,
+        detail: "promotion code belongs to a different organization",
+      },
+    });
+    expect(legacy.kind).toBe("organization_mismatch");
   });
 
   it("falls back to a retryable request failure without a problem document", () => {
