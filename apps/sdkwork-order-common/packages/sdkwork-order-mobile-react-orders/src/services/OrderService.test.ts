@@ -401,6 +401,23 @@ describe("voucher redemption", () => {
     expect(result.failure?.code).toBe(61102);
     expect(result.failure?.traceId).toBe("trace-org");
   });
+
+  it("forwards the current city code for a city-restricted coupon", async () => {
+    const client = createMockClient();
+    configureMockClient(client);
+    client.orderOrders.orders.couponRedemptions.create.mockResolvedValue({
+      orderId: "order-city",
+      orderNo: "SW-CITY",
+      status: "completed",
+    });
+
+    await OrderService.redeemVoucher("city-code", "shanghai");
+
+    expect(client.orderOrders.orders.couponRedemptions.create).toHaveBeenCalledWith(
+      { couponCode: "CITY-CODE", cityCode: "shanghai" },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+  });
 });
 
 describe("receipt confirmation", () => {

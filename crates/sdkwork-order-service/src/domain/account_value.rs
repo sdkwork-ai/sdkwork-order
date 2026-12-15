@@ -258,6 +258,7 @@ pub struct AccountValueCreditIntent {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountValueFulfillmentContext {
+    pub city_code: Option<String>,
     pub order_id: String,
     pub order_no: String,
     pub subject: AccountValueOrderSubject,

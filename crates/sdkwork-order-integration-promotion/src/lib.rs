@@ -229,7 +229,8 @@ impl PromotionDiscountPort for PromotionDiscountAdapter {
                 &request.user_coupon_id,
                 &request.request_no,
                 &request.idempotency_key,
-            )?;
+            )?
+            .with_city_code(request.city_code.as_deref());
             let item = self
                 .store
                 .postgres
@@ -352,14 +353,15 @@ mod tests {
 fn promotion_command(
     request: &CouponRedemptionRequest,
 ) -> Result<PromotionCodeRedemptionCommand, CommerceServiceError> {
-    PromotionCodeRedemptionCommand::new(
+    Ok(PromotionCodeRedemptionCommand::new(
         &request.tenant_id,
         request.organization_id.as_deref(),
         &request.owner_user_id,
         &request.coupon_code,
         &request.order_id,
         &request.idempotency_key,
-    )
+    )?
+    .with_city_code(request.city_code.as_deref()))
 }
 
 fn map_benefit(

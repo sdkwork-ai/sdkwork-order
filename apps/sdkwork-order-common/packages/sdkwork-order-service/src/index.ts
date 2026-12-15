@@ -348,7 +348,11 @@ export type SdkworkCouponRedemptionResult =
 export type SdkworkCouponRechargeResult = SdkworkCouponRedemptionResult;
 
 export interface SdkworkCouponRedemptionService {
-  redeem(code: string, idempotencyKey?: string): Promise<SdkworkCouponRedemptionResult>;
+  redeem(
+    code: string,
+    idempotencyKey?: string,
+    cityCode?: string,
+  ): Promise<SdkworkCouponRedemptionResult>;
 }
 
 export type SdkworkCouponRechargeService = SdkworkCouponRedemptionService;
@@ -740,14 +744,18 @@ export function createSdkworkCouponRechargeService(
   const resolveAppService = () => options.appService ?? getSdkworkOrderService();
 
   return {
-    async redeem(code, idempotencyKey) {
+    async redeem(code, idempotencyKey, cityCode) {
       requireSdkworkOrderSession();
       const couponCode = code.trim();
       if (!couponCode) {
         throw new Error("A coupon code is required.");
       }
       const params = createSdkworkIdempotencyParams(idempotencyKey);
-      const response = await resolveAppService().orders.couponRedemptions.create({ couponCode }, params);
+      const normalizedCityCode = cityCode?.trim();
+      const response = await resolveAppService().orders.couponRedemptions.create(
+        normalizedCityCode ? { couponCode, cityCode: normalizedCityCode } : { couponCode },
+        params,
+      );
       return normalizeCouponRechargeResult(
         unwrapSdkworkOrderResource<unknown>(response, "Unable to redeem this coupon."),
       );

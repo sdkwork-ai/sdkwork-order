@@ -148,6 +148,7 @@ where
 
     let redemption = coupon_port
         .redeem_coupon(CouponRedemptionRequest {
+            city_code: context.city_code.clone(),
             tenant_id: command.tenant_id.clone(),
             organization_id: command.organization_id.clone(),
             owner_user_id: command.owner_user_id.clone(),
@@ -398,6 +399,7 @@ where
         })?;
     let redemption = coupon_port
         .redeem_coupon(CouponRedemptionRequest {
+            city_code: context.city_code.clone(),
             tenant_id: command.tenant_id.clone(),
             organization_id: command.organization_id.clone(),
             owner_user_id: command.owner_user_id.clone(),

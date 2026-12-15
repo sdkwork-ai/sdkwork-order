@@ -36,6 +36,7 @@ async fn fulfill_token_bank_recharge_credits_account_value_ledger_then_commits_o
     let ledger = Arc::new(MockAccountValueLedgerPort::default());
 
     store.seed_context(AccountValueFulfillmentContext {
+        city_code: None,
         order_id: "order-token-1".to_owned(),
         order_no: "ORD-TOKEN-1".to_owned(),
         subject: AccountValueOrderSubject::TokenBankRecharge,
@@ -109,6 +110,7 @@ async fn fulfill_account_value_order_replays_without_duplicate_ledger_credit() {
     let ledger = Arc::new(MockAccountValueLedgerPort::default());
 
     store.seed_context(AccountValueFulfillmentContext {
+        city_code: None,
         order_id: "order-token-replayed".to_owned(),
         order_no: "ORD-TOKEN-REPLAYED".to_owned(),
         subject: AccountValueOrderSubject::TokenBankPlanPurchase,
@@ -156,6 +158,7 @@ async fn settlement_payment_success_dispatches_token_bank_recharge_to_account_va
     let coupon_port = Arc::new(NoopCouponRedemptionPort);
 
     account_value_store.seed_context(AccountValueFulfillmentContext {
+        city_code: None,
         order_id: "order-token-settle".to_owned(),
         order_no: "ORD-TOKEN-SETTLE".to_owned(),
         subject: AccountValueOrderSubject::TokenBankRecharge,
@@ -1057,6 +1060,7 @@ async fn failed_credit_attempt_retains_intent_until_explicit_stale_recovery() {
 
 fn coupon_context(grant_amount: &str) -> AccountValueFulfillmentContext {
     AccountValueFulfillmentContext {
+        city_code: None,
         order_id: "order-coupon-1".to_owned(),
         order_no: "CP1001".to_owned(),
         subject: AccountValueOrderSubject::CouponRecharge,

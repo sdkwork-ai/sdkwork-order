@@ -65,6 +65,10 @@ const ORDER_H5_I18N_RESOURCES = {
         coupon_wallet_expired: "钱包中的该优惠券已过期。",
         coupon_audience_not_eligible: "当前账号不符合该优惠券的使用条件。",
         coupon_benefit_changed: "优惠权益已发生变化，请刷新后重试。",
+        coupon_city_required: "该兑换码仅限指定城市使用，请填写当前城市后重试。",
+        coupon_city_not_eligible: "该兑换码不适用于当前填写的城市。",
+        coupon_city_label: "使用城市（城市限定券必填）",
+        coupon_city_placeholder: "例如 310000 或 shanghai",
         coupon_request_failed: "兑换请求未完成，请稍后重试。",
         coupon_error_code: "错误码",
         coupon_support_hint: "如多次失败，请联系客服并提供追踪号",
@@ -137,6 +141,11 @@ const ORDER_H5_I18N_RESOURCES = {
         coupon_audience_not_eligible: "This account is not eligible for this coupon.",
         coupon_benefit_changed:
           "The coupon benefit changed. Refresh the coupon and try again.",
+        coupon_city_required:
+          "This coupon is restricted to specific cities. Enter your city code and try again.",
+        coupon_city_not_eligible: "This coupon is not available for the entered city.",
+        coupon_city_label: "City (required for city-restricted coupons)",
+        coupon_city_placeholder: "For example 310000 or shanghai",
         coupon_request_failed: "The redemption request did not complete. Please try again.",
         coupon_error_code: "Error code",
         coupon_support_hint: "If it keeps failing, contact support and provide the trace ID.",

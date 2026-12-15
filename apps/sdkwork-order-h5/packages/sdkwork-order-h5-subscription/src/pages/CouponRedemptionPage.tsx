@@ -103,6 +103,14 @@ const FAILURE_COPY: Record<CouponRedemptionFailureKind, { key: string; fallback:
     key: "subscription.coupon_benefit_changed",
     fallback: "优惠权益已发生变化，请刷新后重试。",
   },
+  city_required: {
+    key: "subscription.coupon_city_required",
+    fallback: "该兑换码仅限指定城市使用，请填写当前城市后重试。",
+  },
+  city_not_eligible: {
+    key: "subscription.coupon_city_not_eligible",
+    fallback: "该兑换码不适用于当前填写的城市。",
+  },
   request_failed: {
     key: "subscription.coupon_request_failed",
     fallback: "兑换请求未完成，请稍后重试。",
@@ -116,6 +124,7 @@ export function CouponRedemptionPage({
   const { t } = useTranslation();
   const service = serviceProp ?? createSubscriptionPurchaseService();
   const [code, setCode] = useState("");
+  const [cityCode, setCityCode] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
   const [failure, setFailure] = useState<CouponRedemptionFailure | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
@@ -155,7 +164,14 @@ export function CouponRedemptionPage({
     setTraceIdCopied(false);
     setIsRedeeming(true);
     try {
-      const next = await service.redeemCoupon(normalizedCode, idempotencyKeyFor(normalizedCode));
+      const normalizedCityCode = cityCode.trim();
+      const next = normalizedCityCode
+        ? await service.redeemCoupon(
+            normalizedCode,
+            idempotencyKeyFor(normalizedCode),
+            normalizedCityCode,
+          )
+        : await service.redeemCoupon(normalizedCode, idempotencyKeyFor(normalizedCode));
       intentRef.current = null;
       setResult(next);
       onBalanceChanged?.();
@@ -226,6 +242,7 @@ export function CouponRedemptionPage({
               onClick={() => {
                 setResult(null);
                 setCode("");
+                setCityCode("");
               }}
               className="w-full mt-5 bg-primary-blue active:opacity-80 text-white font-medium text-[15px] py-3 rounded-xl"
             >
@@ -248,6 +265,15 @@ export function CouponRedemptionPage({
                 }}
                 placeholder={t("subscription.coupon_code_placeholder", "请输入兑换码")}
                 className="w-full rounded-xl border border-border-color bg-chat-other-bg px-4 py-3 text-[15px] text-text-main outline-none focus:border-primary-blue"
+              />
+              <label className="mt-3 block text-[13px] font-medium text-text-main">
+                {t("subscription.coupon_city_label", "使用城市（城市限定券必填）")}
+              </label>
+              <input
+                value={cityCode}
+                onChange={(event) => setCityCode(event.target.value)}
+                placeholder={t("subscription.coupon_city_placeholder", "例如 310000 或 shanghai")}
+                className="mt-1 w-full rounded-xl border border-border-color bg-chat-other-bg px-4 py-2.5 text-[14px] text-text-main outline-none focus:border-primary-blue"
               />
               {codeError && (
                 <p className="mt-2 text-[13px] text-red-500">{codeError}</p>

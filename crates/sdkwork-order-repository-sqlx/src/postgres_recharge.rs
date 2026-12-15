@@ -472,6 +472,7 @@ SELECT
       END
     ) AS asset_unit_code,
     NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json, ''), '{}')::jsonb ->> 'couponCode', '') AS coupon_code,
+    NULLIF(COALESCE(NULLIF(oi.sku_snapshot_json, ''), '{}')::jsonb ->> 'cityCode', '') AS city_code,
     COALESCE(NULLIF(oi.sku_snapshot_json, ''), '{}') AS coupon_snapshot_json
 FROM commerce_order o
 LEFT JOIN commerce_order_item oi
@@ -3316,6 +3317,7 @@ fn map_account_value_fulfillment_context(
     let subject = AccountValueOrderSubject::parse(&string_cell(row, "subject"))?;
     let target_asset = AccountValueAssetCode::parse(&string_cell(row, "target_asset"))?;
     Ok(AccountValueFulfillmentContext {
+        city_code: optional_string_cell(row, "city_code"),
         order_id: string_cell(row, "order_id"),
         order_no: string_cell(row, "order_no"),
         subject,

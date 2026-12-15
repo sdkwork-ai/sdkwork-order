@@ -54,6 +54,7 @@ struct AppOrderDiscountState {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApplyOrderDiscountRequest {
+    city_code: Option<String>,
     user_coupon_id: String,
 }
 
@@ -125,6 +126,12 @@ async fn apply_order_discount(
         Err(response) => return *response,
     };
     let request = PromotionDiscountRequest {
+        city_code: body
+            .city_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_uppercase()),
         tenant_id: subject.tenant_id.clone(),
         organization_id: subject.organization_id.clone(),
         owner_user_id: subject.user_id.clone(),

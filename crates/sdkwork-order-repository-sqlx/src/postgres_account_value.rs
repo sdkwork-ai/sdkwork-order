@@ -2513,6 +2513,7 @@ async fn insert_coupon_recharge_order(
         "grantAmount": command.grant_amount.as_str(),
         "bonusAmount": "0",
         "couponCode": command.coupon_code,
+        "cityCode": command.city_code,
         "couponBenefit": coupon_benefit_snapshot(&command.benefit),
         "paymentRequired": command.payment_required,
         "outTradeNo": command.out_trade_no,

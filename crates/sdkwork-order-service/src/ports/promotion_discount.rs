@@ -15,6 +15,7 @@ pub type PromotionDiscountFuture<'a, T> =
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionDiscountRequest {
+    pub city_code: Option<String>,
     pub tenant_id: String,
     pub organization_id: Option<String>,
     pub owner_user_id: String,

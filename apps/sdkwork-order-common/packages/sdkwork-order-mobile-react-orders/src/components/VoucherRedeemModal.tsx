@@ -85,6 +85,14 @@ const VOUCHER_FAILURE_COPY: Record<
     key: "orders.voucher_benefit_changed",
     fallback: "优惠权益已发生变化，请刷新后重试。",
   },
+  city_required: {
+    key: "orders.voucher_city_required",
+    fallback: "该兑换码仅限指定城市使用，请填写当前城市后重试。",
+  },
+  city_not_eligible: {
+    key: "orders.voucher_city_not_eligible",
+    fallback: "该兑换码不适用于当前填写的城市。",
+  },
   request_failed: {
     key: "orders.voucher_redeem_failed",
     fallback: "核销失败，请重试",
@@ -130,6 +138,7 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [code, setCode] = useState("");
+  const [cityCode, setCityCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) {
@@ -143,10 +152,14 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
     }
     setSubmitting(true);
     try {
-      const result = await OrderService.redeemVoucher(code.trim().toUpperCase());
+      const normalizedCityCode = cityCode.trim();
+      const result = normalizedCityCode
+        ? await OrderService.redeemVoucher(code.trim().toUpperCase(), normalizedCityCode)
+        : await OrderService.redeemVoucher(code.trim().toUpperCase());
       if (result.success) {
         showToast(t("orders.voucher_redeem_success", "核销成功"));
         setCode("");
+        setCityCode("");
         onClose();
         return;
       }
@@ -189,6 +202,16 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
               value={code}
             />
           </div>
+          <input
+            autoComplete="off"
+            className="min-w-0 flex-1 rounded-lg border border-border-color bg-bg-color px-3 py-2 text-[14px] text-text-main outline-none"
+            onChange={(event) => setCityCode(event.target.value)}
+            placeholder={t(
+              "orders.voucher_city_placeholder",
+              "使用城市（城市限定券必填），如 310000",
+            )}
+            value={cityCode}
+          />
           <button
             className="w-full rounded-lg py-2.5 text-[15px] font-medium text-white active:opacity-80 disabled:opacity-60"
             disabled={submitting}

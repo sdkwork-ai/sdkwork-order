@@ -22,6 +22,12 @@ Specs: DOCUMENTATION_SPEC.md, RELEASE_SPEC.md
   unchanged for already-deployed clients. Clients that matched `50302` must
   migrate to `61117` or the i18n key; retrying with the same `Idempotency-Key`
   remains safe.
+- Coupon redemption no longer equates the issuer with the only allowed user.
+  The order API passes the caller's `cityCode` through preview and fulfilment,
+  persists it on the coupon order snapshot, and revalidates the stored city on
+  retry. `61119 PROMOTION_CODE_CITY_REQUIRED` and
+  `61120 PROMOTION_CODE_CITY_NOT_ELIGIBLE` give city-restricted coupons a
+  precise, actionable failure.
 
 ### Coupon redemption error registry
 
@@ -45,6 +51,8 @@ Specs: DOCUMENTATION_SPEC.md, RELEASE_SPEC.md
 | `61116` | `PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE` | `409` | The account fails the campaign audience rule |
 | `61117` | `PROMOTION_CODE_BENEFIT_DELIVERY_FAILED` | `503` | Coupon consumed, order created, benefit delivery failed (retry safe) |
 | `61118` | `PROMOTION_CODE_BENEFIT_CHANGED` | `409` | Server-side benefit changed between preview and redemption |
+| `61119` | `PROMOTION_CODE_CITY_REQUIRED` | `409` | Coupon has a city allow-list and the request omitted `cityCode` |
+| `61120` | `PROMOTION_CODE_CITY_NOT_ELIGIBLE` | `409` | Supplied `cityCode` is outside the coupon's city allow-list |
 
 OpenAPI authority: `apis/app-api/order/order-app-api.openapi.json`.
 Machine-readable definition: `sdkwork-contract-service`'s

@@ -39,6 +39,8 @@ export interface SubscriptionPurchasePort {
     code: string,
     /** Stable within one redemption attempt so retries dedupe server-side. */
     idempotencyKey?: string,
+    /** Current city code for city-restricted coupons. */
+    cityCode?: string,
   ): Promise<CouponRedemptionResult>;
 }
 
@@ -172,14 +174,15 @@ export function createSubscriptionPurchaseService(
       const response = await appService.orders.paymentSuccess.retrieve(orderId);
       return normalizeMembershipCheckoutPayment(response);
     },
-    redeemCoupon: async (code, idempotencyKey) => {
+    redeemCoupon: async (code, idempotencyKey, cityCode) => {
       const couponCode = code.trim();
       if (!couponCode) {
         throw new Error("A coupon code is required.");
       }
       const params = createSdkworkIdempotencyParams(idempotencyKey);
+      const normalizedCityCode = cityCode?.trim();
       const response = await appService.orders.couponRedemptions.create(
-        { couponCode },
+        normalizedCityCode ? { couponCode, cityCode: normalizedCityCode } : { couponCode },
         params,
       );
       return normalizeCouponRedemptionResult(response);

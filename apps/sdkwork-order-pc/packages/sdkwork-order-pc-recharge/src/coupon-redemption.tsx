@@ -27,6 +27,8 @@ export interface SdkworkCouponRedemptionCopy {
   codeLabel: string;
   codePlaceholder: string;
   cashCredited: string;
+  cityLabel: string;
+  cityPlaceholder: string;
   dailyQuota: string;
   description: string;
   errorCodeLabel: string;
@@ -86,8 +88,13 @@ const DEFAULT_COPY: SdkworkCouponRedemptionCopy = {
     benefit_delivery_failed:
       "The coupon was consumed and the order was created, but the benefit was not delivered. Retry with the same Idempotency-Key; retrying will not consume another coupon.",
     benefit_changed: "The coupon benefit changed. Refresh the coupon and try again.",
+    city_required:
+      "This coupon is restricted to specific cities. Enter your city code and try again.",
+    city_not_eligible: "This coupon is not available for the entered city.",
     request_failed: "The coupon redemption request did not complete. Please try again.",
   },
+  cityLabel: "City (required for city-restricted coupons)",
+  cityPlaceholder: "For example 310000 or shanghai",
   dailyQuota: "Daily quota",
   description: "Redeem Compute Credits, membership points, cash, or activate a quota-limited subscription.",
   errorCodeLabel: "Error code",
@@ -152,6 +159,7 @@ function CouponRedemptionExperience({
     [serviceProp],
   );
   const [code, setCode] = useState(initialCode);
+  const [cityCode, setCityCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [result, setResult] = useState<SdkworkCouponRedemptionResult | null>(null);
@@ -179,6 +187,7 @@ function CouponRedemptionExperience({
     if (!active) return;
     intentRef.current = null;
     setCode(initialCode);
+    setCityCode("");
     setError(null);
     setIsRedeeming(false);
     setResult(null);
@@ -195,7 +204,10 @@ function CouponRedemptionExperience({
     setError(null);
     setIsRedeeming(true);
     try {
-      const next = await service.redeem(normalizedCode, idempotencyKeyFor(normalizedCode));
+      const normalizedCityCode = cityCode.trim();
+      const next = normalizedCityCode
+        ? await service.redeem(normalizedCode, idempotencyKeyFor(normalizedCode), normalizedCityCode)
+        : await service.redeem(normalizedCode, idempotencyKeyFor(normalizedCode));
       intentRef.current = null;
       setResult(next);
       await onCompleted?.(next);
@@ -265,6 +277,19 @@ function CouponRedemptionExperience({
               )}
               {isRedeeming ? copy.redeeming : copy.redeem}
             </Button>
+          </div>
+          <label htmlFor={`${inputId}-city`}>{copy.cityLabel}</label>
+          <div className="sdkwork-coupon-redemption__input-row">
+            <input
+              autoComplete="off"
+              disabled={isRedeeming}
+              id={`${inputId}-city`}
+              maxLength={64}
+              onChange={(event) => setCityCode(event.target.value)}
+              placeholder={copy.cityPlaceholder}
+              spellCheck={false}
+              value={cityCode}
+            />
           </div>
         </form>
         {error ? <StatusNotice tone="danger">{error}</StatusNotice> : null}

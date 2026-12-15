@@ -23,6 +23,7 @@ const ORDER_ID: &str = "order-coupon-retry-1";
 
 fn coupon_fulfillment_context(fulfillment_status: &str) -> AccountValueFulfillmentContext {
     AccountValueFulfillmentContext {
+        city_code: None,
         order_id: ORDER_ID.to_owned(),
         order_no: "CP-RETRY-1".to_owned(),
         subject: AccountValueOrderSubject::CouponRecharge,
@@ -157,6 +158,7 @@ async fn seed_credit_intent(
 
 fn recovery_context(order_id: &str, status: &str) -> AccountValueFulfillmentContext {
     AccountValueFulfillmentContext {
+        city_code: None,
         order_id: order_id.to_owned(),
         order_no: order_id.to_owned(),
         subject: AccountValueOrderSubject::CouponRecharge,

@@ -115,6 +115,7 @@ pub struct AccountValueRequestStatusCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CouponRedemptionRequest {
+    pub city_code: Option<String>,
     pub tenant_id: String,
     pub organization_id: Option<String>,
     pub owner_user_id: String,

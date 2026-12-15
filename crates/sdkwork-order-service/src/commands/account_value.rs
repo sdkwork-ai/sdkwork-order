@@ -48,6 +48,7 @@ pub struct CreateAccountRechargeOrderCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateCouponRechargeOrderCommand {
     pub amount: CommerceMoney,
+    pub city_code: Option<String>,
     pub coupon_code: String,
     pub benefit: CouponRedemptionBenefit,
     pub currency_code: String,
@@ -380,6 +381,7 @@ impl CreateCouponRechargeOrderCommand {
             benefit,
             grant_amount: amount.clone(),
             amount,
+            city_code: None,
             coupon_code: coupon_code.trim().to_string(),
             currency_code: currency_code.trim().to_ascii_uppercase(),
             idempotency_key: idempotency_key.trim().to_string(),

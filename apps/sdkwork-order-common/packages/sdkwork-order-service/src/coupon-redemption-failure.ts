@@ -34,6 +34,8 @@ export const SDKWORK_COUPON_REDEMPTION_ERROR_CODES = {
   audienceNotEligible: 61116,
   benefitDeliveryFailed: 61117,
   benefitChanged: 61118,
+  cityRequired: 61119,
+  cityNotEligible: 61120,
 } as const;
 
 export type SdkworkCouponRedemptionErrorCode =
@@ -58,6 +60,8 @@ export type CouponRedemptionFailureKind =
   | "audience_not_eligible"
   | "benefit_delivery_failed"
   | "benefit_changed"
+  | "city_required"
+  | "city_not_eligible"
   | "request_failed";
 
 export interface CouponRedemptionFailure {
@@ -102,6 +106,8 @@ const CODE_TO_FAILURE: Readonly<Record<number, FailureMeta>> = {
   61116: { kind: "audience_not_eligible", retryable: false },
   61117: { kind: "benefit_delivery_failed", retryable: true },
   61118: { kind: "benefit_changed", retryable: false },
+  61119: { kind: "city_required", retryable: true },
+  61120: { kind: "city_not_eligible", retryable: false },
 };
 
 const LEGACY_MESSAGE_TO_FAILURE: Readonly<Record<string, FailureMeta>> = {
@@ -186,6 +192,14 @@ const LEGACY_MESSAGE_TO_FAILURE: Readonly<Record<string, FailureMeta>> = {
   },
   "coupon does not grant a supported asset benefit": {
     kind: "benefit_invalid",
+    retryable: false,
+  },
+  "promotion code requires a cityCode to redeem": {
+    kind: "city_required",
+    retryable: true,
+  },
+  "promotion code is not available in this city": {
+    kind: "city_not_eligible",
     retryable: false,
   },
 };

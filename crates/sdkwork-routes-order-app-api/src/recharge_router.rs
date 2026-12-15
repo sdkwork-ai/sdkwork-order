@@ -353,6 +353,7 @@ struct SubmitRechargeRequest {
     plan_code: Option<String>,
     plan_period: Option<String>,
     coupon_code: Option<String>,
+    city_code: Option<String>,
     payment_method: Option<String>,
     payment_product: Option<String>,
     payment_password: Option<String>,
@@ -362,6 +363,7 @@ struct SubmitRechargeRequest {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CouponRedemptionCreateBody {
+    city_code: Option<String>,
     coupon_code: String,
 }
 
@@ -447,6 +449,10 @@ impl SubmitRechargeRequest {
 
     fn coupon_code(&self) -> Option<&str> {
         self.coupon_code.as_deref()
+    }
+
+    fn city_code(&self) -> Option<&str> {
+        self.city_code.as_deref()
     }
 
     fn client_request_no(&self) -> Option<&str> {
@@ -1336,6 +1342,7 @@ async fn submit_recharge(
             let preview = state
                 .coupon_redemption_port
                 .preview_coupon(CouponRedemptionRequest {
+                    city_code: request.city_code().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned),
                     tenant_id: subject.tenant_id.clone(),
                     organization_id: subject.organization_id.clone(),
                     owner_user_id: subject.user_id.clone(),
@@ -1469,6 +1476,7 @@ async fn submit_recharge(
                 client_request_no: request.client_request_no(),
             },
             coupon_benefit.expect("coupon preview benefit must be available"),
+            request.city_code(),
         ) {
             Ok(command) => command,
             Err(error) => return map_service_error(ctx, error),
@@ -1679,6 +1687,7 @@ async fn create_coupon_redemption_order(
     let preview = match ports
         .coupon_redemption_port
         .preview_coupon(CouponRedemptionRequest {
+            city_code: request.city_code.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned),
             tenant_id: subject.tenant_id.clone(),
             organization_id: subject.organization_id.clone(),
             owner_user_id: subject.user_id.clone(),
@@ -1732,6 +1741,7 @@ async fn create_coupon_redemption_order(
             client_request_no: None,
         },
         benefit,
+        request.city_code.as_deref(),
     ) {
         Ok(value) => value,
         Err(error) => return map_service_error(ctx, error),
@@ -2516,6 +2526,7 @@ fn build_create_account_recharge_command(
 fn build_create_coupon_recharge_command(
     input: CreateAccountRechargeCommandInput<'_>,
     benefit: CouponRedemptionBenefit,
+    city_code: Option<&str>,
 ) -> Result<CreateCouponRechargeOrderCommand, CommerceServiceError> {
     if !matches!(
         input.order_subject,
@@ -2561,6 +2572,10 @@ fn build_create_coupon_recharge_command(
         benefit,
     )?;
     command.grant_amount = input.grant_amount;
+    command.city_code = city_code
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_uppercase());
     Ok(command)
 }
 
@@ -3161,6 +3176,7 @@ mod tests {
                 client_request_no: None,
             },
             benefit,
+            None,
         )
         .expect("cash coupon recharge command");
 
@@ -3193,6 +3209,7 @@ mod tests {
                 client_request_no: Some("client-coupon-1"),
             },
             benefit,
+            None,
         )
         .expect("coupon recharge command");
 
@@ -3232,6 +3249,7 @@ mod tests {
                 client_request_no: Some("client-coupon-2"),
             },
             benefit,
+            None,
         )
         .expect("coupon recharge command");
 
@@ -3288,6 +3306,7 @@ mod tests {
             CouponRedemptionBenefit::TokenBankCredit {
                 grant_amount: CommerceMoney::new("5000").expect("grant"),
             },
+            None,
         )
         .expect("coupon command");
         let coupon_payload = coupon_recharge_callback_payload(&coupon, Some(PIN));
@@ -3480,6 +3499,7 @@ mod tests {
 
     fn coupon_redemption_request(coupon_code: &str) -> CouponRedemptionCreateBody {
         CouponRedemptionCreateBody {
+            city_code: None,
             coupon_code: coupon_code.to_owned(),
         }
     }
@@ -4283,6 +4303,7 @@ mod tests {
                 request_payment_payload: None,
             };
             self.fulfillment.seed(AccountValueFulfillmentContext {
+                city_code: None,
                 order_id: command.order_id.clone(),
                 order_no: command.order_no.clone(),
                 subject: command.subject,

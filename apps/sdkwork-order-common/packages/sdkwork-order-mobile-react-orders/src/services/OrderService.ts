@@ -693,11 +693,14 @@ export class OrderService {
     );
   }
 
-  static async redeemVoucher(code: string): Promise<VoucherRedemptionResult> {
+  static async redeemVoucher(code: string, cityCode?: string): Promise<VoucherRedemptionResult> {
     const { client } = requireOrderRuntime();
     try {
+      const normalizedCityCode = cityCode?.trim();
       const result = await client.orderOrders.orders.couponRedemptions.create(
-        { couponCode: code.trim().toUpperCase() },
+        normalizedCityCode
+          ? { couponCode: code.trim().toUpperCase(), cityCode: normalizedCityCode }
+          : { couponCode: code.trim().toUpperCase() },
         { idempotencyKey: uuid() },
       );
       const completed = (result as { status?: string }).status === "completed";

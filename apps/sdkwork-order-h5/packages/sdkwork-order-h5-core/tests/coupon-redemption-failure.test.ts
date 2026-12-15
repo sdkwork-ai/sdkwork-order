@@ -97,6 +97,8 @@ describe("classifyCouponRedemptionFailure", () => {
       [61116, "audience_not_eligible"],
       [61117, "benefit_delivery_failed"],
       [61118, "benefit_changed"],
+      [61119, "city_required"],
+      [61120, "city_not_eligible"],
     ] as const;
     for (const [code, kind] of cases) {
       const failure = classifyCouponRedemptionFailure({
