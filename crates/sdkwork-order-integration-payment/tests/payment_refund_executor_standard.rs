@@ -1,8 +1,10 @@
 use sdkwork_contract_service::CommerceMoney;
 use sdkwork_order_integration_payment::StorePaymentRefundExecutorAdapter;
-use sdkwork_order_service::{PaymentRefundExecutionRequest, PaymentRefundExecutorPort};
+use sdkwork_order_service::{
+    PaymentRefundExecutionRequest, PaymentRefundExecutorPort, PaymentRefundPurpose,
+};
 use sdkwork_payment_repository_sqlx::{claim_due_refunds_postgres, PostgresCommerceRefundStore};
-use sdkwork_payment_service::CreateOwnerRefundCommand;
+use sdkwork_payment_service::{CreateOwnerRefundCommand, RefundPurpose};
 use sqlx::{postgres::PgPoolOptions, Row};
 
 fn postgres_url() -> Option<String> {
@@ -29,6 +31,8 @@ async fn sandbox_refund_executor_creates_payment_refund_and_returns_payment_refe
             owner_user_id: "user-1".to_owned(),
             refund_request_id: "refund-request-1".to_owned(),
             original_order_id: "order-1".to_owned(),
+            payment_attempt_id: None,
+            purpose: PaymentRefundPurpose::OrderRefund,
             amount: CommerceMoney::new("500").expect("amount"),
             currency_code: "USD".to_owned(),
             request_no: "refund-request-1".to_owned(),
@@ -86,6 +90,8 @@ async fn sandbox_refund_executor_reuses_payment_refund_for_same_idempotency_key(
         owner_user_id: "user-1".to_owned(),
         refund_request_id: "refund-request-1".to_owned(),
         original_order_id: "order-1".to_owned(),
+        payment_attempt_id: None,
+        purpose: PaymentRefundPurpose::OrderRefund,
         amount: CommerceMoney::new("500").expect("amount"),
         currency_code: "USD".to_owned(),
         request_no: "refund-request-1".to_owned(),
@@ -131,6 +137,8 @@ async fn rejects_entitlement_refunds_before_creating_or_submitting_a_provider_re
             owner_user_id: "user-1".to_owned(),
             refund_request_id: "refund-request-1".to_owned(),
             original_order_id: "order-1".to_owned(),
+            payment_attempt_id: None,
+            purpose: PaymentRefundPurpose::OrderRefund,
             amount: CommerceMoney::new("500").expect("amount"),
             currency_code: "USD".to_owned(),
             request_no: "refund-request-1".to_owned(),
@@ -244,6 +252,276 @@ async fn payment_repository_rejects_subscription_item_despite_non_subscription_p
     drop_payment_refund_schema(&pool, &schema).await;
 }
 
+/// Seeds a committed team seat-shrink receipt, its frozen actual-paid-limited
+/// partial-refund quote/obligation and the linked dedicated order refund
+/// request. The captured payment attempt and the frozen quote match exactly.
+async fn seed_dedicated_seat_shrink_refund(pool: &sqlx::PgPool) {
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order
+            (id, tenant_id, organization_id, owner_user_id, order_no, status, subject,
+             currency_code, payment_status, paid_at, expired_at, created_at, updated_at)
+        VALUES
+            ('order-seat', 'tenant-1', 'org-1', 'user-1', 'ORDER-SEAT', 'paid',
+             'membership', 'USD', 'paid', NOW(), NOW() + INTERVAL '30 days', NOW(), NOW())
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed paid membership order");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_amount_breakdown
+            (id, tenant_id, organization_id, order_id, allocation_type, payable_amount,
+             discount_amount, currency_code, created_at)
+        VALUES
+            ('breakdown-seat', 'tenant-1', 'org-1', 'order-seat', 'order_total',
+             '1000', '0', 'USD', NOW())
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed membership order total");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_payment_attempt
+            (id, tenant_id, organization_id, owner_user_id, payment_intent_id, order_id,
+             attempt_no, payment_method, provider_code, out_trade_no, amount, currency_code,
+             status, callback_payload, paid_at, request_no, idempotency_key, created_at, updated_at)
+        VALUES
+            ('payment-attempt-seat', 'tenant-1', 'org-1', 'user-1', 'payment-intent-seat',
+             'order-seat', 'PAY-ATTEMPT-SEAT', 'sandbox', 'sandbox', 'OUT-TRADE-SEAT', '1000',
+             'USD', 'succeeded', '{}', NOW(), 'pay-request-seat', 'pay-idem-seat',
+             NOW(), NOW())
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed captured payment attempt");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_membership_seat_shrink_request
+            (id, tenant_id, organization_id, owner_user_id, subscription_id, expected_version,
+             target_seats, idempotency_key, request_fingerprint, requested_at, status,
+             membership_shrink_id, membership_receipt_json, previous_seats, occupied_seats,
+             floor_seats, subscription_version_after, last_error, created_at, updated_at)
+        VALUES
+            ('shrink-seat-1', 'tenant-1', 'org-1', 'user-1', 'sub-seat-1', 0, 6,
+             'shrink-key-seat-1', 'fingerprint-seat-1', NOW(), 'refund_obligation_pending',
+             'mbr-shrink-seat-1', '{}'::jsonb, 10, 4, 3, 1, NULL, NOW(), NOW())
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed committed seat shrink receipt");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_membership_seat_refund_quote
+            (request_id, tenant_id, organization_id, owner_user_id, source_order_id,
+             currency_code, paid_amount_minor, prior_refunds_minor, refundable_before_minor,
+             previous_seats, target_seats, removed_seats, period_starts_at, period_ends_at,
+             period_micros, remaining_micros, policy_version, quoted_refund_minor, created_at,
+             payment_attempt_id, payment_method, provider_code, captured_amount_minor,
+             captured_currency_code)
+        VALUES
+            ('shrink-seat-1', 'tenant-1', 'org-1', 'user-1', 'order-seat', 'USD', 1000, 0,
+             1000, 10, 6, 4, NOW() - INTERVAL '10 days', NOW() + INTERVAL '20 days',
+             2592000000000, 1728000000000, 'seat-shrink-prorated-v1', 600, NOW(),
+             'payment-attempt-seat', 'sandbox', 'sandbox', 1000, 'USD')
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed frozen partial refund quote");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_membership_seat_refund_obligation
+            (id, tenant_id, organization_id, owner_user_id, request_id, source_order_id,
+             amount_minor, currency_code, purpose, status, psp_request_id, psp_refund_reference,
+             idempotency_key, attempts, last_error, created_at, updated_at, payment_attempt_id,
+             payment_method, provider_code, captured_amount_minor, captured_currency_code,
+             psp_idempotency_key)
+        VALUES
+            ('membership-seat-refund-shrink-seat-1', 'tenant-1', 'org-1', 'user-1',
+             'shrink-seat-1', 'order-seat', 600, 'USD', 'membership_seat_shrink', 'submitted',
+             NULL, NULL, 'membership-seat-refund:shrink-seat-1', 1, NULL, NOW(), NOW(),
+             'payment-attempt-seat', 'sandbox', 'sandbox', 1000, 'USD',
+             'refund-request:payment-refund:membership-seat-shrink-refund-shrink-seat-1')
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed dedicated seat shrink refund obligation");
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_refund_request
+            (id, tenant_id, organization_id, request_no, original_order_id, owner_user_id,
+             target_asset, amount, currency_code, provider_amount, provider_currency_code,
+             status, reason_code, reason_detail, review_comment, provider_reference_id,
+             account_effect_reference_id, idempotency_key, created_at, updated_at, purpose,
+             membership_seat_shrink_request_id, membership_seat_refund_obligation_id)
+        VALUES
+            ('membership-seat-shrink-refund-shrink-seat-1', 'tenant-1', 'org-1',
+             'membership-seat-shrink-refund-shrink-seat-1', 'order-seat', 'user-1',
+             'subscription', CAST('600' AS NUMERIC), 'USD', CAST('600' AS NUMERIC), 'USD',
+             'provider_refund_processing', 'membership_seat_shrink',
+             'dedicated team seat shrink partial refund', NULL, NULL, NULL,
+             'membership-seat-refund:shrink-seat-1', NOW(), NOW(), 'membership_seat_shrink',
+             'shrink-seat-1', 'membership-seat-refund-shrink-seat-1')
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed dedicated seat shrink order refund request");
+}
+
+fn dedicated_seat_shrink_refund_request() -> PaymentRefundExecutionRequest {
+    PaymentRefundExecutionRequest {
+        tenant_id: "tenant-1".to_owned(),
+        organization_id: Some("org-1".to_owned()),
+        owner_user_id: "user-1".to_owned(),
+        refund_request_id: "membership-seat-shrink-refund-shrink-seat-1".to_owned(),
+        original_order_id: "order-seat".to_owned(),
+        payment_attempt_id: Some("payment-attempt-seat".to_owned()),
+        purpose: PaymentRefundPurpose::MembershipSeatShrink,
+        amount: CommerceMoney::new("600").expect("amount"),
+        currency_code: "USD".to_owned(),
+        request_no: "membership-seat-shrink-refund-shrink-seat-1".to_owned(),
+        idempotency_key:
+            "refund-request:payment-refund:membership-seat-shrink-refund-shrink-seat-1".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn dedicated_membership_seat_shrink_partial_refund_reaches_the_provider() {
+    let Some((pool, schema)) = payment_refund_pool().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    seed_dedicated_seat_shrink_refund(&pool).await;
+    let adapter = StorePaymentRefundExecutorAdapter::postgres(pool.clone());
+    let request = dedicated_seat_shrink_refund_request();
+    let outcome = adapter
+        .execute_provider_refund(request.clone())
+        .await
+        .expect("dedicated seat shrink partial refund must pass the entitlement guard");
+    assert!(outcome.accepted);
+    assert_eq!(outcome.status, "succeeded");
+    let reference = outcome
+        .provider_reference_id
+        .clone()
+        .expect("provider refund reference");
+    let row = sqlx::query(
+        r#"
+        SELECT CAST(amount AS BIGINT) AS amount, currency_code, status, payment_attempt_id,
+               refund_purpose, idempotency_key, request_no
+        FROM commerce_refund
+        WHERE id = $1
+        "#,
+    )
+    .bind(&reference)
+    .fetch_one(&pool)
+    .await
+    .expect("dedicated partial refund row");
+    assert_eq!(row.get::<i64, _>("amount"), 600);
+    assert_eq!(row.get::<String, _>("currency_code"), "USD");
+    assert_eq!(row.get::<String, _>("status"), "succeeded");
+    assert_eq!(
+        row.get::<String, _>("payment_attempt_id"),
+        "payment-attempt-seat"
+    );
+    assert_eq!(
+        row.get::<String, _>("refund_purpose"),
+        "membership_seat_shrink"
+    );
+    assert_eq!(
+        row.get::<String, _>("idempotency_key"),
+        "refund-request:payment-refund:membership-seat-shrink-refund-shrink-seat-1"
+    );
+    assert_eq!(
+        row.get::<String, _>("request_no"),
+        "membership-seat-shrink-refund-shrink-seat-1"
+    );
+
+    // Provider replay with the same identity returns the same refund record; a
+    // second refund row is never created.
+    let replay = adapter
+        .execute_provider_refund(request)
+        .await
+        .expect("dedicated partial refund replay");
+    assert_eq!(
+        replay.provider_reference_id.as_deref(),
+        Some(reference.as_str())
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM commerce_refund WHERE order_id = 'order-seat'")
+            .fetch_one(&pool)
+            .await
+            .expect("dedicated refund count");
+    assert_eq!(count, 1);
+    drop_payment_refund_schema(&pool, &schema).await;
+}
+
+#[tokio::test]
+async fn generic_membership_refund_remains_rejected_despite_dedicated_evidence() {
+    let Some((pool, schema)) = payment_refund_pool().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    seed_dedicated_seat_shrink_refund(&pool).await;
+    let store = PostgresCommerceRefundStore::new(pool.clone());
+
+    // Same membership order, same amount and attempt, but generic purpose: the
+    // existing entitlement-refund rejection must still win.
+    let generic = CreateOwnerRefundCommand::new_with_currency(
+        "tenant-1",
+        Some("org-1"),
+        "user-1",
+        "order-seat",
+        Some("payment-attempt-seat"),
+        Some("600"),
+        Some("USD"),
+        Some("order_refund_request"),
+        "generic-membership-refund-request",
+        "refund-request:payment-refund:generic-membership-refund",
+    )
+    .expect("generic refund command");
+    let error = store
+        .create_owner_refund(generic)
+        .await
+        .expect_err("generic membership refund must stay rejected");
+    assert_eq!(error.code(), "unsupported-capability");
+
+    // Dedicated purpose without the linked proof must also fail closed.
+    let unproven = CreateOwnerRefundCommand::new_with_currency(
+        "tenant-1",
+        Some("org-1"),
+        "user-1",
+        "order-seat",
+        Some("payment-attempt-seat"),
+        Some("600"),
+        Some("USD"),
+        Some("membership_seat_shrink"),
+        "not-a-linked-seat-shrink-refund",
+        "refund-request:payment-refund:not-a-linked-seat-shrink-refund",
+    )
+    .expect("unproven dedicated refund command")
+    .with_refund_purpose(RefundPurpose::MembershipSeatShrink);
+    let error = store
+        .create_owner_refund(unproven)
+        .await
+        .expect_err("unproven dedicated purpose must fail closed");
+    assert_eq!(error.code(), "conflict");
+
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM commerce_refund WHERE order_id = 'order-seat'")
+            .fetch_one(&pool)
+            .await
+            .expect("no generic or unproven refund row");
+    assert_eq!(count, 0);
+    drop_payment_refund_schema(&pool, &schema).await;
+}
+
 /// Each call creates its own schema so the two tests (and every other binary
 /// sharing the test database) never share reduced `commerce_*` tables in
 /// `public`; `CREATE TABLE IF NOT EXISTS` migrations elsewhere then keep the
@@ -294,6 +572,18 @@ async fn payment_refund_pool() -> Option<(sqlx::PgPool, String)> {
             .await
             .unwrap_or_else(|error| panic!("schema failed on `{statement}`: {error}"));
     }
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0039_membership_seat_shrink_requests.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply seat shrink request schema");
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/postgres/0040_membership_seat_shrink_refund_execution.up.sql"
+    ))
+    .execute(&pool)
+    .await
+    .expect("apply seat shrink refund evidence schema");
     Some((pool, schema))
 }
 
@@ -407,6 +697,31 @@ CREATE TABLE commerce_order (
     updated_at TIMESTAMPTZ NOT NULL
 );
 
+-- Order-owned refund request that proves the dedicated team seat-shrink
+-- partial refund. 0040 adds `purpose` and the unique shrink/obligation links.
+CREATE TABLE commerce_order_refund_request (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    request_no TEXT NOT NULL,
+    original_order_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    target_asset TEXT NOT NULL,
+    amount NUMERIC(20,0) NOT NULL,
+    currency_code TEXT NOT NULL,
+    provider_amount NUMERIC(20,0),
+    provider_currency_code TEXT,
+    status TEXT NOT NULL DEFAULT 'requested',
+    reason_code TEXT,
+    reason_detail TEXT,
+    review_comment TEXT,
+    provider_reference_id TEXT,
+    account_effect_reference_id TEXT,
+    idempotency_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE commerce_order_item (
     id TEXT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -485,6 +800,7 @@ CREATE TABLE commerce_refund (
     amount NUMERIC(18,2) NOT NULL,
     currency_code TEXT NOT NULL,
     status TEXT NOT NULL,
+    refund_purpose TEXT NOT NULL DEFAULT 'order_refund',
     refund_reason_code TEXT,
     requested_by_type TEXT NOT NULL,
     requested_by TEXT,

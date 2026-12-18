@@ -7,6 +7,7 @@ Local specification index for the order capability (unified `commerce_order`, in
 | Document | Purpose |
 | --- | --- |
 | [component.spec.json](./component.spec.json) | Workspace manifest |
+| [organization-global-fallback.json](./organization-global-fallback.json) | Machine declaration of the read-only base-data tenant-global (`organization_id = 0`) dispatch policy/stage-template configuration fallback under `API_SPEC.md` §10.4.2 |
 | [PAYMENT_CALLBACK_NOTIFY_SPEC.md](./PAYMENT_CALLBACK_NOTIFY_SPEC.md) | **Normative** unified payment-success / failure / refund callback notification standard: URL contract, one pipeline, tenant + access-token isolation, virtual/physical fulfillment matrix, refund parity, app-startup integration |
 | [ACCOUNT_VALUE_ORDER_SPEC.md](./ACCOUNT_VALUE_ORDER_SPEC.md) | Order-owned Token Bank recharge, plans, coupon redemption, refund, and withdrawal orchestration |
 | [RECHARGE_ORDER_SPEC.md](./RECHARGE_ORDER_SPEC.md) | Recharge packages, recharge orders, unified order center |

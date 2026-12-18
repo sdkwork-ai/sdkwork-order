@@ -82,7 +82,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_package
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4
            "#,
         )
@@ -154,7 +154,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_tracking_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-            ORDER BY event_time ASC, id ASC
+            ORDER BY event_time DESC, id DESC
             LIMIT $3 OFFSET $4
            "#,
         )
@@ -299,7 +299,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_package
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4
            "#,
         )
@@ -372,7 +372,7 @@ impl PostgresCommerceOrderStore {
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
               AND ($3 = '' OR organization_id = CAST($3 AS TEXT))
-            ORDER BY event_time ASC, id ASC
+            ORDER BY event_time DESC, id DESC
             LIMIT $4 OFFSET $5
            "#,
         )

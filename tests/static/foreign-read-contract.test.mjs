@@ -57,6 +57,14 @@ const OWNED_TABLES = new Set([
   'commerce_exchange_currency_rate',
   'commerce_idempotency_key',
   'commerce_order_late_payment',
+  // Order-owned membership seat pricing/shrink tables (migrations 0038-0041).
+  // They live under the membership-named prefix for historical reasons but are
+  // created and owned by the order module.
+  'commerce_membership_seat_quote',
+  'commerce_membership_seat_shrink_request',
+  'commerce_membership_seat_refund_quote',
+  'commerce_membership_seat_refund_quote_line',
+  'commerce_membership_seat_refund_obligation',
   'commerce_dispatch_task',
   'commerce_dispatch_worker',
   'commerce_dispatch_event',

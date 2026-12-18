@@ -6,7 +6,9 @@ use sdkwork_contract_service::{CommerceLedgerDirection, CommerceMoney, CommerceS
 use crate::{
     AccountValueAssetCode, AccountValueFulfillmentContext, AccountValueOrderSubject,
     AccountValueRequestReviewAction, AccountValueRequestView, FulfillAccountValueOrderCommand,
-    FulfillAccountValueOrderOutcome, ReviewAccountValueRequestCommand,
+    FulfillAccountValueOrderOutcome, MembershipSeatShrinkRefundBasis,
+    MembershipSeatShrinkRefundBeginCommand, MembershipSeatShrinkRefundOutcomeCommand,
+    MembershipSeatShrinkRefundSettlementCommand, ReviewAccountValueRequestCommand,
 };
 
 pub type AccountValueFuture<'a, T> =
@@ -65,6 +67,17 @@ pub struct AccountValueLedgerOutcome {
     pub account_effect_reference_id: Option<String>,
 }
 
+/// Explicit refund purpose on the internal order-to-payment refund port.
+///
+/// `OrderRefund` is the generic full-refund semantics. Only the dedicated team
+/// seat-shrink partial-refund branch may use `MembershipSeatShrink`, which the
+/// payment layer verifies against the committed shrink/obligation evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PaymentRefundPurpose {
+    OrderRefund,
+    MembershipSeatShrink,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PaymentRefundExecutionRequest {
     pub tenant_id: String,
@@ -72,6 +85,12 @@ pub struct PaymentRefundExecutionRequest {
     pub owner_user_id: String,
     pub refund_request_id: String,
     pub original_order_id: String,
+    /// Frozen captured payment attempt to refund. `None` keeps the legacy
+    /// "latest succeeded attempt" selection used by full refunds; the
+    /// dedicated seat-shrink partial refund pins the attempt captured in its
+    /// frozen quote.
+    pub payment_attempt_id: Option<String>,
+    pub purpose: PaymentRefundPurpose,
     pub amount: CommerceMoney,
     pub currency_code: String,
     pub request_no: String,
@@ -591,6 +610,65 @@ pub trait AccountValueRequestExecutionStore: Send + Sync {
         &'a self,
         command: EntitlementRefundProgressCommand,
     ) -> AccountValueFuture<'a, ()>;
+
+    /// Resolves the frozen seat-shrink partial-refund evidence when the refund
+    /// request carries the dedicated `membership_seat_shrink` purpose.
+    ///
+    /// `Ok(None)` means this is an ordinary full-refund request and the
+    /// existing entitlement/account-asset branches apply unchanged.
+    fn load_membership_seat_shrink_refund_basis<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AccountValueFuture<'a, Option<MembershipSeatShrinkRefundBasis>> {
+        let _ = (tenant_id, organization_id, request_id);
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Atomically re-validates the frozen quote, captured payment evidence and
+    /// remaining refundable bound, then moves the dedicated request into
+    /// `provider_refund_processing` and the obligation into `submitted`.
+    fn begin_membership_seat_shrink_refund_execution<'a>(
+        &'a self,
+        command: MembershipSeatShrinkRefundBeginCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let _ = command;
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership seat shrink refund execution is not configured",
+            ))
+        })
+    }
+
+    /// Records a processing or deterministically failed PSP attempt without
+    /// changing the refund request identity or its PSP idempotency key.
+    fn record_membership_seat_shrink_refund_outcome<'a>(
+        &'a self,
+        command: MembershipSeatShrinkRefundOutcomeCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let _ = command;
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership seat shrink refund execution is not configured",
+            ))
+        })
+    }
+
+    /// Terminalizes a successful dedicated partial refund: refund request,
+    /// obligation, membership shrink receipt link and provider refund reference
+    /// commit together, and a replay of an already-settled request is a no-op.
+    fn settle_membership_seat_shrink_refund<'a>(
+        &'a self,
+        command: MembershipSeatShrinkRefundSettlementCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let _ = command;
+        Box::pin(async {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership seat shrink refund execution is not configured",
+            ))
+        })
+    }
 }
 
 pub type AccountValueFulfillmentFuture<'a, T> =

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.organization-global-fallback",
+  "authority": {
+    "spec": "../../sdkwork-specs/API_SPEC.md",
+    "section": "10.4.2"
+  },
+  "declarations": [
+    {
+      "domain": "base-data",
+      "readOnly": true,
+      "operations": [
+        "infrastructure.sql.dispatch.load_policy_facts",
+        "infrastructure.sql.dispatch.load_active_template",
+        "infrastructure.sql.dispatch.load_template_item_flags"
+      ],
+      "resources": [
+        "commerce_dispatch_policy",
+        "commerce_dispatch_stage_template",
+        "commerce_dispatch_stage_template_item"
+      ],
+      "sources": [
+        "crates/sdkwork-order-repository-sqlx/src/postgres_dispatch.rs"
+      ],
+      "fallbackRule": "Read-only dispatch configuration/reference resolution only. For a policy, active stage template, or template item lookup, select the organization-owned configuration row first (organization_id = the resolved organization scope) and consult the tenant-global organization_id = 0 configuration row only when the organization tier has no applicable row; the tenant_id predicate always stays bound to the verified tenant; a single-row lookup returns one tier and orders the organization row first. This fallback covers only the configuration resources named above; dispatch tasks, offers, stages, materials, earnings, workers, credentials, orders and all other business records stay bound to the resolved organization scope exactly. Writes always target the caller's own organization row."
+    }
+  ]
+}

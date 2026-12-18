@@ -528,6 +528,8 @@ mod tests {
             quantity: 1,
             paid_amount: 6500,
             currency_code: "CNY".to_owned(),
+            team_term: None,
+            seat_expansion_quote: None,
         };
         let context = payment_notify_order_context(OrderPaymentSettlementContext {
             membership_purchase: Some(snapshot),

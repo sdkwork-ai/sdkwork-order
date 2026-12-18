@@ -199,7 +199,7 @@ pub async fn load_cashier_link_order_postgres(
                 FROM commerce_payment_attempt pa
                 WHERE pa.tenant_id = o.tenant_id
                   AND pa.order_id = o.id
-                ORDER BY pa.created_at DESC
+                ORDER BY pa.created_at DESC, pa.id DESC
                 LIMIT 1
             ) AS attempt_out_trade_no
         FROM commerce_order o

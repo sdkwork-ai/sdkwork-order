@@ -1938,6 +1938,62 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
     ) -> AccountValueFuture<'a, ()> {
         Box::pin(async move { self.record_order_entitlement_refund_progress(command).await })
     }
+
+    fn load_membership_seat_shrink_refund_basis<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        organization_id: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AccountValueFuture<'a, Option<sdkwork_order_service::MembershipSeatShrinkRefundBasis>>
+    {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            crate::membership_seat_shrink::load_membership_seat_shrink_refund_basis(
+                &pool,
+                tenant_id,
+                organization_id,
+                request_id,
+            )
+            .await
+        })
+    }
+
+    fn begin_membership_seat_shrink_refund_execution<'a>(
+        &'a self,
+        command: sdkwork_order_service::MembershipSeatShrinkRefundBeginCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            crate::membership_seat_shrink::begin_membership_seat_shrink_refund_execution(
+                &pool, command,
+            )
+            .await
+        })
+    }
+
+    fn record_membership_seat_shrink_refund_outcome<'a>(
+        &'a self,
+        command: sdkwork_order_service::MembershipSeatShrinkRefundOutcomeCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            crate::membership_seat_shrink::record_membership_seat_shrink_refund_outcome(
+                &pool, command,
+            )
+            .await
+        })
+    }
+
+    fn settle_membership_seat_shrink_refund<'a>(
+        &'a self,
+        command: sdkwork_order_service::MembershipSeatShrinkRefundSettlementCommand,
+    ) -> AccountValueFuture<'a, AccountValueRequestView> {
+        let pool = self.pool().clone();
+        Box::pin(async move {
+            crate::membership_seat_shrink::settle_membership_seat_shrink_refund(&pool, command)
+                .await
+        })
+    }
 }
 
 const ENTITLEMENT_REFUND_SUCCEEDED_EVENT_TYPE: &str = "entitlement_refund_succeeded";

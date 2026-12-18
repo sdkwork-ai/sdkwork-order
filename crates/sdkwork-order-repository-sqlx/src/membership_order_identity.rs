@@ -68,6 +68,35 @@ pub(crate) fn membership_purchase_intent_key(
     sha256_hash(intent.to_string().as_bytes())
 }
 
+/// Adds the immutable quoted term identity for a seat expansion. Without this,
+/// a pending quote from an earlier period (or an earlier seat version) could be
+/// reused when its total happened to match, only to fail after the buyer paid.
+/// A quote id is deliberately excluded because it embeds the per-attempt order
+/// id; the subscription/period/term tuple is the stable commercial identity.
+pub(crate) fn membership_purchase_intent_key_for_quote(
+    command: &CreateMembershipOrderCommand,
+    sku_id: &str,
+    price_amount: &str,
+    currency_code: &str,
+    duration_days: i64,
+    quote: Option<&sdkwork_order_service::MembershipSeatExpansionQuote>,
+) -> String {
+    let base =
+        membership_purchase_intent_key(command, sku_id, price_amount, currency_code, duration_days);
+    let Some(quote) = quote else {
+        return base;
+    };
+    let identity = format!(
+        "{}|{}|{}|{}|{}",
+        quote.subscription_id,
+        quote.period_id,
+        quote.term_version,
+        quote.subscription_version,
+        quote.formula_version
+    );
+    sha256_hash(format!("{base}|{identity}").as_bytes())
+}
+
 pub(crate) fn ensure_membership_request_fingerprint_matches(
     persisted: &str,
     expected: &str,

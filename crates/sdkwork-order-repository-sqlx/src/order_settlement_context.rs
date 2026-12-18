@@ -1,5 +1,8 @@
 use sdkwork_contract_service::CommerceServiceError;
-use sdkwork_order_service::{MembershipPurchaseSettlementSnapshot, MAX_MEMBERSHIP_ORDER_QUANTITY};
+use sdkwork_order_service::{
+    MembershipPurchaseSettlementSnapshot, MembershipSeatExpansionQuote, MembershipTeamTermCapture,
+    MAX_MEMBERSHIP_ORDER_QUANTITY,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrderPaymentSettlementContext {
@@ -71,6 +74,8 @@ pub(crate) fn membership_purchase_snapshot(
             quantity: 1,
             paid_amount,
             currency_code: currency_code.clone(),
+            team_term: None,
+            seat_expansion_quote: None,
         }));
     }
     let package_id = value
@@ -85,6 +90,14 @@ pub(crate) fn membership_purchase_snapshot(
     // `add_seats` 订单的 quantity 是**要追加**的席位数，随快照原样透传给
     // 会员侧履约端口（`membership_subscription.seats_purchased += quantity`）。
     let quantity = membership_snapshot_quantity(&value)?;
+    let team_term = value
+        .get("teamTerm")
+        .map(membership_team_term_snapshot)
+        .transpose()?;
+    let seat_expansion_quote = value
+        .get("seatExpansion")
+        .map(membership_seat_expansion_snapshot)
+        .transpose()?;
 
     Ok(Some(MembershipPurchaseSettlementSnapshot {
         action,
@@ -94,7 +107,92 @@ pub(crate) fn membership_purchase_snapshot(
         quantity,
         paid_amount,
         currency_code,
+        team_term,
+        seat_expansion_quote,
     }))
+}
+
+fn settlement_json_i64(value: &serde_json::Value, field: &str) -> Result<i64, CommerceServiceError> {
+    if let Some(number) = value.get(field).and_then(serde_json::Value::as_i64) {
+        return Ok(number);
+    }
+    if let Some(text) = value.get(field).and_then(serde_json::Value::as_str) {
+        return text.trim().parse::<i64>().map_err(|_| {
+            CommerceServiceError::invalid_state(format!(
+                "membership order item snapshot {field} is invalid"
+            ))
+        });
+    }
+    Err(CommerceServiceError::invalid_state(format!(
+        "membership order item snapshot {field} is unavailable"
+    )))
+}
+
+fn settlement_json_text(
+    value: &serde_json::Value,
+    field: &str,
+) -> Result<String, CommerceServiceError> {
+    value
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            CommerceServiceError::invalid_state(format!(
+                "membership order item snapshot {field} is unavailable"
+            ))
+        })
+}
+
+fn membership_team_term_snapshot(
+    value: &serde_json::Value,
+) -> Result<MembershipTeamTermCapture, CommerceServiceError> {
+    let monthly = value
+        .get("seatCreditMonthlyAmount")
+        .filter(|value| !value.is_null())
+        .map(|_| settlement_json_i64(value, "seatCreditMonthlyAmount"))
+        .transpose()?;
+    let policy_version = value
+        .get("seatCreditPolicyVersion")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Ok(MembershipTeamTermCapture {
+        order_item_id: settlement_json_text(value, "orderItemId")?,
+        requested_at: settlement_json_text(value, "requestedAt")?,
+        seat_unit_price_minor: settlement_json_i64(value, "seatUnitPriceMinor")?,
+        currency_code: settlement_json_text(value, "currencyCode")?,
+        seat_floor: settlement_json_i64(value, "seatFloor")?,
+        seat_ceiling: settlement_json_i64(value, "seatCeiling")?,
+        seat_credit_monthly_amount: monthly,
+        seat_credit_policy_version: policy_version,
+        pricing_source: settlement_json_text(value, "pricingSource")?,
+    })
+}
+
+fn membership_seat_expansion_snapshot(
+    value: &serde_json::Value,
+) -> Result<MembershipSeatExpansionQuote, CommerceServiceError> {
+    Ok(MembershipSeatExpansionQuote {
+        quote_id: settlement_json_text(value, "quoteId")?,
+        subscription_id: settlement_json_text(value, "subscriptionId")?,
+        period_id: settlement_json_text(value, "periodId")?,
+        subscription_version: settlement_json_i64(value, "subscriptionVersion")?,
+        term_version: settlement_json_i64(value, "termVersion")?,
+        period_starts_at: settlement_json_text(value, "periodStartsAt")?,
+        period_ends_at: settlement_json_text(value, "periodEndsAt")?,
+        requested_at: settlement_json_text(value, "requestedAt")?,
+        valid_until: settlement_json_text(value, "validUntil")?,
+        seat_unit_price_minor: settlement_json_i64(value, "seatUnitPriceMinor")?,
+        currency_code: settlement_json_text(value, "currencyCode")?,
+        added_seats: settlement_json_i64(value, "addedSeats")?,
+        total_time_micros: settlement_json_i64(value, "totalTimeMicros")?,
+        remaining_time_micros: settlement_json_i64(value, "remainingTimeMicros")?,
+        formula_version: settlement_json_text(value, "formulaVersion")?,
+        quoted_amount_minor: settlement_json_i64(value, "quotedAmountMinor")?,
+    })
 }
 
 /// Membership settlement accepts exactly one authoritative `order_total`
@@ -282,6 +380,41 @@ mod tests {
         assert_eq!(snapshot.quantity, 5);
         assert_eq!(snapshot.grant_quantity, None);
         assert_eq!(snapshot.paid_amount, 6500);
+    }
+
+    #[test]
+    fn membership_snapshot_carries_team_term_and_expansion_quote() {
+        let snapshot = snapshot(
+            "add_seats",
+            r#"{
+                "packageId":"21","quantity":5,"action":"add_seats",
+                "teamTerm":{
+                    "orderItemId":"line-1","requestedAt":"2028-02-15T12:34:56.123456Z",
+                    "seatUnitPriceMinor":9900,"currencyCode":"CNY","seatFloor":3,
+                    "seatCeiling":50,"seatCreditMonthlyAmount":null,
+                    "seatCreditPolicyVersion":null,"pricingSource":"order_catalog_capture"
+                },
+                "seatExpansion":{
+                    "quoteId":"quote-1","subscriptionId":"subscription-1","periodId":"period-1",
+                    "subscriptionVersion":7,"termVersion":1,
+                    "periodStartsAt":"2028-02-01T00:00:00.000000Z",
+                    "periodEndsAt":"2028-03-02T00:00:00.000000Z",
+                    "requestedAt":"2028-02-15T12:34:56.123456Z",
+                    "validUntil":"2028-02-20T00:00:00.000000Z",
+                    "seatUnitPriceMinor":9900,"currencyCode":"CNY","addedSeats":5,
+                    "totalTimeMicros":2592000000000,"remainingTimeMicros":1337103877456,
+                    "formulaVersion":"seat-proration-v1","quotedAmountMinor":25535
+                }
+            }"#,
+        )
+        .expect("valid quoted expansion snapshot")
+        .expect("membership snapshot");
+
+        assert_eq!(snapshot.team_term.expect("team term").seat_unit_price_minor, 9900);
+        let quote = snapshot.seat_expansion_quote.expect("seat expansion quote");
+        assert_eq!(quote.added_seats, 5);
+        assert_eq!(quote.remaining_time_micros, 1_337_103_877_456);
+        assert_eq!(quote.requested_at, "2028-02-15T12:34:56.123456Z");
     }
 
     #[test]

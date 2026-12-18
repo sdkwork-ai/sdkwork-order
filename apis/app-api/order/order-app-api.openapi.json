@@ -11961,6 +11961,116 @@
         "x-sdkwork-request-context": "WebRequestContext",
         "x-sdkwork-api-surface": "app-api"
       }
+    },
+    "/app/v3/api/memberships/orders/seat_shrink": {
+      "post": {
+        "tags": [
+          "orderMemberships"
+        ],
+        "summary": "Request a paid team seat shrink with a frozen partial refund quote.",
+        "description": "Dedicated seat-shrink orchestration, not a generic purchase refund. Before any membership change the server enumerates the active current period and every contiguous future prepaid period of the bound subscription and freezes a multi-period refund quote from actual captured payments (purchase, renewal and add_seats fulfillments), immutable team term price snapshots and frozen seat-expansion quotes. Each paid order is a quote line. Current-period lines are allocated to the full current period from their frozen coverage window, then refunded as allocatedPaid x removedSeats / previousSeats x remainingMicros / periodMicros. Each future full prepaid period refunds the captured paid amount attributable to the removed seats on that period's own frozen paid seat basis. Nonfailed prior refunds and allocations are subtracted per paid order, so total refunds never exceed captured paid. Missing or ambiguous periods, seats, orders, payment attempts or allocations reject before the membership shrink. The frozen quote must be confirmed by the membership receipt, which accepts the exact future period ids, paid source orders and target seats via handlingRef/futurePeriods in the same receipt. Only after the membership shrink commits are one dedicated membership_seat_shrink obligation, one dedicated partial-refund request and one PSP idempotency key created per paid order line. Execution is sequential and resumable: completed lines are no-ops and retries reuse the same identities. The generic full-purchase refund checks and the purchase-refund compensation port are never used. No money is refunded before membership commit.",
+        "operationId": "memberships.orders.seatShrink",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WriteCommandIdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipSeatShrinkCreateCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success: committed shrink receipt or idempotent replay. A quoted refund is a durable obligation, not a paid PSP refund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipSeatShrinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: invalid target seats, expected version, or command body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: the caller lacks full-organization TEAM_SEAT_MANAGE.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: subscription version changed, target is below the occupied/term floor, a future paid period exists, or the idempotency key was used for a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ],
+        "x-sdkwork-owner": "sdkwork-order",
+        "x-sdkwork-api-authority": "sdkwork-order-app-api",
+        "x-sdkwork-domain": "commerce",
+        "x-sdkwork-resource": "memberships.orders",
+        "x-sdkwork-request-context": "WebRequestContext",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-idempotent": true
+      }
     }
   },
   "components": {
@@ -13343,7 +13453,7 @@
               "recharge",
               "add_seats"
             ],
-            "description": "Membership lifecycle action. Recharge adds quota to the current active subscription's entitlement account. `add_seats` expands the buyer organization's existing active/grace-period team subscription by `quantity` seats without extending the period (charged at the package's full seat price for the current term); it participates in business purchase-intent identity."
+            "description": "Membership lifecycle action. Recharge adds quota to the current active subscription's entitlement account. `renew` and `upgrade` preserve the current licensed seat count for seat-priced team packages: omit `quantity` to keep the team subscription's `seats_purchased`, or pass a value equal to it; a different explicit value is a validation error. `add_seats` is the only seat-expansion action and expands the buyer organization's existing active/grace-period team subscription by `quantity` seats without extending the period (charged at the package's full seat price for the current term); it participates in business purchase-intent identity."
           },
           "packageId": {
             "type": "string",
@@ -13382,8 +13492,7 @@
             "type": "string",
             "format": "int64",
             "pattern": "^[0-9]+$",
-            "default": "1",
-            "description": "Seat quantity for team/organization packages whose priceAmount is the price of one seat for one billing period. Defaults to 1; allowed for action purchase, renew, upgrade, and add_seats; rejected for recharge. For `add_seats` it is the number of seats to ADD to the existing subscription (1..10000), not the new total.",
+            "description": "Seat quantity for team/organization packages whose priceAmount is the price of one seat for one billing period. Allowed for action purchase, renew, upgrade, and add_seats; rejected for recharge. Omitted defaults to 1, except that an omitted `renew` or `upgrade` on a seat-priced team package adopts the current subscription's seats_purchased. For a seat-priced team package, the seat count is immutable on `renew` and `upgrade`: omit quantity or provide a value equal to seats_purchased; a different explicit value is rejected with a validation error. For `add_seats` it is the number of seats to ADD to the existing subscription (1..10000), not the new total; add_seats is the only action that expands the licensed seat count.",
             "x-sdkwork-int64-string": true
           }
         }
@@ -17035,6 +17144,593 @@
             }
           }
         ]
+      },
+      "MembershipSeatShrinkCreateCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subscriptionId",
+          "expectedVersion",
+          "targetSeats"
+        ],
+        "properties": {
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedVersion": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Current team subscription version.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "New licensed seat total; a lower value between the floor and current capacity.",
+            "x-sdkwork-int64-string": true
+          }
+        }
+      },
+      "MembershipSeatShrinkReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subscriptionId",
+          "previousSeats",
+          "occupiedSeats",
+          "floorSeats",
+          "targetSeats",
+          "version",
+          "acceptedAt",
+          "replayed",
+          "noOp",
+          "creditCapPostingId",
+          "shrinkId",
+          "handlingRef",
+          "futurePeriods"
+        ],
+        "properties": {
+          "subscriptionId": {
+            "type": "string"
+          },
+          "previousSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats before the shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "occupiedSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Allocated active+suspended seats at the shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "floorSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Term minimum or occupied seats, whichever is higher.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats after the shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "version": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Subscription version after the shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "noOp": {
+            "type": "boolean"
+          },
+          "creditCapPostingId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pending membership-owned credit-cap obligation."
+          },
+          "shrinkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Membership-owned immutable shrink receipt id."
+          },
+          "handlingRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Order-owned frozen handling reference echoed by membership when future paid periods were handled."
+          },
+          "futurePeriods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipSeatShrinkFuturePeriod"
+            },
+            "description": "Every future paid period and target seats confirmed in the same immutable receipt."
+          }
+        }
+      },
+      "MembershipSeatRefundQuote": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currencyCode",
+          "paidAmountMinor",
+          "priorRefundsMinor",
+          "refundableBeforeMinor",
+          "previousSeats",
+          "targetSeats",
+          "removedSeats",
+          "periodStartsAt",
+          "periodEndsAt",
+          "periodMicros",
+          "remainingMicros",
+          "policyVersion",
+          "quotedRefundMinor",
+          "lines"
+        ],
+        "properties": {
+          "currencyCode": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "paidAmountMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Sum of actual captured paid amounts across every paid order line, in minor currency units.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "priorRefundsMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Sum of nonfailed prior refunds/allocations across every paid order line.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "refundableBeforeMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Sum of each line's paid minus prior refunds; never negative.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "previousSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats before shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats after shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "removedSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "previousSeats minus targetSeats.",
+            "x-sdkwork-int64-string": true
+          },
+          "periodStartsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the current incomplete paid period."
+          },
+          "periodEndsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the current incomplete paid period."
+          },
+          "periodMicros": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Current paid period length in integer microseconds.",
+            "x-sdkwork-int64-string": true
+          },
+          "remainingMicros": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Remaining current period length from frozen requestedAt in integer microseconds.",
+            "x-sdkwork-int64-string": true
+          },
+          "policyVersion": {
+            "type": "string"
+          },
+          "quotedRefundMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Frozen total partial refund, exactly the sum of lines[].quotedRefundMinor.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipSeatRefundQuoteLine"
+            },
+            "description": "Every paid order/period allocation behind the aggregate quote; the sum of line refunds equals quotedRefundMinor."
+          }
+        }
+      },
+      "MembershipSeatShrinkResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "subscriptionId",
+          "previousSeats",
+          "occupiedSeats",
+          "floorSeats",
+          "targetSeats",
+          "subscriptionVersionAfter",
+          "membershipShrinkId",
+          "membershipReceipt",
+          "refundQuote",
+          "refundObligationId",
+          "refundStatus",
+          "replayed",
+          "noOp",
+          "refundObligationIds"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "no_op",
+              "no_refund",
+              "refund_obligation_pending",
+              "refunded"
+            ]
+          },
+          "subscriptionId": {
+            "type": "string"
+          },
+          "previousSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats before shrink.",
+            "x-sdkwork-int64-string": true
+          },
+          "occupiedSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Authoritative occupied seats from the membership receipt.",
+            "x-sdkwork-int64-string": true
+          },
+          "floorSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Minimum allowed seats from the membership receipt.",
+            "x-sdkwork-int64-string": true
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "New licensed seats.",
+            "x-sdkwork-int64-string": true
+          },
+          "subscriptionVersionAfter": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Subscription version after the receipt.",
+            "x-sdkwork-int64-string": true
+          },
+          "membershipShrinkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Membership-owned committed shrink receipt id."
+          },
+          "membershipReceipt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MembershipSeatShrinkReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refundQuote": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MembershipSeatRefundQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refundObligationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Dedicated partial-refund obligation id, separate from a purchase refund request."
+          },
+          "refundStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Aggregate dedicated partial-refund obligation status across all paid order lines: completed when all lines completed, failed when any line failed, submitted when any provider processing, otherwise pending_psp. Completed lines are no-ops on replay; failed lines retry the same refund request identity."
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "noOp": {
+            "type": "boolean"
+          },
+          "refundObligationIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dedicated obligation ids for every paid order line, in quote line order (line 0 is refundObligationId)."
+          }
+        }
+      },
+      "MembershipSeatShrinkResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "item"
+                ],
+                "properties": {
+                  "item": {
+                    "$ref": "#/components/schemas/MembershipSeatShrinkResult"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "MembershipSeatRefundQuoteLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "periodId",
+          "periodKind",
+          "periodStartsAt",
+          "periodEndsAt",
+          "sourceOrderId",
+          "sourceOrderItemId",
+          "sourceAction",
+          "seatsBasis",
+          "paidAmountMinor",
+          "priorRefundsMinor",
+          "refundableBeforeMinor",
+          "removedSeatsApplied",
+          "coverageStartsAt",
+          "coverageEndsAt",
+          "coverageMicros",
+          "remainingMicros",
+          "quotedRefundMinor",
+          "currencyCode",
+          "paymentAttemptId",
+          "paymentMethod",
+          "providerCode",
+          "capturedAmountMinor",
+          "capturedCurrencyCode",
+          "policyVersion"
+        ],
+        "properties": {
+          "periodId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Frozen membership period covered by this paid order line."
+          },
+          "periodKind": {
+            "type": "string",
+            "enum": [
+              "current",
+              "future"
+            ]
+          },
+          "periodStartsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEndsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceOrderId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Paid membership order that contributed this captured amount."
+          },
+          "sourceOrderItemId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceAction": {
+            "type": "string",
+            "enum": [
+              "purchase",
+              "renew",
+              "add_seats"
+            ]
+          },
+          "seatsBasis": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Seat denominator for this line: licensed seats before shrink for the current period, or the period's own paid seat basis for a future period.",
+            "x-sdkwork-int64-string": true
+          },
+          "paidAmountMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Actual captured paid amount for this paid order, in minor currency units.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "priorRefundsMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Nonfailed prior refunds and allocations counted once for this paid order.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "refundableBeforeMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "paidAmountMinor minus priorRefundsMinor; never negative.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "removedSeatsApplied": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Removed seats applied to this line (capped by the line's seat basis).",
+            "x-sdkwork-int64-string": true
+          },
+          "coverageStartsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the coverage window this paid amount bought (period start, or the frozen add_seats quote request time)."
+          },
+          "coverageEndsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "coverageMicros": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Coverage window length in integer microseconds.",
+            "x-sdkwork-int64-string": true
+          },
+          "remainingMicros": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Unexpired coverage at the frozen request time in integer microseconds; a full future period equals coverageMicros.",
+            "x-sdkwork-int64-string": true
+          },
+          "quotedRefundMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Frozen refund for this line.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "currencyCode": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "paymentAttemptId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paymentMethod": {
+            "type": "string",
+            "minLength": 1
+          },
+          "providerCode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capturedAmountMinor": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Frozen captured amount of the single succeeded payment attempt for this order.",
+            "x-sdkwork-int64-string": true,
+            "x-sdkwork-money-unit": "minor"
+          },
+          "capturedCurrencyCode": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "policyVersion": {
+            "type": "string"
+          }
+        }
+      },
+      "MembershipSeatShrinkFuturePeriod": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "periodId",
+          "sourceOrderId",
+          "targetSeats"
+        ],
+        "properties": {
+          "periodId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceOrderId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Paid source order frozen for the future period."
+          },
+          "targetSeats": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^-?[0-9]+$",
+            "description": "Licensed seats after the shrink, confirmed for this future period.",
+            "x-sdkwork-int64-string": true
+          }
+        }
       }
     },
     "parameters": {

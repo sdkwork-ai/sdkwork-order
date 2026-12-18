@@ -668,7 +668,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_after_sales_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND after_sales_id = CAST($2 AS TEXT)
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4
            "#,
         )

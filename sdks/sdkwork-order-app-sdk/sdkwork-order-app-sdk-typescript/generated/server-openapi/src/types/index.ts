@@ -113,6 +113,13 @@ export type { DispatchEarningListResponse } from './dispatch-earning-list-respon
 export type { DispatchEarningSummaryResponse } from './dispatch-earning-summary-response';
 export type { DispatchOffer } from './dispatch-offer';
 export type { DispatchOfferListResponse } from './dispatch-offer-list-response';
+export type { MembershipSeatShrinkCreateCommand } from './membership-seat-shrink-create-command';
+export type { MembershipSeatShrinkReceipt } from './membership-seat-shrink-receipt';
+export type { MembershipSeatRefundQuote } from './membership-seat-refund-quote';
+export type { MembershipSeatShrinkResult } from './membership-seat-shrink-result';
+export type { MembershipSeatShrinkResponse } from './membership-seat-shrink-response';
+export type { MembershipSeatRefundQuoteLine } from './membership-seat-refund-quote-line';
+export type { MembershipSeatShrinkFuturePeriod } from './membership-seat-shrink-future-period';
 export type { OrdersListResponse } from './orders-list-response';
 export type { OrdersDiscountCreateRequest } from './orders-discount-create-request';
 export type { AfterSalesRequestsCreateResponse201 } from './after-sales-requests-create-response201';

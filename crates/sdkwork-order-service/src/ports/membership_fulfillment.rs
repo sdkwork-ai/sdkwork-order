@@ -6,6 +6,42 @@ use sdkwork_contract_service::CommerceServiceError;
 pub type MembershipPurchaseFulfillmentFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
 
+/// Immutable commercial team-term snapshot carried from the order line into
+/// membership at paid fulfillment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MembershipTeamTermCapture {
+    pub order_item_id: String,
+    pub requested_at: String,
+    pub seat_unit_price_minor: i64,
+    pub currency_code: String,
+    pub seat_floor: i64,
+    pub seat_ceiling: i64,
+    pub seat_credit_monthly_amount: Option<i64>,
+    pub seat_credit_policy_version: Option<String>,
+    pub pricing_source: String,
+}
+
+/// Immutable order-owned remaining-period quote proof for a paid expansion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MembershipSeatExpansionQuote {
+    pub quote_id: String,
+    pub subscription_id: String,
+    pub period_id: String,
+    pub subscription_version: i64,
+    pub term_version: i64,
+    pub period_starts_at: String,
+    pub period_ends_at: String,
+    pub requested_at: String,
+    pub valid_until: String,
+    pub seat_unit_price_minor: i64,
+    pub currency_code: String,
+    pub added_seats: i64,
+    pub total_time_micros: i64,
+    pub remaining_time_micros: i64,
+    pub formula_version: String,
+    pub quoted_amount_minor: i64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MembershipPurchaseSettlementSnapshot {
     pub action: String,
@@ -19,6 +55,10 @@ pub struct MembershipPurchaseSettlementSnapshot {
     pub paid_amount: i64,
     /// 实付金额的 ISO 4217 币种代码。
     pub currency_code: String,
+    /// Frozen team term facts for a purchase/renewal/upgrade.
+    pub team_term: Option<MembershipTeamTermCapture>,
+    /// Frozen remaining-period price proof for an `add_seats` order.
+    pub seat_expansion_quote: Option<MembershipSeatExpansionQuote>,
 }
 
 /// 订阅期额度充值履约请求：向当前有效会员订阅的权益账户追加额度。
@@ -64,6 +104,10 @@ pub struct MembershipPurchaseFulfillmentRequest {
     pub paid_amount: i64,
     /// 实付金额的 ISO 4217 币种代码。
     pub currency_code: String,
+    /// Frozen team term facts for a purchase/renewal/upgrade.
+    pub team_term: Option<MembershipTeamTermCapture>,
+    /// Frozen remaining-period price proof for an `add_seats` order.
+    pub seat_expansion_quote: Option<MembershipSeatExpansionQuote>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

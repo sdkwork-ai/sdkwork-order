@@ -120,6 +120,21 @@ refund center); professional tasks never auto-refund.
   arbitration is a guarded task-row update plus a partial unique index
   on accepted offers; losers receive `409` and refresh.
 
+### 4.1 Declared Dispatch Configuration Fallback (Base Data)
+
+`commerce_dispatch_policy`, `commerce_dispatch_stage_template`, and
+`commerce_dispatch_stage_template_item` are read-only **base-data**
+configuration/reference resources under `API_SPEC.md` §10.4.2. Policy and
+active-template resolution selects the organization-owned configuration row
+first and consults the tenant-global `organization_id = 0` configuration row
+only when the organization tier has no applicable row; the lookup returns one
+tier (organization first), and `tenant_id` always stays bound to the verified
+tenant. This fallback never applies to dispatch tasks, offers, stages,
+materials, earnings, workers, credentials, orders, or any other business
+record, and writes always target the caller's own organization row. The
+machine declaration is
+[organization-global-fallback.json](./organization-global-fallback.json).
+
 ## 5. Money rules
 
 - Amounts are snapshotted at task creation (minor units in DB, major-unit

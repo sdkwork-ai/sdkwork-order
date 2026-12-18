@@ -2412,6 +2412,7 @@ dependencies = [
 name = "sdkwork-iam-directory-repository-sqlx"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "sdkwork-database-config",
  "sdkwork-iam-context-service",
  "sqlx",
@@ -2481,6 +2482,7 @@ name = "sdkwork-membership-repository-sqlx"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "sdkwork-account-service",
  "sdkwork-contract-service",
  "sdkwork-database-config",
  "sdkwork-database-id",
@@ -2657,6 +2659,7 @@ dependencies = [
  "sdkwork-database-config",
  "sdkwork-database-id",
  "sdkwork-database-sqlx",
+ "sdkwork-membership-repository-sqlx",
  "sdkwork-order-integration-deployments",
  "sdkwork-order-integration-partner",
  "sdkwork-order-repository-sqlx",

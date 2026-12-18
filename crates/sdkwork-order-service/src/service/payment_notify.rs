@@ -588,6 +588,8 @@ where
             quantity: snapshot.quantity.max(1),
             paid_amount: snapshot.paid_amount,
             currency_code: snapshot.currency_code.clone(),
+            team_term: snapshot.team_term.clone(),
+            seat_expansion_quote: snapshot.seat_expansion_quote.clone(),
         })
         .await?;
 

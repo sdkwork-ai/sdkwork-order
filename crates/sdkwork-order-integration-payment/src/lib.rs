@@ -18,7 +18,7 @@ use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_database_sqlx::DatabasePool;
 use sdkwork_order_service::{
     AccountValueFuture, PaymentExecutorOutcome, PaymentRefundExecutionRequest,
-    PaymentRefundExecutorPort,
+    PaymentRefundExecutorPort, PaymentRefundPurpose,
 };
 use sdkwork_payment_providers::{
     create_provider_refund, normalize_provider_code, provider_registry_for_account,
@@ -31,7 +31,7 @@ use sdkwork_payment_repository_sqlx::{
     load_provider_account_for_existing_payment_postgres, provider_account_binding,
     PostgresCommerceRefundStore,
 };
-use sdkwork_payment_service::{CreateOwnerRefundCommand, RefundView};
+use sdkwork_payment_service::{CreateOwnerRefundCommand, RefundPurpose, RefundView};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -191,18 +191,28 @@ fn refund_submission_retryable(error: &CommerceServiceError) -> bool {
 fn payment_refund_command(
     request: &PaymentRefundExecutionRequest,
 ) -> Result<CreateOwnerRefundCommand, CommerceServiceError> {
-    CreateOwnerRefundCommand::new_with_currency(
+    let reason_code = match request.purpose {
+        PaymentRefundPurpose::OrderRefund => "order_refund_request",
+        PaymentRefundPurpose::MembershipSeatShrink => "membership_seat_shrink",
+    };
+    let command = CreateOwnerRefundCommand::new_with_currency(
         &request.tenant_id,
         request.organization_id.as_deref(),
         &request.owner_user_id,
         &request.original_order_id,
-        None,
+        request.payment_attempt_id.as_deref(),
         Some(request.amount.as_str()),
         Some(&request.currency_code),
-        Some("order_refund_request"),
+        Some(reason_code),
         &request.request_no,
         &request.idempotency_key,
-    )
+    )?;
+    Ok(match request.purpose {
+        PaymentRefundPurpose::OrderRefund => command,
+        PaymentRefundPurpose::MembershipSeatShrink => {
+            command.with_refund_purpose(RefundPurpose::MembershipSeatShrink)
+        }
+    })
 }
 async fn submit_postgres_provider_refund(
     pool: &PgPool,

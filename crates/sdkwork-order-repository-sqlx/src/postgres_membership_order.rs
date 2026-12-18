@@ -1,15 +1,14 @@
 use sdkwork_contract_service::{CommerceMoney, CommerceServiceError};
 use sdkwork_order_service::{
-    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, OrderScene,
-    MAX_MEMBERSHIP_ORDER_QUANTITY,
+    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, MAX_MEMBERSHIP_ORDER_QUANTITY,
+    OrderScene,
 };
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::membership_order_identity::{
-    ensure_membership_intent_fingerprint_matches,
-    ensure_membership_request_fingerprint_matches, membership_order_request_fingerprint,
-    membership_purchase_intent_key,
+    ensure_membership_intent_fingerprint_matches, ensure_membership_request_fingerprint_matches,
+    membership_order_request_fingerprint, membership_purchase_intent_key_for_quote,
 };
 use crate::money_amount::multiply_money_amount;
 use crate::recharge_platform_catalog::materialize_platform_catalog_sql;
@@ -26,11 +25,11 @@ fn catalog_sql(template: &'static str) -> String {
 /// historical single-seat total exactly.
 ///
 /// Pricing note (`action = 'add_seats'`, 席位扩容): `quantity` is the number of
-/// seats to ADD to the buyer organization's existing subscription, and those
-/// seats are charged at the package's **full seat price for the current term**.
-/// The order neither extends `starts_at`/`expires_at` nor prorates the remaining
-/// term, so the total is computed exactly like a first purchase. Day-based
-/// proration is deliberately not implemented.
+/// seats to ADD to the buyer organization's existing subscription. The order
+/// service reads the organization's current active paid term from membership
+/// and freezes an immutable remaining-period quote; it never prorates from the
+/// mutable catalog. Team renewal and upgrade lock to the membership-owned
+/// current `seats_purchased`.
 /// Enforces the catalog's own seat bounds at order creation, before any
 /// payment exists: seat-priced packages sell `seat_min..=seat_max` seats
 /// (add_seats adds 1..=seat_max to the existing pool), while package-priced
@@ -80,6 +79,70 @@ fn membership_order_total(unit_price: &str, quantity: i64) -> Result<String, Com
     multiply_money_amount(unit_price, quantity)
 }
 
+/// The buyer organization's current team subscription seat count.
+///
+/// `renew` and `upgrade` must not change the licensed seat count. The seat pool
+/// is owned by membership (`membership_subscription.seats_purchased`), so the
+/// order side reads the current row instead of trusting a client-supplied
+/// count. The selection mirrors membership's own team-renewal lookup: tenant,
+/// bound organization subject, current statuses plus finally-expired (renew
+/// after expiry is the restoration path), and a team-audience plan. It
+/// deliberately does not filter on the target package, because an upgrade
+/// moves to a different plan. The caller only uses this lookup for
+/// `renew`/`upgrade`; a fresh `purchase` never reuses an expired term.
+const LOAD_CURRENT_TEAM_SUBSCRIPTION_SEATS: &str = r#"
+SELECT
+    CAST(COALESCE(ms.seats_purchased, 1) AS BIGINT) AS seats_purchased
+FROM membership_subscription ms
+LEFT JOIN membership_plan l
+    ON l.id = ms.plan_id
+WHERE ms.tenant_id = CAST($1 AS TEXT)
+  AND ms.subject_type = 'organization'
+  AND ms.organization_binding_status = 'bound'
+  AND (
+        ms.subject_id = CAST($2 AS TEXT)
+        OR ms.organization_id = CAST($3 AS TEXT)
+      )
+  AND ms.status IN ('pending_activation', 'active', 'grace_period', 'expired')
+  AND COALESCE(l.audience, 'personal') = 'team'
+ORDER BY ms.expires_at DESC, ms.created_at DESC, ms.id DESC
+LIMIT 1
+"#;
+
+/// Resolves the only seat count a team `renew` or `upgrade` may be priced for.
+///
+/// - Both actions share this validation.
+/// - Omitted quantity (`quantity_explicit = false`) adopts the current
+///   subscription's `seats_purchased`.
+/// - An explicit quantity is accepted only when it equals that current count;
+///   any other value is a typed validation error and never expands or shrinks
+///   the license. `add_seats` is the only expansion action.
+/// - No current team subscription means there is no authoritative seat count;
+///   the order is rejected rather than silently priced for the default one.
+fn resolve_locked_team_seat_quantity(
+    action: &str,
+    requested_quantity: i64,
+    quantity_explicit: bool,
+    current_seats_purchased: Option<i64>,
+) -> Result<i64, CommerceServiceError> {
+    let current = current_seats_purchased.ok_or_else(|| {
+        CommerceServiceError::validation(format!(
+            "membership {action} requires an active team subscription"
+        ))
+    })?;
+    if current <= 0 {
+        return Err(CommerceServiceError::invalid_state(
+            "membership team subscription seat count is invalid",
+        ));
+    }
+    if quantity_explicit && requested_quantity != current {
+        return Err(CommerceServiceError::validation(format!(
+            "membership {action} must keep the current team seat count ({current}); use add_seats to add seats"
+        )));
+    }
+    Ok(current)
+}
+
 const LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID: &str = r#"
 SELECT
     CAST(p.external_id AS TEXT) AS package_external_id,
@@ -96,6 +159,8 @@ SELECT
     p.price_unit,
     CAST(p.seat_min AS BIGINT) AS seat_min,
     CAST(p.seat_max AS BIGINT) AS seat_max
+    , CAST(p.seat_credit_monthly_amount AS BIGINT) AS seat_credit_monthly_amount
+    , p.seat_credit_policy_version
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
@@ -134,6 +199,8 @@ SELECT
     p.price_unit,
     CAST(p.seat_min AS BIGINT) AS seat_min,
     CAST(p.seat_max AS BIGINT) AS seat_max
+    , CAST(p.seat_credit_monthly_amount AS BIGINT) AS seat_credit_monthly_amount
+    , p.seat_credit_policy_version
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
@@ -233,9 +300,24 @@ ORDER BY COALESCE(p.sort_weight, 0) ASC, p.id ASC
 LIMIT 1
 "#;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PostgresCommerceMembershipOrderStore {
     pool: PgPool,
+    partial_refund_executor:
+        Option<std::sync::Arc<dyn sdkwork_order_service::PaymentRefundExecutorPort>>,
+}
+
+impl std::fmt::Debug for PostgresCommerceMembershipOrderStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PostgresCommerceMembershipOrderStore")
+            .field("pool", &self.pool)
+            .field(
+                "partial_refund_executor",
+                &self.partial_refund_executor.is_some(),
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -251,16 +333,66 @@ struct MembershipPackageCatalog {
     quota_grant_quantity: Option<i64>,
     seat_min: Option<i64>,
     seat_max: Option<i64>,
+    seat_credit_monthly_amount: Option<i64>,
+    seat_credit_policy_version: Option<String>,
 }
 
 impl PostgresCommerceMembershipOrderStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            partial_refund_executor: None,
+        }
+    }
+
+    /// Builds the store with the production PSP partial-refund executor. When
+    /// absent (tests/embedded hosts) the shrink still persists the frozen
+    /// quote, obligation and dedicated refund request, but never calls a PSP.
+    pub fn with_partial_refund_executor(
+        pool: PgPool,
+        executor: std::sync::Arc<dyn sdkwork_order_service::PaymentRefundExecutorPort>,
+    ) -> Self {
+        Self {
+            pool,
+            partial_refund_executor: Some(executor),
+        }
+    }
+
+    pub async fn create_membership_seat_shrink_request(
+        &self,
+        command: sdkwork_order_service::CreateMembershipSeatShrinkRequestCommand,
+    ) -> Result<sdkwork_order_service::CreateMembershipSeatShrinkOutcome, CommerceServiceError>
+    {
+        let port = crate::membership_seat_shrink::RepositoryMembershipSeatShrinkPort::new(
+            self.pool.clone(),
+        );
+        crate::membership_seat_shrink::create_membership_seat_shrink_request(
+            &self.pool,
+            command,
+            &port,
+            self.partial_refund_executor.as_deref(),
+        )
+        .await
+    }
+
+    pub async fn create_membership_seat_shrink_request_with_port(
+        &self,
+        command: sdkwork_order_service::CreateMembershipSeatShrinkRequestCommand,
+        port: &dyn sdkwork_order_service::MembershipSeatShrinkPort,
+    ) -> Result<sdkwork_order_service::CreateMembershipSeatShrinkOutcome, CommerceServiceError>
+    {
+        crate::membership_seat_shrink::create_membership_seat_shrink_request(
+            &self.pool,
+            command,
+            port,
+            self.partial_refund_executor.as_deref(),
+        )
+        .await
     }
 
     pub async fn create_membership_order(
         &self,
-        command: CreateMembershipOrderCommand,
+        mut command: CreateMembershipOrderCommand,
     ) -> Result<CreateMembershipOrderOutcome, CommerceServiceError> {
         // Resolve the operator-configured H5 payment domain (支付设置 → 域名设置)
         // before opening the transaction so the cashier deep-link follows it.
@@ -280,33 +412,12 @@ impl PostgresCommerceMembershipOrderStore {
         } else {
             load_membership_package(&mut tx, &command).await?
         };
-        if command.action != "recharge" {
-            validate_membership_order_quantity_bounds(&package, &command.action, command.quantity)?;
-        }
-        if command.action == "recharge" {
-            validate_membership_quota_recharge_package(&package, &command)?;
-            // Recharge grants quota to the current subscription period and does
-            // not create or extend a membership package duration.
-            package.duration_days = 0;
-        }
         // The H5 cashier can resolve its provider after the order is created.
-        // Persist the requested method without requiring a pre-seeded method row.
+        // Persist the requested method without requiring a pre-seeded method
+        // row. This transport replay check intentionally precedes quote reads:
+        // an already-created order remains readable after its term expires.
         let method_key = normalize_method_key(&command.method);
         let request_fingerprint = membership_order_request_fingerprint(&command);
-        // 团队/组织套餐的 `price_amount` 是单个席位一个计费周期的单价
-        // （`price_unit='seat'`），订单金额按席位数量倍数计算。价格与金额都
-        // 是最小货币单位的整数字符串，quantity=1 时与原单席位金额完全一致。
-        let order_total = membership_order_total(package.price_amount.as_str(), command.quantity)?;
-        let purchase_intent_key = membership_purchase_intent_key(
-            &command,
-            &package.sku_id,
-            // 购买意图的价格维度使用订单总额：同一套餐不同席位数不会复用
-            // 彼此的待支付订单，quantity=1 时总额等于单价，历史行为不变。
-            &order_total,
-            &package.currency_code,
-            package.duration_days,
-        );
-
         if let Some(outcome) = load_membership_order_in_tx(
             &mut tx,
             &command,
@@ -325,6 +436,151 @@ impl PostgresCommerceMembershipOrderStore {
             })?;
             return Ok(outcome.value);
         }
+        let mut seat_expansion_quote = None;
+        let mut team_term_capture = None;
+        if matches!(command.action.as_str(), "renew" | "upgrade") && package.price_unit == "seat" {
+            // Team renewal/upgrade licenses are immutable. Read the
+            // membership-owned seat pool and either adopt it (quantity omitted)
+            // or require the explicit value to match it. add_seats remains the
+            // only way to expand the pool.
+            let current_seats = load_current_team_subscription_seats(&mut tx, &command).await?;
+            command.quantity = resolve_locked_team_seat_quantity(
+                &command.action,
+                command.quantity,
+                command.quantity_explicit,
+                current_seats,
+            )?;
+        }
+        if command.action == "add_seats" {
+            let tenant_id = command.tenant_id.trim().parse::<i64>().map_err(|_| {
+                CommerceServiceError::validation("membership order tenant id is invalid")
+            })?;
+            let organization_subject = command
+                .organization_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    CommerceServiceError::validation(
+                        "membership seat expansion requires an organization scope",
+                    )
+                })?;
+            let organization_scope =
+                sdkwork_utils_rust::organization_scope_id(Some(organization_subject))
+                    .map(|value| i64::try_from(value).unwrap_or(0))
+                    .unwrap_or(0);
+            let current_term = sdkwork_membership_repository_sqlx::load_current_team_term(
+                &mut *tx,
+                tenant_id,
+                organization_subject,
+                organization_scope,
+                &command.requested_at,
+            )
+            .await?
+            .ok_or_else(|| {
+                CommerceServiceError::conflict(
+                    "team_subscription_inactive: no active current paid team term is available",
+                )
+            })?;
+            let quote =
+                crate::membership_seat_quote::build_seat_expansion_quote(&command, &current_term)?;
+            // Expansion is priced only for the current term. Selling it while a
+            // future prepaid period already exists would enlarge that period's
+            // licensed seats without charging for it.
+            let has_future_paid_period: bool = sqlx::query_scalar(
+                r#"
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM membership_period
+                    WHERE tenant_id = CAST($1 AS TEXT)
+                      AND subscription_id = $2
+                      AND organization_id = CAST($3 AS TEXT)
+                      AND status NOT IN ('expired', 'cancelled')
+                      AND starts_at >= CAST($4 AS TIMESTAMPTZ)
+                )
+                "#,
+            )
+            .bind(&command.tenant_id)
+            .bind(&current_term.subscription_id)
+            .bind(organization_scope.to_string())
+            .bind(&current_term.period_ends_at)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|error| {
+                store_error(
+                    "failed to inspect future prepaid membership periods for seat expansion",
+                    error,
+                )
+            })?;
+            if has_future_paid_period {
+                return Err(CommerceServiceError::conflict(
+                    "membership_seat_expansion_future_period_conflict: seat expansion cannot cover a subscription with a future prepaid period",
+                ));
+            }
+            let seat_ceiling = current_term
+                .term
+                .as_ref()
+                .map(|term| term.seat_ceiling)
+                .unwrap_or(0);
+            let projected_seats = current_term
+                .seats_purchased
+                .checked_add(command.quantity)
+                .unwrap_or(i64::MAX);
+            if command.quantity < 1 || seat_ceiling <= 0 || projected_seats > seat_ceiling {
+                return Err(CommerceServiceError::validation(
+                    "membership seat expansion quantity exceeds the frozen term seat ceiling",
+                ));
+            }
+            // The payment window cannot outlive the quoted term. Keeping the
+            // order's own expiry equal to the quote window prevents the cashier
+            // from accepting a payment that membership must later reject.
+            command.expire_at = quote.valid_until.clone();
+            seat_expansion_quote = Some(quote);
+        } else if command.action != "recharge" {
+            validate_membership_order_quantity_bounds(&package, &command.action, command.quantity)?;
+            if package.price_unit == "seat" {
+                team_term_capture = Some(crate::membership_seat_quote::build_team_term_capture(
+                    &command,
+                    package.price_amount.as_str().parse::<i64>().map_err(|_| {
+                        CommerceServiceError::conflict(
+                            "membership team seat unit price is not minor-unit money",
+                        )
+                    })?,
+                    &package.currency_code,
+                    package.seat_min.unwrap_or(1).max(1),
+                    package.seat_max.unwrap_or(command.quantity).max(1),
+                    package.seat_credit_monthly_amount,
+                    package.seat_credit_policy_version.clone(),
+                ));
+            }
+        }
+        if command.action == "recharge" {
+            validate_membership_quota_recharge_package(&package, &command)?;
+            // Recharge grants quota to the current subscription period and does
+            // not create or extend a membership package duration.
+            package.duration_days = 0;
+        }
+        // 团队/组织套餐的 `price_amount` 是单个席位一个计费周期的单价
+        // （`price_unit='seat'`），订单金额按席位数量倍数计算。价格与金额都
+        // 是最小货币单位的整数字符串，quantity=1 时与原单席位金额完全一致。
+        let order_total = match seat_expansion_quote.as_ref() {
+            Some(quote) => quote.quoted_amount_minor.to_string(),
+            None => membership_order_total(package.price_amount.as_str(), command.quantity)?,
+        };
+        let order_currency_code = seat_expansion_quote
+            .as_ref()
+            .map(|quote| quote.currency_code.clone())
+            .unwrap_or_else(|| package.currency_code.clone());
+        let purchase_intent_key = membership_purchase_intent_key_for_quote(
+            &command,
+            &package.sku_id,
+            // 购买意图的价格维度使用订单总额：同一套餐不同席位数不会复用
+            // 彼此的待支付订单，quantity=1 时总额等于单价，历史行为不变。
+            &order_total,
+            &order_currency_code,
+            package.duration_days,
+            seat_expansion_quote.as_ref(),
+        );
 
         expire_stale_membership_orders(&mut tx, &command, &purchase_intent_key).await?;
         if let Some(outcome) = load_membership_order_in_tx(
@@ -357,6 +613,7 @@ impl PostgresCommerceMembershipOrderStore {
             &command,
             &package,
             &order_total,
+            &order_currency_code,
             &request_fingerprint,
             &purchase_intent_key,
         )
@@ -398,9 +655,28 @@ impl PostgresCommerceMembershipOrderStore {
                 "membership order creation conflicted with another request",
             ));
         }
-        insert_membership_order_item(&mut tx, &command, &package, &order_total, &method_key)
-            .await?;
-        insert_membership_order_amount_breakdown(&mut tx, &command, &package, &order_total).await?;
+        insert_membership_order_item(
+            &mut tx,
+            &command,
+            &package,
+            &order_total,
+            &order_currency_code,
+            &method_key,
+            team_term_capture.as_ref(),
+            seat_expansion_quote.as_ref(),
+        )
+        .await?;
+        insert_membership_order_amount_breakdown(
+            &mut tx,
+            &command,
+            &package,
+            &order_total,
+            &order_currency_code,
+        )
+        .await?;
+        if let Some(quote) = seat_expansion_quote.as_ref() {
+            insert_membership_seat_quote(&mut tx, &command, quote).await?;
+        }
 
         tx.commit()
             .await
@@ -410,6 +686,7 @@ impl PostgresCommerceMembershipOrderStore {
             &command,
             &package,
             &order_total,
+            &order_currency_code,
             &method_key,
             cashier_base_url.as_deref(),
         )
@@ -618,6 +895,31 @@ async fn load_membership_package(
     map_membership_package_row(&row)
 }
 
+async fn load_current_team_subscription_seats(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &CreateMembershipOrderCommand,
+) -> Result<Option<i64>, CommerceServiceError> {
+    let organization_id = normalize_organization_scope(command.organization_id.as_deref());
+    let organization_scope =
+        sdkwork_utils_rust::organization_scope_id(Some(organization_id.as_str()))
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "0".to_owned());
+    let row = sqlx::query(LOAD_CURRENT_TEAM_SUBSCRIPTION_SEATS)
+        .bind(&command.tenant_id)
+        .bind(&organization_id)
+        .bind(&organization_scope)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| {
+            store_error(
+                "failed to load the current team subscription seat count",
+                error,
+            )
+        })?;
+    row.map(|row| required_positive_integer_cell(&row, "seats_purchased"))
+        .transpose()
+}
+
 async fn load_membership_quota_recharge_package(
     tx: &mut Transaction<'_, Postgres>,
     command: &CreateMembershipOrderCommand,
@@ -727,14 +1029,20 @@ fn map_membership_package_row(
         quota_grant_quantity,
         seat_min: row.try_get::<Option<i64>, _>("seat_min").ok().flatten(),
         seat_max: row.try_get::<Option<i64>, _>("seat_max").ok().flatten(),
+        seat_credit_monthly_amount: row
+            .try_get::<Option<i64>, _>("seat_credit_monthly_amount")
+            .ok()
+            .flatten(),
+        seat_credit_policy_version: optional_string_cell(row, "seat_credit_policy_version"),
     })
 }
 
 async fn insert_membership_order(
     tx: &mut Transaction<'_, Postgres>,
     command: &CreateMembershipOrderCommand,
-    package: &MembershipPackageCatalog,
+    _package: &MembershipPackageCatalog,
     order_total: &str,
+    order_currency_code: &str,
     request_fingerprint: &str,
     purchase_intent_key: &str,
 ) -> Result<bool, CommerceServiceError> {
@@ -765,12 +1073,14 @@ async fn insert_membership_order(
         "fulfillment_credit_attempt": 0,
         "refund_status": "none",
         "total_amount": order_total,
-        "currency_code": package.currency_code,
+        "currency_code": order_currency_code,
         "request_no": command.out_trade_no,
         "idempotency_key": command.idempotency_key,
         "request_fingerprint": request_fingerprint,
         "purchase_intent_key": purchase_intent_key,
         "membership_action": command.action,
+        "requested_at": command.requested_at,
+        "requested_at_provenance": "order_request",
         "created_at": command.requested_at,
         "paid_at": null,
         "cancelled_at": null,
@@ -796,10 +1106,23 @@ async fn insert_membership_order_item(
     command: &CreateMembershipOrderCommand,
     package: &MembershipPackageCatalog,
     order_total: &str,
+    order_currency_code: &str,
     payment_method: &str,
+    team_term: Option<&sdkwork_order_service::MembershipTeamTermCapture>,
+    seat_expansion_quote: Option<&sdkwork_order_service::MembershipSeatExpansionQuote>,
 ) -> Result<(), CommerceServiceError> {
-    let snapshot =
-        membership_order_item_snapshot_json(package, command, payment_method, order_total);
+    let snapshot = membership_order_item_snapshot_json(
+        package,
+        command,
+        payment_method,
+        order_total,
+        order_currency_code,
+        team_term,
+        seat_expansion_quote,
+    );
+    let unit_price_amount = seat_expansion_quote
+        .map(|quote| quote.seat_unit_price_minor.to_string())
+        .unwrap_or_else(|| package.price_amount.as_str().to_owned());
     let payload = serde_json::json!({
         "id": command.order_item_id,
         "tenant_id": command.tenant_id,
@@ -810,7 +1133,7 @@ async fn insert_membership_order_item(
         "title": package.package_name,
         "item_title": package.package_name,
         "quantity": command.quantity,
-        "unit_price_amount": package.price_amount.as_str(),
+        "unit_price_amount": unit_price_amount,
         // Amount columns store canonical integer smallest-unit strings; the
         // owner list/detail readers parse them with CommerceMoney::new.
         "discount_amount": "0",
@@ -837,8 +1160,9 @@ async fn insert_membership_order_item(
 async fn insert_membership_order_amount_breakdown(
     tx: &mut Transaction<'_, Postgres>,
     command: &CreateMembershipOrderCommand,
-    package: &MembershipPackageCatalog,
+    _package: &MembershipPackageCatalog,
     order_total: &str,
+    order_currency_code: &str,
 ) -> Result<(), CommerceServiceError> {
     let payload = serde_json::json!({
         "id": format!("{}-amount", command.order_id),
@@ -852,7 +1176,7 @@ async fn insert_membership_order_amount_breakdown(
         // discount_amount with CommerceMoney::new and rejects decimals.
         "discount_amount": "0",
         "payable_amount": order_total,
-        "currency_code": package.currency_code,
+        "currency_code": order_currency_code,
         "created_at": command.requested_at,
         "updated_at": command.requested_at,
     });
@@ -875,6 +1199,9 @@ fn membership_order_item_snapshot_json(
     command: &CreateMembershipOrderCommand,
     payment_method: &str,
     order_total: &str,
+    order_currency_code: &str,
+    team_term: Option<&sdkwork_order_service::MembershipTeamTermCapture>,
+    seat_expansion_quote: Option<&sdkwork_order_service::MembershipSeatExpansionQuote>,
 ) -> String {
     let mut snapshot = serde_json::json!({
         "skuId": package.sku_id,
@@ -887,12 +1214,48 @@ fn membership_order_item_snapshot_json(
         "action": command.action,
         "paymentMethod": payment_method,
         "paymentProduct": command.payment_product,
+        "orderItemId": command.order_item_id,
+        "requestedAt": command.requested_at,
+        "currencyCode": order_currency_code,
     });
     // Recharge settlement consumes only the validated server package grant;
     // the recorded amount is the authoritative order total, never client input.
     if command.action == "recharge" {
         snapshot["grantQuantity"] = serde_json::json!(package.quota_grant_quantity);
         snapshot["rechargeAmount"] = serde_json::json!(order_total);
+    }
+    if let Some(term) = team_term {
+        snapshot["teamTerm"] = serde_json::json!({
+            "orderItemId": term.order_item_id,
+            "requestedAt": term.requested_at,
+            "seatUnitPriceMinor": term.seat_unit_price_minor,
+            "currencyCode": term.currency_code,
+            "seatFloor": term.seat_floor,
+            "seatCeiling": term.seat_ceiling,
+            "seatCreditMonthlyAmount": term.seat_credit_monthly_amount,
+            "seatCreditPolicyVersion": term.seat_credit_policy_version,
+            "pricingSource": term.pricing_source,
+        });
+    }
+    if let Some(quote) = seat_expansion_quote {
+        snapshot["seatExpansion"] = serde_json::json!({
+            "quoteId": quote.quote_id,
+            "subscriptionId": quote.subscription_id,
+            "periodId": quote.period_id,
+            "subscriptionVersion": quote.subscription_version,
+            "termVersion": quote.term_version,
+            "periodStartsAt": quote.period_starts_at,
+            "periodEndsAt": quote.period_ends_at,
+            "requestedAt": quote.requested_at,
+            "validUntil": quote.valid_until,
+            "seatUnitPriceMinor": quote.seat_unit_price_minor,
+            "currencyCode": quote.currency_code,
+            "addedSeats": quote.added_seats,
+            "totalTimeMicros": quote.total_time_micros,
+            "remainingTimeMicros": quote.remaining_time_micros,
+            "formulaVersion": quote.formula_version,
+            "quotedAmountMinor": quote.quoted_amount_minor,
+        });
     }
     snapshot.to_string()
 }
@@ -901,6 +1264,7 @@ fn build_membership_order_outcome(
     command: &CreateMembershipOrderCommand,
     package: &MembershipPackageCatalog,
     order_total: &str,
+    order_currency_code: &str,
     payment_method: &str,
     cashier_base_url: Option<&str>,
 ) -> Result<CreateMembershipOrderOutcome, CommerceServiceError> {
@@ -913,7 +1277,7 @@ fn build_membership_order_outcome(
         &command.order_no,
         &command.out_trade_no,
         order_total,
-        &package.currency_code,
+        order_currency_code,
         &package.package_external_id,
         &package.package_name,
         package.duration_days,
@@ -924,6 +1288,58 @@ fn build_membership_order_outcome(
         &membership_cashier_url(&command.order_id, &command.out_trade_no, cashier_base_url),
         command.quantity,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_membership_seat_quote(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &CreateMembershipOrderCommand,
+    quote: &sdkwork_order_service::MembershipSeatExpansionQuote,
+) -> Result<(), CommerceServiceError> {
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_membership_seat_quote
+            (id, tenant_id, organization_id, owner_user_id, order_id, order_item_id,
+             subscription_id, period_id, subscription_version, term_version,
+             period_starts_at, period_ends_at, requested_at, term_unit_price_minor,
+             currency_code, added_seats, total_time_micros, remaining_time_micros,
+             formula_version, quoted_amount_minor, valid_until, created_at)
+        VALUES
+            ($1, CAST($2 AS TEXT), CAST($3 AS TEXT), CAST($4 AS TEXT), $5, $6,
+             $7, $8, $9, $10,
+             CAST($11 AS TIMESTAMPTZ), CAST($12 AS TIMESTAMPTZ),
+             CAST($13 AS TIMESTAMPTZ), $14,
+             $15, $16, $17, $18,
+             $19, $20, CAST($21 AS TIMESTAMPTZ), CAST($13 AS TIMESTAMPTZ))
+        "#,
+    )
+    .bind(&quote.quote_id)
+    .bind(&command.tenant_id)
+    .bind(normalize_organization_scope(
+        command.organization_id.as_deref(),
+    ))
+    .bind(&command.owner_user_id)
+    .bind(&command.order_id)
+    .bind(&command.order_item_id)
+    .bind(&quote.subscription_id)
+    .bind(&quote.period_id)
+    .bind(quote.subscription_version)
+    .bind(quote.term_version)
+    .bind(&quote.period_starts_at)
+    .bind(&quote.period_ends_at)
+    .bind(&quote.requested_at)
+    .bind(quote.seat_unit_price_minor)
+    .bind(&quote.currency_code)
+    .bind(quote.added_seats)
+    .bind(quote.total_time_micros)
+    .bind(quote.remaining_time_micros)
+    .bind(&quote.formula_version)
+    .bind(quote.quoted_amount_minor)
+    .bind(&quote.valid_until)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to insert membership seat quote", error))?;
+    Ok(())
 }
 
 fn membership_cashier_url(
@@ -1145,6 +1561,67 @@ mod tests {
     }
 
     #[test]
+    fn renew_and_upgrade_quantity_locks_adopt_or_match_the_current_team_seats() {
+        for action in ["renew", "upgrade"] {
+            // Omitted quantity adopts the authoritative membership seat pool,
+            // not the router's historical default of one.
+            assert_eq!(
+                resolve_locked_team_seat_quantity(action, 1, false, Some(7)).unwrap(),
+                7
+            );
+            // Supplying the current count explicitly is an equivalent intent.
+            assert_eq!(
+                resolve_locked_team_seat_quantity(action, 7, true, Some(7)).unwrap(),
+                7
+            );
+
+            for requested in [1, 6, 8] {
+                let error = resolve_locked_team_seat_quantity(action, requested, true, Some(7))
+                    .expect_err("a different explicit seat quantity must be rejected");
+                assert_eq!(
+                    error.kind(),
+                    &sdkwork_contract_service::CommerceServiceErrorKind::Validation
+                );
+                assert!(error.message().contains("keep the current team seat count"));
+                assert!(error.message().contains(action));
+            }
+        }
+    }
+
+    #[test]
+    fn renew_and_upgrade_quantity_locks_require_a_current_team_subscription() {
+        for action in ["renew", "upgrade"] {
+            let error = resolve_locked_team_seat_quantity(action, 1, false, None)
+                .expect_err("without a current seat pool there is no authoritative count");
+            assert_eq!(
+                error.kind(),
+                &sdkwork_contract_service::CommerceServiceErrorKind::Validation
+            );
+            assert!(error.message().contains("active team subscription"));
+            assert!(resolve_locked_team_seat_quantity(action, 0, true, Some(0)).is_err());
+        }
+    }
+
+    #[test]
+    fn renew_and_upgrade_seat_lookup_reads_the_membership_owned_current_seat_pool() {
+        let sql = LOAD_CURRENT_TEAM_SUBSCRIPTION_SEATS;
+        assert!(sql.contains("FROM membership_subscription ms"));
+        assert!(sql.contains("ms.seats_purchased"));
+        assert!(sql.contains("ms.subject_type = 'organization'"));
+        assert!(sql.contains("ms.organization_binding_status = 'bound'"));
+        assert!(
+            sql.contains(
+                "ms.status IN ('pending_activation', 'active', 'grace_period', 'expired')"
+            )
+        );
+        assert!(sql.contains("LEFT JOIN membership_plan l"));
+        assert!(sql.contains("COALESCE(l.audience, 'personal') = 'team'"));
+        // Only the current seat count is read; no mutable catalog price is
+        // turned into a proration basis here.
+        assert!(!sql.contains("price_amount"));
+    }
+
+    #[test]
     fn postgres_membership_snapshot_records_the_seat_quantity() {
         let command = CreateMembershipOrderCommand::new(
             "tenant-1",
@@ -1180,20 +1657,28 @@ mod tests {
             quota_grant_quantity: None,
             seat_min: None,
             seat_max: None,
+            seat_credit_monthly_amount: None,
+            seat_credit_policy_version: None,
         };
 
-        let snapshot =
-            membership_order_item_snapshot_json(&package, &command, "wechat_pay", "29700");
+        let snapshot = membership_order_item_snapshot_json(
+            &package,
+            &command,
+            "wechat_pay",
+            "29700",
+            "CNY",
+            None,
+            None,
+        );
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         assert_eq!(value["quantity"], 3);
         assert_eq!(value["packageId"], "team-package-1");
     }
 
-    /// Seat expansion bills the added seats at the package's full seat price for
-    /// the current term: no period extension and no proration. The order total is
-    /// therefore `seat unit price × added seats`, exactly like a first purchase.
+    /// A non-prorated order total still uses one frozen unit price × quantity.
+    /// An `add_seats` total is supplied by the immutable remaining-term quote.
     #[test]
-    fn postgres_seat_expansion_charges_the_full_seat_price_for_added_seats() {
+    fn postgres_membership_order_total_is_unit_price_times_quantity() {
         assert_eq!(membership_order_total("6800", 5).unwrap(), "34000");
         assert_eq!(membership_order_total("6800", 1).unwrap(), "6800");
 
@@ -1231,16 +1716,84 @@ mod tests {
             quota_grant_quantity: None,
             seat_min: None,
             seat_max: None,
+            seat_credit_monthly_amount: None,
+            seat_credit_policy_version: None,
         };
 
-        let snapshot =
-            membership_order_item_snapshot_json(&package, &command, "wechat_pay", "34000");
+        let snapshot = membership_order_item_snapshot_json(
+            &package,
+            &command,
+            "wechat_pay",
+            "34000",
+            "CNY",
+            None,
+            None,
+        );
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         // The settlement snapshot carries the action and the added seat count so
         // membership fulfillment can branch on `add_seats` before the
         // new-subscription path.
         assert_eq!(value["action"], "add_seats");
         assert_eq!(value["quantity"], 5);
+    }
+
+    #[test]
+    fn membership_order_snapshot_carries_request_time_and_frozen_term_policy() {
+        let command = CreateMembershipOrderCommand::new(
+            "tenant-1",
+            Some("org-1"),
+            "user-1",
+            "team-package-1",
+            "renew",
+            "wechat_pay",
+            "wechat_native",
+            "order-1",
+            "item-1",
+            "MB1",
+            "MEMBERSHIP1",
+            "2026-07-26T00:00:00.123456Z",
+            "2026-07-26T00:30:00Z",
+            "idem-1",
+            None,
+            None,
+            None,
+            None,
+            3,
+        )
+        .expect("membership command");
+        let package = MembershipPackageCatalog {
+            package_external_id: "team-package-1".to_owned(),
+            package_name: "Team Seats".to_owned(),
+            price_amount: CommerceMoney::new("9900").expect("unit price"),
+            currency_code: "CNY".to_owned(),
+            duration_days: 30,
+            sku_id: "sku-team-1".to_owned(),
+            product_name: "Team Seats".to_owned(),
+            price_unit: "seat".to_owned(),
+            quota_grant_quantity: None,
+            seat_min: Some(3),
+            seat_max: Some(200),
+            seat_credit_monthly_amount: None,
+            seat_credit_policy_version: None,
+        };
+        let capture = crate::membership_seat_quote::build_team_term_capture(
+            &command, 9900, "CNY", 3, 200, None, None,
+        );
+        let snapshot = membership_order_item_snapshot_json(
+            &package,
+            &command,
+            "wechat_pay",
+            "29700",
+            "CNY",
+            Some(&capture),
+            None,
+        );
+        let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
+        assert_eq!(value["orderItemId"], "item-1");
+        assert_eq!(value["requestedAt"], "2026-07-26T00:00:00.123456Z");
+        assert_eq!(value["teamTerm"]["seatUnitPriceMinor"], 9900);
+        assert_eq!(value["teamTerm"]["seatFloor"], 3);
+        assert_eq!(value["teamTerm"]["pricingSource"], "order_catalog_capture");
     }
 
     fn recharge_command() -> CreateMembershipOrderCommand {
@@ -1281,6 +1834,8 @@ mod tests {
             quota_grant_quantity: Some(500),
             seat_min: None,
             seat_max: None,
+            seat_credit_monthly_amount: None,
+            seat_credit_policy_version: None,
         }
     }
 
@@ -1315,8 +1870,15 @@ mod tests {
         let total = membership_order_total(package.price_amount.as_str(), command.quantity)
             .expect("catalog-priced purchase total");
         assert_eq!(total, "9900");
-        let snapshot =
-            membership_order_item_snapshot_json(&package, &command, "wechat_pay", &total);
+        let snapshot = membership_order_item_snapshot_json(
+            &package,
+            &command,
+            "wechat_pay",
+            &total,
+            "CNY",
+            None,
+            None,
+        );
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         assert_eq!(value["packageId"], "201");
         assert_eq!(value["action"], "purchase");
@@ -1333,8 +1895,15 @@ mod tests {
             .expect("recharge total");
         assert_eq!(total, "9900");
 
-        let snapshot =
-            membership_order_item_snapshot_json(&package, &command, "wechat_pay", &total);
+        let snapshot = membership_order_item_snapshot_json(
+            &package,
+            &command,
+            "wechat_pay",
+            &total,
+            "CNY",
+            None,
+            None,
+        );
         let value: serde_json::Value = serde_json::from_str(&snapshot).expect("snapshot json");
         assert_eq!(value["grantQuantity"], 500);
         assert_eq!(value["rechargeAmount"], "9900");

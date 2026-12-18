@@ -65,6 +65,36 @@
       "reason": "Membership recharge resolves the plan benefit quantity that the order snapshot must match."
     },
     {
+      "table": "membership_subscription",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Team membership renew and upgrade lock the order to the membership-owned current seats_purchased: an omitted quantity adopts that count and a different explicit quantity is rejected, so only add_seats can change the licensed seat pool."
+    },
+    {
+      "table": "membership_plan",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Team renew and upgrade seat locks resolve the buyer organization's current team subscription using the plan audience, mirroring membership's own current-subscription selection."
+    },
+    {
+      "table": "membership_period",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Seat shrink enumerates the current active period and every contiguous future prepaid period (id/starts_at/ends_at/status/source order) before any irreversible shrink, freezing the coverage windows in the multi-period refund quote."
+    },
+    {
+      "table": "membership_purchase_fulfillment",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Seat shrink enumerates the paid purchase, renewal and add_seats fulfillment rows (action/seats/paid amount/currency/period/order) to allocate actual captured paid amounts per paid order before membership commit."
+    },
+    {
+      "table": "membership_team_term",
+      "owner": "sdkwork-membership",
+      "access": "read",
+      "reason": "Seat shrink requires an immutable team term snapshot for every paid coverage period (source order/line, term version, currency) so a missing or ambiguous frozen price basis fails closed before membership commit."
+    },
+    {
       "table": "commerce_inventory_stock",
       "owner": "sdkwork-inventory",
       "access": "read",

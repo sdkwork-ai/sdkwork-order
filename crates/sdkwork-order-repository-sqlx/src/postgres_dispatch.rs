@@ -308,7 +308,7 @@ impl PostgresDispatchRepository {
             AND ($6::text IS NULL OR t.order_id = $6)
         "#;
         let list_sql = format!(
-            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.updated_at DESC, t.id DESC LIMIT $7 OFFSET $8"
+            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $7 OFFSET $8"
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
             .bind(tenant_id)
@@ -368,7 +368,7 @@ impl PostgresDispatchRepository {
             AND ($6::text IS NULL OR t.order_id = $6)
         "#;
         let list_sql = format!(
-            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.updated_at DESC, t.id DESC LIMIT $7 OFFSET $8"
+            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $7 OFFSET $8"
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
             .bind(tenant_id)
@@ -452,7 +452,7 @@ impl PostgresDispatchRepository {
         Ok(stats)
     }
 
-    /// Timeline, oldest first.
+    /// Timeline, newest first.
     pub async fn list_events(
         &self,
         tenant_id: &str,
@@ -466,7 +466,7 @@ impl PostgresDispatchRepository {
                    TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
             FROM commerce_dispatch_event
             WHERE tenant_id = $1 AND task_id = $2
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3
             "#,
         )
@@ -889,7 +889,16 @@ async fn pick_candidate_worker(
     required_types: &[String],
     capacity: i32,
 ) -> Result<Option<(String, String, String)>, CommerceServiceError> {
-    let rows = sqlx::query(
+    // `restrict_org` is an optional merchant-organization filter from the
+    // dispatch policy, not the caller's login scope. When configured it is an
+    // exact predicate; otherwise the statement carries no organization
+    // predicate at all (it never uses a NULL branch to make scope optional).
+    let organization_clause = if restrict_org.is_some() {
+        "AND organization_id = $5"
+    } else {
+        ""
+    };
+    let sql = format!(
         r#"
         SELECT id, user_id, organization_id, rating, completed_count
         FROM commerce_dispatch_worker
@@ -897,19 +906,23 @@ async fn pick_candidate_worker(
           AND $2 = ANY(service_types)
           AND user_id <> $3
           AND credit_score >= $4
-          AND ($5::text IS NULL OR organization_id = $5)
+          {organization_clause}
         ORDER BY rating DESC, completed_count DESC, credit_score DESC, id ASC
         LIMIT 20
-        "#,
-    )
-    .bind(tenant_id)
-    .bind(service_type)
-    .bind(requester_user_id)
-    .bind(min_credit_score)
-    .bind(restrict_org)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(|e| map_sqlx_store_error("pick dispatch candidate", e))?;
+        "#
+    );
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(tenant_id)
+        .bind(service_type)
+        .bind(requester_user_id)
+        .bind(min_credit_score);
+    if let Some(restrict_org) = restrict_org {
+        query = query.bind(restrict_org);
+    }
+    let rows = query
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|e| map_sqlx_store_error("pick dispatch candidate", e))?;
     for row in &rows {
         let worker_id = string_cell(row, "id");
         if !worker_credentials_satisfied(connection, tenant_id, &worker_id, required_types).await? {
@@ -998,13 +1011,20 @@ async fn pick_scored_candidate(
     let has_geo = center.is_some() && radius_m.unwrap_or(0.0) > 0.0;
     let geo_clause = if has_geo {
         "AND last_lat IS NOT NULL AND last_lng IS NOT NULL \
-         AND last_lat BETWEEN $7 - $9 AND $7 + $9 \
-         AND last_lng BETWEEN $8 - $10 AND $8 + $10"
+         AND last_lat BETWEEN $6 - $8 AND $6 + $8 \
+         AND last_lng BETWEEN $7 - $9 AND $7 + $9"
     } else {
         ""
     };
     let region_clause = if region.is_some() {
-        "AND $11::text = ANY(service_area_codes)"
+        "AND $10::text = ANY(service_area_codes)"
+    } else {
+        ""
+    };
+    // Optional merchant-organization filter from the dispatch policy: bound
+    // exactly when configured, absent from the statement otherwise.
+    let organization_clause = if restrict_org.is_some() {
+        "AND organization_id = $12"
     } else {
         ""
     };
@@ -1015,14 +1035,14 @@ async fn pick_scored_candidate(
                CAST(last_lat AS TEXT) AS last_lat, CAST(last_lng AS TEXT) AS last_lng
         FROM commerce_dispatch_worker
         WHERE tenant_id = $1 AND status = 'active' AND online_status = 'online'
-          AND last_heartbeat_at IS NOT NULL AND last_heartbeat_at > CAST($12 AS TIMESTAMPTZ)
+          AND last_heartbeat_at IS NOT NULL AND last_heartbeat_at > CAST($11 AS TIMESTAMPTZ)
           AND $2 = ANY(service_types)
           AND user_id <> $3
           AND credit_score >= $4
-          AND ($5::text IS NULL OR organization_id = $5)
-          AND NOT (id = ANY($6::text[]))
+          AND NOT (id = ANY($5::text[]))
           {geo_clause}
           {region_clause}
+          {organization_clause}
         ORDER BY rating DESC, completed_count DESC, id ASC
         LIMIT 50
         "#
@@ -1032,7 +1052,6 @@ async fn pick_scored_candidate(
         .bind(service_type)
         .bind(requester_user_id)
         .bind(min_credit_score)
-        .bind(restrict_org)
         .bind(exclude_worker_ids);
     if has_geo {
         let (lat, lng) = center.unwrap_or_default();
@@ -1045,6 +1064,9 @@ async fn pick_scored_candidate(
             .bind(0.0_f64);
     }
     query = query.bind(region).bind(&heartbeat_floor);
+    if let Some(restrict_org) = restrict_org {
+        query = query.bind(restrict_org);
+    }
     let rows = query
         .fetch_all(&mut *connection)
         .await
@@ -2030,7 +2052,7 @@ impl PostgresDispatchRepository {
             WHERE o.tenant_id = $1 AND w.user_id = $2 AND o.status = 'offered'
               AND t.status = 'offering'
               AND (o.expires_at IS NULL OR o.expires_at > CAST($3 AS TIMESTAMPTZ))
-            ORDER BY o.created_at ASC, o.id ASC
+            ORDER BY o.created_at DESC, o.id DESC
             LIMIT 50
             "#,
         )
@@ -4505,7 +4527,7 @@ impl PostgresDispatchRepository {
               AND ($4::text IS NULL OR t.service_type = $4)
               AND ($5::text IS NULL OR t.profile = $5)
               {geo_filter}
-            ORDER BY {order_expr} t.created_at ASC, t.id ASC
+            ORDER BY {order_expr} t.created_at DESC, t.id DESC
             LIMIT $6 OFFSET {offset_param}
             "#,
             order_expr = if has_geo {
@@ -4877,7 +4899,7 @@ impl PostgresDispatchRepository {
                    TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
             FROM commerce_dispatch_worker
             WHERE tenant_id = $1 AND ($2::text IS NULL OR status = $2)
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3 OFFSET $4
             "#,
         )
@@ -5065,7 +5087,7 @@ impl PostgresDispatchRepository {
         Ok(rows.iter().map(map_credential_view).collect())
     }
 
-    /// Backend review queue (pending credentials, oldest first).
+    /// Backend review queue (pending credentials, newest first).
     pub async fn list_credentials_review(
         &self,
         tenant_id: &str,
@@ -5362,7 +5384,7 @@ impl PostgresDispatchRepository {
             AND ($5::text IS NULL OR t.order_id = $5)
         "#;
         let list_sql = format!(
-            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.updated_at DESC, t.id DESC LIMIT $6 OFFSET $7"
+            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $6 OFFSET $7"
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
             .bind(tenant_id)
@@ -6886,6 +6908,22 @@ pub struct DispatchTickSummary {
     pub tasks_created_from_missing: i64,
 }
 
+/// The dispatch scheduler is an operator-configured system pass, not a login
+/// request. `tenant_filter` restricts the pass to one tenant when configured;
+/// otherwise the statement is built without a tenant predicate at all, so an
+/// absent scope can never be inferred from a NULL parameter.
+fn scheduler_tenant_clause(
+    column: &str,
+    placeholder: &str,
+    tenant_filter: Option<&str>,
+) -> String {
+    if tenant_filter.is_some() {
+        format!("AND {column} = {placeholder}")
+    } else {
+        String::new()
+    }
+}
+
 impl PostgresDispatchRepository {
     /// One scheduler pass over every dispatch timers' wheel. Each item is
     /// isolated: a poisoned row is logged by the caller loop and never blocks
@@ -6917,24 +6955,28 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
         let now = now_ts();
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("o.tenant_id", "$2", tenant_filter);
+        let sql = format!(
             r#"
             SELECT o.id, o.tenant_id, o.organization_id, o.owner_user_id, o.subject
             FROM commerce_order o
             WHERE o.subject IN ('local_service', 'professional_service')
-              AND ($1::text IS NULL OR o.tenant_id = $1)
+              {tenant_clause}
               AND (LOWER(COALESCE(o.payment_status, '')) IN ('success', 'succeeded', 'paid') OR o.status = 'paid')
               AND o.dispatch_status IS NULL
               AND NOT EXISTS (SELECT 1 FROM commerce_dispatch_task t WHERE t.tenant_id = o.tenant_id AND t.order_id = o.id)
             ORDER BY o.updated_at ASC, o.id ASC
-            LIMIT $2
-            "#,
-        )
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list paid orders missing dispatch tasks", e))?;
+            LIMIT $1
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list paid orders missing dispatch tasks", e))?;
         let mut created = 0_i64;
         for row in &rows {
             let subject = string_cell(row, "subject");
@@ -6974,22 +7016,27 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
         let now = now_ts();
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT id, tenant_id FROM commerce_dispatch_task
             WHERE status = 'offering' AND offer_expires_at IS NOT NULL
               AND offer_expires_at <= CAST($1 AS TIMESTAMPTZ)
-              AND ($2::text IS NULL OR tenant_id = $2)
+              {tenant_clause}
             ORDER BY offer_expires_at ASC, id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(&now)
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list due dispatch offers", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list due dispatch offers", e))?;
         let mut processed = 0_i64;
         for row in &rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7319,18 +7366,22 @@ impl PostgresDispatchRepository {
         tenant_filter: Option<&str>,
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("tenant_id", "$2", tenant_filter);
+        let sql = format!(
             r#"
             SELECT id, tenant_id FROM commerce_dispatch_task
-            WHERE status = 'reassigning' AND ($1::text IS NULL OR tenant_id = $1)
-            ORDER BY updated_at ASC, id ASC LIMIT $2
-            "#,
-        )
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list reassigning dispatch tasks", e))?;
+            WHERE status = 'reassigning' {tenant_clause}
+            ORDER BY updated_at ASC, id ASC LIMIT $1
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list reassigning dispatch tasks", e))?;
         let mut published = 0_i64;
         for row in &rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7490,26 +7541,31 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
         let now = now_ts();
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT id, tenant_id FROM commerce_dispatch_task
             WHERE status = 'pending'
-              AND ($1::text IS NULL OR tenant_id = $1)
+              {tenant_clause}
               AND COALESCE((policy_snapshot_json::jsonb ->> 'templateMissing')::boolean, false) = false
               AND COALESCE((policy_snapshot_json::jsonb ->> 'snapshotInvalid')::boolean, false) = false
               AND COALESCE((policy_snapshot_json::jsonb ->> 'claimConflict')::boolean, false) = false
-              AND (scheduled_at IS NULL OR scheduled_at <= CAST($2 AS TIMESTAMPTZ)
+              AND (scheduled_at IS NULL OR scheduled_at <= CAST($1 AS TIMESTAMPTZ)
                    + (COALESCE((policy_snapshot_json::jsonb ->> 'publishLeadSeconds')::int, 0) * INTERVAL '1 second'))
             ORDER BY COALESCE(scheduled_at, created_at) ASC, id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(tenant_filter)
-        .bind(&now)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list pending dispatch tasks", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list pending dispatch tasks", e))?;
         let mut published = 0_i64;
         for row in &rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7771,7 +7827,8 @@ impl PostgresDispatchRepository {
     ) -> Result<(i64, i64), CommerceServiceError> {
         let now = now_ts();
         // Due soon: inside the policy warning window but not yet overdue.
-        let due_soon_rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("s.tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT s.id AS stage_id, s.task_id, s.tenant_id
             FROM commerce_dispatch_task_stage s
@@ -7781,17 +7838,21 @@ impl PostgresDispatchRepository {
               AND s.due_at > CAST($1 AS TIMESTAMPTZ)
               AND s.due_at <= CAST($1 AS TIMESTAMPTZ)
                   + (COALESCE((t.policy_snapshot_json::jsonb ->> 'stageOverdueWarnHours')::int, 48) * INTERVAL '1 hour')
-              AND ($2::text IS NULL OR s.tenant_id = $2)
+              {tenant_clause}
             ORDER BY s.due_at ASC, s.id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(&now)
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list due-soon stages", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let due_soon_rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list due-soon stages", e))?;
         let mut due_soon = 0_i64;
         for row in &due_soon_rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7810,23 +7871,28 @@ impl PostgresDispatchRepository {
                 due_soon += 1;
             }
         }
-        let overdue_rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("s.tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT s.id AS stage_id, s.task_id, s.tenant_id
             FROM commerce_dispatch_task_stage s
             WHERE s.status IN ('active', 'blocked', 'submitted')
               AND s.due_at IS NOT NULL AND s.due_at <= CAST($1 AS TIMESTAMPTZ)
-              AND ($2::text IS NULL OR s.tenant_id = $2)
+              {tenant_clause}
             ORDER BY s.due_at ASC, s.id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(&now)
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list overdue stages", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let overdue_rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list overdue stages", e))?;
         let mut overdue = 0_i64;
         for row in &overdue_rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7888,7 +7954,8 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
         let now = now_ts();
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("s.tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT s.id AS stage_id, s.task_id, s.tenant_id
             FROM commerce_dispatch_task_stage s
@@ -7901,17 +7968,21 @@ impl PostgresDispatchRepository {
             WHERE s.status = 'submitted' AND i.auto_confirm_days IS NOT NULL
               AND s.submitted_at IS NOT NULL
               AND s.submitted_at + (i.auto_confirm_days * INTERVAL '1 day') <= CAST($1 AS TIMESTAMPTZ)
-              AND ($2::text IS NULL OR s.tenant_id = $2)
+              {tenant_clause}
             ORDER BY s.submitted_at ASC, s.id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(&now)
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list auto-confirmable stages", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list auto-confirmable stages", e))?;
         let mut confirmed = 0_i64;
         for row in &rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -7947,23 +8018,28 @@ impl PostgresDispatchRepository {
         batch: i64,
     ) -> Result<i64, CommerceServiceError> {
         let now = now_ts();
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("tenant_id", "$3", tenant_filter);
+        let sql = format!(
             r#"
             SELECT id, tenant_id FROM commerce_dispatch_task
             WHERE profile = 'instant' AND status = 'delivered'
               AND delivered_at IS NOT NULL
               AND delivered_at <= CAST($1 AS TIMESTAMPTZ) - INTERVAL '24 hours'
-              AND ($2::text IS NULL OR tenant_id = $2)
+              {tenant_clause}
             ORDER BY delivered_at ASC, id ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(&now)
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list auto-completable tasks", e))?;
+            LIMIT $2
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&now)
+            .bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list auto-completable tasks", e))?;
         let mut completed = 0_i64;
         for row in &rows {
             let tenant_id = string_cell(row, "tenant_id");
@@ -8155,7 +8231,8 @@ impl PostgresDispatchRepository {
         tenant_filter: Option<&str>,
         batch: i64,
     ) -> Result<Vec<EarningSettlementRow>, CommerceServiceError> {
-        let rows = sqlx::query(
+        let tenant_clause = scheduler_tenant_clause("e.tenant_id", "$2", tenant_filter);
+        let sql = format!(
             r#"
             SELECT e.id AS earning_id, e.tenant_id, w.user_id AS worker_user_id,
                    w.organization_id AS worker_organization_id,
@@ -8164,16 +8241,19 @@ impl PostgresDispatchRepository {
             FROM commerce_dispatch_earning e
             JOIN commerce_dispatch_worker w ON w.id = e.worker_id AND w.tenant_id = e.tenant_id
             WHERE e.status = 'available'
-              AND ($1::text IS NULL OR e.tenant_id = $1)
+              {tenant_clause}
             ORDER BY e.available_at ASC NULLS FIRST, e.id ASC
-            LIMIT $2
-            "#,
-        )
-        .bind(tenant_filter)
-        .bind(batch.clamp(1, 500))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| map_sqlx_store_error("list settleable dispatch earnings", e))?;
+            LIMIT $1
+            "#
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(batch.clamp(1, 500));
+        if let Some(tenant_filter) = tenant_filter {
+            query = query.bind(tenant_filter);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list settleable dispatch earnings", e))?;
         Ok(rows
             .iter()
             .map(|row| EarningSettlementRow {
@@ -8231,7 +8311,7 @@ const CREDENTIAL_SELECT_BY_WORKER: &str = concat!(
     "reject_reason, ",
     "TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, ",
     "TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at ",
-    "FROM commerce_dispatch_worker_credential WHERE tenant_id = $1 AND worker_id = $2 ORDER BY created_at ASC, id ASC"
+    "FROM commerce_dispatch_worker_credential WHERE tenant_id = $1 AND worker_id = $2 ORDER BY created_at DESC, id DESC"
 );
 
 const CREDENTIAL_SELECT_REVIEW: &str = concat!(
@@ -8243,7 +8323,7 @@ const CREDENTIAL_SELECT_REVIEW: &str = concat!(
     "reject_reason, ",
     "TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, ",
     "TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at ",
-    "FROM commerce_dispatch_worker_credential WHERE tenant_id = $1 AND status = 'pending' ORDER BY created_at ASC, id ASC LIMIT $2 OFFSET $3"
+    "FROM commerce_dispatch_worker_credential WHERE tenant_id = $1 AND status = 'pending' ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3"
 );
 
 const POLICY_SELECT: &str = r#"
@@ -8272,7 +8352,7 @@ SELECT id, task_id, stage_id, material_code, name, required, source, status,
        TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
 FROM commerce_dispatch_material
 WHERE tenant_id = $1 AND task_id = $2
-ORDER BY created_at ASC, id ASC
+ORDER BY created_at DESC, id DESC
 "#;
 
 const EARNING_SELECT_BY_ID: &str = concat!(

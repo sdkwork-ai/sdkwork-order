@@ -2029,3 +2029,430 @@ async fn postgres_dispatch_claim_handoff_creates_order_then_record_task() {
     assert_eq!(task.status, "completed");
     assert_eq!(task.amount, "800.00");
 }
+
+/// API_SPEC §10.4.2 (`specs/organization-global-fallback.json`, base-data):
+/// dispatch policy and stage-template configuration resolve the organization
+/// tier first and consult the declared tenant-global configuration tier only
+/// when the organization has no applicable row. The task itself stays owned by
+/// the organization that created it.
+#[tokio::test]
+async fn postgres_dispatch_configuration_fallback_is_org_first_and_scoped() {
+    const POLICY_BIZ: &str = "dispatch_fallback_policy_biz";
+    const TEMPLATE_BIZ: &str = "dispatch_fallback_template_biz";
+    const ORG_OWN: &str = "dispatch-fallback-org-own";
+    const ORG_FALLBACK: &str = "dispatch-fallback-org-fallback";
+    const OWNER: &str = "dispatch-fallback-owner";
+
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+
+    // Organization-owned policy (maxRounds 3 / radius 300) overrides the
+    // tenant-global configuration row (maxRounds 9 / radius 900).
+    repo.upsert_policy(
+        TENANT,
+        &DispatchPolicyUpsertCommand {
+            organization_id: Some("0".to_owned()),
+            service_type: POLICY_BIZ.to_owned(),
+            profile: "instant".to_owned(),
+            max_rounds: Some(9),
+            radius_meters: Some(900),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("upsert tenant-global dispatch policy");
+    repo.upsert_policy(
+        TENANT,
+        &DispatchPolicyUpsertCommand {
+            organization_id: Some(ORG_OWN.to_owned()),
+            service_type: POLICY_BIZ.to_owned(),
+            profile: "instant".to_owned(),
+            max_rounds: Some(3),
+            radius_meters: Some(300),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("upsert organization dispatch policy");
+
+    let instant_snapshot = |service_type: &str| {
+        format!(
+            r#"{{"fulfillment_type":"local_service","serviceType":"{service_type}","pickupAddress":"Shanghai fallback pickup","pickupLat":31.235,"pickupLng":121.475}}"#
+        )
+    };
+
+    async fn create_instant_task(
+        pool: &sqlx::PgPool,
+        repo: &PostgresDispatchRepository,
+        order_id: &str,
+        organization_id: &str,
+        snapshot: &str,
+    ) -> String {
+        seed_paid_order(pool, order_id, OWNER, "local_service", "1000", snapshot).await;
+        sqlx::query(
+            "UPDATE commerce_order SET organization_id = $3 WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(TENANT)
+        .bind(order_id)
+        .bind(organization_id)
+        .execute(pool)
+        .await
+        .expect("assign order to organization");
+        sqlx::query("DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2")
+            .bind(TENANT)
+            .bind(order_id)
+            .execute(pool)
+            .await
+            .expect("clear prior fallback task");
+        repo.create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some(organization_id.to_owned()),
+            order_id: order_id.to_owned(),
+            owner_user_id: OWNER.to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: format!("test-req-fallback-{order_id}"),
+            idempotency_key: format!("dispatch:create:{order_id}"),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create dispatch task for organization")
+        .task_id
+    }
+
+    let own_task = create_instant_task(
+        &pool,
+        &repo,
+        "dispatch-order-fallback-config-own",
+        ORG_OWN,
+        &instant_snapshot(POLICY_BIZ),
+    )
+    .await;
+    let fallback_task = create_instant_task(
+        &pool,
+        &repo,
+        "dispatch-order-fallback-config-tenant-global",
+        ORG_FALLBACK,
+        &instant_snapshot(POLICY_BIZ),
+    )
+    .await;
+
+    let read_snapshot = |task_id: String| {
+        let pool = pool.clone();
+        async move {
+            let text: String = sqlx::query_scalar(
+                "SELECT policy_snapshot_json FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2",
+            )
+            .bind(TENANT)
+            .bind(&task_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read policy snapshot");
+            serde_json::from_str::<serde_json::Value>(&text).expect("policy snapshot json")
+        }
+    };
+    let own_snapshot = read_snapshot(own_task).await;
+    assert_eq!(
+        own_snapshot["maxRounds"].as_i64(),
+        Some(3),
+        "organization-owned policy tier must win"
+    );
+    assert_eq!(
+        own_snapshot["radiusMeters"].as_i64(),
+        Some(300),
+        "organization-owned policy tier must win"
+    );
+    let fallback_snapshot = read_snapshot(fallback_task).await;
+    assert_eq!(
+        fallback_snapshot["maxRounds"].as_i64(),
+        Some(9),
+        "an organization without its own row uses the declared base-data tier"
+    );
+    assert_eq!(
+        fallback_snapshot["radiusMeters"].as_i64(),
+        Some(900),
+        "an organization without its own row uses the declared base-data tier"
+    );
+
+    // Stage templates are reference configuration as well: an organization
+    // template replaces the tenant-global one; a missing organization
+    // template resolves the declared tenant-global tier.
+    let template_item = |code: &str, seq: i32, weight: i32| DispatchStageTemplateItemCommand {
+        stage_code: code.to_owned(),
+        name: code.to_owned(),
+        seq,
+        description: None,
+        default_duration_days: 1,
+        duration_is_business_days: false,
+        deliverable_required: true,
+        client_confirm_required: true,
+        auto_confirm_days: None,
+        earning_weight_bp: weight,
+        required_material_codes: vec![],
+    };
+    let own_template = repo
+        .create_stage_template(
+            TENANT,
+            Some(ORG_OWN),
+            "test-operator",
+            &DispatchStageTemplateCreateCommand {
+                service_type: TEMPLATE_BIZ.to_owned(),
+                items: vec![template_item("own_stage", 1, 10_000)],
+            },
+        )
+        .await
+        .expect("create organization stage template");
+    repo.activate_stage_template(TENANT, &own_template.id)
+        .await
+        .expect("activate organization stage template");
+    let global_template = repo
+        .create_stage_template(
+            TENANT,
+            Some("0"),
+            "test-operator",
+            &DispatchStageTemplateCreateCommand {
+                service_type: TEMPLATE_BIZ.to_owned(),
+                items: vec![
+                    template_item("global_a", 1, 5_000),
+                    template_item("global_b", 2, 5_000),
+                ],
+            },
+        )
+        .await
+        .expect("create tenant-global stage template");
+    repo.activate_stage_template(TENANT, &global_template.id)
+        .await
+        .expect("activate tenant-global stage template");
+
+    let professional_snapshot = format!(
+        r#"{{"fulfillment_type":"professional_service","serviceType":"{TEMPLATE_BIZ}","serviceRegionCode":"310000"}}"#
+    );
+    let create_professional_task = |order_id: &str, organization_id: &str| {
+        let pool = pool.clone();
+        let repo = &repo;
+        let snapshot = professional_snapshot.clone();
+        let order_id = order_id.to_owned();
+        let organization_id = organization_id.to_owned();
+        async move {
+            seed_paid_order(
+                &pool,
+                &order_id,
+                OWNER,
+                "professional_service",
+                "1000",
+                &snapshot,
+            )
+            .await;
+            sqlx::query(
+                "UPDATE commerce_order SET organization_id = $3 WHERE tenant_id = $1 AND id = $2",
+            )
+            .bind(TENANT)
+            .bind(&order_id)
+            .bind(&organization_id)
+            .execute(&pool)
+            .await
+            .expect("assign professional order to organization");
+            sqlx::query(
+                "DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2",
+            )
+            .bind(TENANT)
+            .bind(&order_id)
+            .execute(&pool)
+            .await
+            .expect("clear prior professional fallback task");
+            repo.create_task_for_paid_order(&DispatchCreateContext {
+                tenant_id: TENANT.to_owned(),
+                organization_id: Some(organization_id),
+                order_id: order_id.clone(),
+                owner_user_id: OWNER.to_owned(),
+                paid_at: sdkwork_order_service::canonical_now_timestamp(),
+                request_no: "test-req-fallback-template".to_owned(),
+                idempotency_key: format!("dispatch:create:{order_id}"),
+                profile: DispatchProfile::Professional,
+            })
+            .await
+            .expect("create professional dispatch task")
+            .task_id
+        }
+    };
+    let own_stage_task =
+        create_professional_task("dispatch-order-fallback-template-own", ORG_OWN).await;
+    let fallback_stage_task =
+        create_professional_task("dispatch-order-fallback-template-global", ORG_FALLBACK).await;
+    let count_stages = |task_id: String| {
+        let pool = pool.clone();
+        async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM commerce_dispatch_task_stage WHERE tenant_id = $1 AND task_id = $2",
+            )
+            .bind(TENANT)
+            .bind(&task_id)
+            .fetch_one(&pool)
+            .await
+            .expect("count task stages");
+            count
+        }
+    };
+    assert_eq!(
+        count_stages(own_stage_task).await,
+        1,
+        "organization-owned template must win"
+    );
+    assert_eq!(
+        count_stages(fallback_stage_task).await,
+        2,
+        "an organization without its own template uses the declared base-data tier"
+    );
+}
+
+/// The scheduler's optional tenant filter is a system-pass selector, never a
+/// login scope: an explicit tenant is bound exactly and a pass with no filter
+/// simply omits the predicate. Exercise the explicit-filter SQL path.
+#[tokio::test]
+async fn postgres_dispatch_scheduler_tick_binds_explicit_tenant_filter() {
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool);
+    let absent_tenant = "dispatch-no-such-tenant";
+    repo.run_tick(Some(absent_tenant), 50)
+        .await
+        .expect("scheduler tick must bind an explicit tenant filter");
+    let earnings = repo
+        .list_settleable_earnings(Some(absent_tenant), 50)
+        .await
+        .expect("settlement scan must bind an explicit tenant filter");
+    assert!(earnings.is_empty());
+}
+
+/// `restrict_to_merchant_org` is a merchant-organization candidate filter, not
+/// the caller's login scope. When configured, both assign and auto candidate
+/// picks bind it exactly and never offer a worker from another organization.
+#[tokio::test]
+async fn postgres_dispatch_restricted_candidate_pick_binds_org_exactly() {
+    const SERVICE_AUTO: &str = "dispatch_restrict_auto_biz";
+    const SERVICE_ASSIGN: &str = "dispatch_restrict_assign_biz";
+    const MERCHANT: &str = "dispatch-restrict-merchant-org";
+    const OTHER: &str = "dispatch-restrict-other-org";
+    const REQUESTER: &str = "dispatch-restrict-requester";
+
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    for (service_type, mode) in [(SERVICE_AUTO, "auto"), (SERVICE_ASSIGN, "assign")] {
+        repo.upsert_policy(
+            TENANT,
+            &DispatchPolicyUpsertCommand {
+                organization_id: Some("0".to_owned()),
+                service_type: service_type.to_owned(),
+                profile: "instant".to_owned(),
+                default_mode: Some(mode.to_owned()),
+                radius_meters: Some(5000),
+                restrict_to_merchant_org: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("upsert merchant-restricted policy");
+    }
+    let allowed = "dispatch-restrict-worker-allowed";
+    let outsider = "dispatch-restrict-worker-outsider";
+    for (user_id, organization_id) in [(allowed, MERCHANT), (outsider, OTHER)] {
+        let worker = repo
+            .apply_worker(
+                TENANT,
+                Some(organization_id),
+                user_id,
+                &DispatchWorkerApplyCommand {
+                    service_types: vec![SERVICE_AUTO.to_owned(), SERVICE_ASSIGN.to_owned()],
+                    service_area_codes: vec![],
+                },
+            )
+            .await
+            .expect("apply restricted worker");
+        if worker.status == "pending" {
+            repo.review_worker(TENANT, &worker.id, true)
+                .await
+                .expect("approve restricted worker");
+        }
+        repo.set_worker_online(TENANT, user_id, true)
+            .await
+            .expect("restricted worker online");
+        repo.update_worker_location(
+            TENANT,
+            user_id,
+            &DispatchWorkerLocationCommand {
+                lat: 31.236,
+                lng: 121.476,
+            },
+        )
+        .await
+        .expect("restricted worker location");
+    }
+    let snapshot = |service_type: &str| {
+        format!(
+            r#"{{"fulfillment_type":"local_service","serviceType":"{service_type}","pickupAddress":"Shanghai restricted pickup","pickupLat":31.235,"pickupLng":121.475}}"#
+        )
+    };
+    for (order_id, service_type) in [
+        ("dispatch-order-restrict-auto", SERVICE_AUTO),
+        ("dispatch-order-restrict-assign", SERVICE_ASSIGN),
+    ] {
+        seed_paid_order(
+            &pool,
+            order_id,
+            REQUESTER,
+            "local_service",
+            "2400",
+            &snapshot(service_type),
+        )
+        .await;
+        sqlx::query(
+            "UPDATE commerce_order SET organization_id = $3, merchant_organization_id = $3 WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(TENANT)
+        .bind(order_id)
+        .bind(MERCHANT)
+        .execute(&pool)
+        .await
+        .expect("assign merchant-restricted order");
+        sqlx::query(
+            "DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2",
+        )
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior restricted task");
+        let outcome = repo
+            .create_task_for_paid_order(&DispatchCreateContext {
+                tenant_id: TENANT.to_owned(),
+                organization_id: Some(MERCHANT.to_owned()),
+                order_id: order_id.to_owned(),
+                owner_user_id: REQUESTER.to_owned(),
+                paid_at: sdkwork_order_service::canonical_now_timestamp(),
+                request_no: format!("test-req-restrict-{order_id}"),
+                idempotency_key: format!("dispatch:create:{order_id}"),
+                profile: DispatchProfile::Instant,
+            })
+            .await
+            .expect("create merchant-restricted task");
+        let offered_orgs: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT w.organization_id
+            FROM commerce_dispatch_offer o
+            JOIN commerce_dispatch_worker w ON w.id = o.worker_id AND w.tenant_id = o.tenant_id
+            WHERE o.tenant_id = $1 AND o.task_id = $2
+            "#,
+        )
+        .bind(TENANT)
+        .bind(&outcome.task_id)
+        .fetch_all(&pool)
+        .await
+        .expect("read restricted offers");
+        assert!(
+            !offered_orgs.is_empty(),
+            "the in-organization candidate must be offered for {service_type}"
+        );
+        assert!(
+            offered_orgs.iter().all(|organization_id| organization_id == MERCHANT),
+            "organization-restricted pick must not offer the other organization's worker for {service_type}: {offered_orgs:?}"
+        );
+    }
+}

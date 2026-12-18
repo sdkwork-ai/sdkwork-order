@@ -280,7 +280,7 @@ impl PostgresDemandClaimRepository {
             WHERE {VIEWER_PREDICATE}
               AND ($4::text IS NULL OR status = ANY(string_to_array($4, ',')))
               AND ($5::text IS NULL OR demand_id = $5)
-            ORDER BY updated_at DESC, id DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $6 OFFSET $7
             "#
         );
@@ -359,7 +359,7 @@ impl PostgresDemandClaimRepository {
         Ok(statistics)
     }
 
-    /// The claim timeline, oldest first.
+    /// The claim timeline, newest first.
     pub async fn list_events(
         &self,
         tenant_id: &str,
@@ -373,7 +373,7 @@ impl PostgresDemandClaimRepository {
                    TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
             FROM commerce_demand_claim_event
             WHERE tenant_id = $1 AND claim_id = $2
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at DESC, id DESC
             LIMIT $3
             "#,
         )

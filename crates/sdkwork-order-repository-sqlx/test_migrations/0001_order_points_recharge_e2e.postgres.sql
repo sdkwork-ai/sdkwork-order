@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS commerce_refund (
     amount NUMERIC(20,0) NOT NULL DEFAULT 0,
     currency_code TEXT NOT NULL DEFAULT 'CNY',
     status TEXT NOT NULL,
+    refund_purpose TEXT NOT NULL DEFAULT 'order_refund',
     refund_reason_code TEXT,
     requested_by_type TEXT NOT NULL DEFAULT 'buyer',
     requested_by TEXT,
@@ -685,10 +686,26 @@ CREATE TABLE IF NOT EXISTS membership_package_group (
     updated_at TEXT NOT NULL
 );
 
+-- Membership-owned plan audience used by the order repository's current-team
+-- subscription seat lookup for renew and upgrade.
+CREATE TABLE IF NOT EXISTS membership_plan (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    plan_no TEXT NOT NULL,
+    name TEXT NOT NULL,
+    audience TEXT NOT NULL DEFAULT 'personal',
+    rank INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS membership_package (
     id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT,
     organization_id TEXT NOT NULL DEFAULT '0',
+    audience TEXT NOT NULL DEFAULT 'personal',
     external_id INTEGER NOT NULL,
     package_no TEXT,
     package_group_id BIGINT NOT NULL,
@@ -708,6 +725,9 @@ CREATE TABLE IF NOT EXISTS membership_package (
     updated_at TEXT NOT NULL
 );
 
+ALTER TABLE membership_package
+    ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'personal';
+
 CREATE TABLE IF NOT EXISTS membership_plan_benefit (
     id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT,
@@ -720,6 +740,31 @@ CREATE TABLE IF NOT EXISTS membership_plan_benefit (
     sort_weight INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+-- Membership-owned state read by the order repository only for the team
+-- renew/upgrade seat lock (`membership_subscription.seats_purchased`). The
+-- fixture keeps the columns that query uses; membership remains the owning
+-- module.
+CREATE TABLE IF NOT EXISTS membership_subscription (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    subscription_no TEXT NOT NULL,
+    subject_type TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    package_id TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    starts_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    seats_purchased INTEGER NOT NULL DEFAULT 1,
+    seats_used INTEGER NOT NULL DEFAULT 0,
+    seat_policy TEXT NOT NULL DEFAULT 'strict',
+    organization_binding_status TEXT NOT NULL DEFAULT 'bound',
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS commerce_payment_method (

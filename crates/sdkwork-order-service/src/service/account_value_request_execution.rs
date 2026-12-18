@@ -11,10 +11,12 @@ use crate::{
     AccountValueRequestStatusCommand, AccountValueRequestView, CouponEntitlementRefundReversal,
     CouponRedemptionReversalOutcome, CouponRedemptionReversalPort, CouponRedemptionReversalRequest,
     CouponSubscriptionRevokePort, CouponSubscriptionRevokeRequest,
-    EntitlementRefundProgressCommand, PaymentExecutorOutcome, PaymentPayoutExecutionRequest,
-    PaymentPayoutExecutorPort, PaymentRefundExecutionRequest, PaymentRefundExecutorPort,
-    PhysicalInventoryReservationPort, ReleasePhysicalOrderInventoryRequest,
-    ReviewAccountValueRequestCommand,
+    EntitlementRefundProgressCommand, MembershipSeatShrinkRefundBasis,
+    MembershipSeatShrinkRefundBeginCommand, MembershipSeatShrinkRefundOutcomeCommand,
+    MembershipSeatShrinkRefundSettlementCommand, PaymentExecutorOutcome,
+    PaymentPayoutExecutionRequest, PaymentPayoutExecutorPort, PaymentRefundExecutionRequest,
+    PaymentRefundExecutorPort, PaymentRefundPurpose, PhysicalInventoryReservationPort,
+    ReleasePhysicalOrderInventoryRequest, ReviewAccountValueRequestCommand,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -107,6 +109,26 @@ where
     if request.status == "refunded" {
         return Ok(request);
     }
+    // Dedicated seat-shrink partial refunds carry their own frozen quote and
+    // obligation. They must never fall into the full-purchase entitlement check
+    // (which demands the whole paid amount and compensates the entitlement).
+    if let Some(basis) = store
+        .load_membership_seat_shrink_refund_basis(
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            &request.request_id,
+        )
+        .await?
+    {
+        return execute_membership_seat_shrink_refund(
+            store,
+            refund_executor,
+            command,
+            request,
+            basis,
+        )
+        .await;
+    }
     let original_order_id = request.original_order_id.clone().ok_or_else(|| {
         CommerceServiceError::validation("refund request requires original_order_id")
     })?;
@@ -156,6 +178,221 @@ where
             )
             .await
         }
+    }
+}
+
+/// Executes the dedicated team seat-shrink partial refund.
+///
+/// The membership owner already committed the irreversible shrink; this branch
+/// only settles the frozen partial-refund quote. It re-uses the deterministic
+/// refund-request identity and PSP idempotency key on every retry, and never
+/// calls the full-purchase membership compensation port.
+#[allow(clippy::too_many_arguments)]
+async fn execute_membership_seat_shrink_refund<S, R>(
+    store: &S,
+    refund_executor: &R,
+    command: ReviewAccountValueRequestCommand,
+    request: AccountValueRequestView,
+    basis: MembershipSeatShrinkRefundBasis,
+) -> Result<AccountValueRequestView, CommerceServiceError>
+where
+    S: AccountValueRequestExecutionStore + ?Sized,
+    R: PaymentRefundExecutorPort + ?Sized,
+{
+    if request.status == "refunded" {
+        return Ok(request);
+    }
+    if request.target_asset != AccountValueAssetCode::Subscription {
+        return Err(CommerceServiceError::validation(
+            "membership seat shrink refunds must target the subscription asset",
+        ));
+    }
+    if basis.shrink_status != "refund_obligation_pending" {
+        return Err(CommerceServiceError::invalid_state(
+            "membership seat shrink refund requires a committed membership shrink receipt",
+        ));
+    }
+    if basis
+        .membership_shrink_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return Err(CommerceServiceError::invalid_state(
+            "membership seat shrink refund requires the membership shrink receipt id",
+        ));
+    }
+    if basis.quoted_refund_minor <= 0
+        || basis.captured_amount_minor <= 0
+        || !basis
+            .captured_currency_code
+            .eq_ignore_ascii_case(&basis.currency_code)
+        || !basis
+            .currency_code
+            .eq_ignore_ascii_case(&request.currency_code)
+    {
+        return Err(CommerceServiceError::conflict(
+            "membership seat shrink refund evidence does not match the frozen quote",
+        ));
+    }
+    let quoted = CommerceMoney::new(&basis.quoted_refund_minor.to_string())
+        .map_err(CommerceServiceError::storage)?;
+    if request.amount != quoted
+        || request.provider_execution_amount() != quoted
+        || !request
+            .provider_execution_currency_code()
+            .eq_ignore_ascii_case(&basis.currency_code)
+    {
+        return Err(CommerceServiceError::conflict(
+            "membership seat shrink refund must equal the frozen partial-refund quote",
+        ));
+    }
+    if basis.psp_idempotency_key != refund_payment_execution_idempotency_key(&request.request_id) {
+        return Err(CommerceServiceError::invalid_state(
+            "membership seat shrink refund PSP idempotency key is not deterministic",
+        ));
+    }
+    if basis.obligation_status == "completed" {
+        // The obligation already settled (for example a settlement crash after
+        // the obligation write). Only finalize the same refund identity.
+        let refund_reference = basis
+            .psp_refund_reference
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                CommerceServiceError::storage(
+                    "completed membership seat shrink obligation has no provider refund reference",
+                )
+            })?;
+        return store
+            .settle_membership_seat_shrink_refund(MembershipSeatShrinkRefundSettlementCommand {
+                tenant_id: command.tenant_id.clone(),
+                organization_id: command.organization_id.clone(),
+                request_id: request.request_id.clone(),
+                owner_user_id: request.owner_user_id.clone(),
+                source_order_id: basis.source_order_id.clone(),
+                provider_reference_id: refund_reference,
+                request_no: request.request_no.clone(),
+                idempotency_key: command.idempotency_key.clone(),
+            })
+            .await;
+    }
+    if !matches!(
+        basis.obligation_status.as_str(),
+        "pending_psp" | "submitted" | "failed"
+    ) {
+        return Err(CommerceServiceError::invalid_state(format!(
+            "membership seat shrink refund obligation status {} cannot be executed",
+            basis.obligation_status
+        )));
+    }
+    let begun = store
+        .begin_membership_seat_shrink_refund_execution(MembershipSeatShrinkRefundBeginCommand {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            request_id: request.request_id.clone(),
+            request_no: request.request_no.clone(),
+            idempotency_key: command.idempotency_key.clone(),
+        })
+        .await?;
+    if begun.status == "refunded" {
+        return Ok(begun);
+    }
+    let provider_outcome = match refund_executor
+        .execute_provider_refund(PaymentRefundExecutionRequest {
+            tenant_id: command.tenant_id.clone(),
+            organization_id: command.organization_id.clone(),
+            owner_user_id: request.owner_user_id.clone(),
+            refund_request_id: request.request_id.clone(),
+            original_order_id: basis.source_order_id.clone(),
+            payment_attempt_id: Some(basis.payment_attempt_id.clone()),
+            purpose: PaymentRefundPurpose::MembershipSeatShrink,
+            amount: quoted,
+            currency_code: basis.currency_code.clone(),
+            request_no: request.request_no.clone(),
+            idempotency_key: basis.psp_idempotency_key.clone(),
+        })
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if provider_execution_error_is_deterministic(&error) => {
+            store
+                .record_membership_seat_shrink_refund_outcome(
+                    MembershipSeatShrinkRefundOutcomeCommand {
+                        tenant_id: command.tenant_id.clone(),
+                        organization_id: command.organization_id.clone(),
+                        request_id: request.request_id.clone(),
+                        outcome: "failed".to_owned(),
+                        provider_reference_id: None,
+                        failure_message: Some(
+                            error.message().chars().take(1000).collect::<String>(),
+                        ),
+                    },
+                )
+                .await?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    match provider_refund_outcome_class(&provider_outcome.status) {
+        ProviderRefundOutcomeClass::Succeeded => {
+            let refund_id = provider_outcome
+                .provider_reference_id
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CommerceServiceError::storage(
+                        "provider partial refund succeeded without a refund reference",
+                    )
+                })?;
+            store
+                .settle_membership_seat_shrink_refund(MembershipSeatShrinkRefundSettlementCommand {
+                    tenant_id: command.tenant_id.clone(),
+                    organization_id: command.organization_id.clone(),
+                    request_id: request.request_id.clone(),
+                    owner_user_id: request.owner_user_id.clone(),
+                    source_order_id: basis.source_order_id.clone(),
+                    provider_reference_id: refund_id,
+                    request_no: request.request_no.clone(),
+                    idempotency_key: command.idempotency_key.clone(),
+                })
+                .await
+        }
+        ProviderRefundOutcomeClass::Processing => {
+            store
+                .record_membership_seat_shrink_refund_outcome(
+                    MembershipSeatShrinkRefundOutcomeCommand {
+                        tenant_id: command.tenant_id.clone(),
+                        organization_id: command.organization_id.clone(),
+                        request_id: request.request_id.clone(),
+                        outcome: "submitted".to_owned(),
+                        provider_reference_id: provider_outcome.provider_reference_id.clone(),
+                        failure_message: None,
+                    },
+                )
+                .await
+        }
+        ProviderRefundOutcomeClass::Failed => {
+            store
+                .record_membership_seat_shrink_refund_outcome(
+                    MembershipSeatShrinkRefundOutcomeCommand {
+                        tenant_id: command.tenant_id.clone(),
+                        organization_id: command.organization_id.clone(),
+                        request_id: request.request_id.clone(),
+                        outcome: "failed".to_owned(),
+                        provider_reference_id: provider_outcome.provider_reference_id.clone(),
+                        failure_message: Some(
+                            "provider reported the membership seat shrink partial refund as failed"
+                                .to_owned(),
+                        ),
+                    },
+                )
+                .await
+        }
+        ProviderRefundOutcomeClass::Unknown => Err(CommerceServiceError::conflict(
+            "payment refund executor returned an unsupported status",
+        )),
     }
 }
 
@@ -209,6 +446,8 @@ where
             owner_user_id: request.owner_user_id.clone(),
             refund_request_id: request.request_id.clone(),
             original_order_id: original_order_id.to_owned(),
+            payment_attempt_id: None,
+            purpose: PaymentRefundPurpose::OrderRefund,
             amount: request.provider_execution_amount(),
             currency_code: request.provider_execution_currency_code().to_owned(),
             request_no: command.request_no.clone(),
@@ -369,6 +608,8 @@ where
             owner_user_id: request.owner_user_id.clone(),
             refund_request_id: request.request_id.clone(),
             original_order_id: original_order_id.to_owned(),
+            payment_attempt_id: None,
+            purpose: PaymentRefundPurpose::OrderRefund,
             amount: request.provider_execution_amount(),
             currency_code: request.provider_execution_currency_code().to_owned(),
             request_no: command.request_no.clone(),
@@ -549,6 +790,8 @@ where
                 owner_user_id: request.owner_user_id.clone(),
                 refund_request_id: request.request_id.clone(),
                 original_order_id: original_order_id.to_owned(),
+                payment_attempt_id: None,
+                purpose: PaymentRefundPurpose::OrderRefund,
                 amount: request.provider_execution_amount(),
                 currency_code: request.provider_execution_currency_code().to_owned(),
                 request_no: command.request_no.clone(),

@@ -12,7 +12,8 @@ use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_context_service::IamAppContext;
 use sdkwork_order_repository_sqlx::PostgresCommerceMembershipOrderStore;
 use sdkwork_order_service::{
-    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, MAX_MEMBERSHIP_ORDER_QUANTITY,
+    CreateMembershipOrderCommand, CreateMembershipOrderOutcome, CreateMembershipSeatShrinkOutcome,
+    CreateMembershipSeatShrinkRequestCommand, MAX_MEMBERSHIP_ORDER_QUANTITY,
 };
 use sdkwork_payment_providers::{PaymentProviderRegistry, ProviderCredentialBundle};
 use sdkwork_payment_repository_sqlx::cashier_token::{cashier_url_for_token, CashierTokenSubject};
@@ -24,7 +25,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::api_response::{map_service_error, success_created_item, unauthorized, validation};
+use crate::api_response::{
+    map_service_error, success_created_item, success_item, unauthorized, validation,
+};
 use crate::command_headers::required_app_write_command_headers;
 use crate::order_router::OwnerOrderPaymentStore;
 use crate::owner_order_payment_enrich::enriched_postgres_owner_order_payments;
@@ -49,6 +52,11 @@ pub trait CommerceMembershipOrderStore: Send + Sync {
         &'a self,
         command: CreateMembershipOrderCommand,
     ) -> CommerceMembershipOrderFuture<'a, CreateMembershipOrderOutcome>;
+
+    fn create_membership_seat_shrink_request<'a>(
+        &'a self,
+        command: CreateMembershipSeatShrinkRequestCommand,
+    ) -> CommerceMembershipOrderFuture<'a, CreateMembershipSeatShrinkOutcome>;
 }
 
 #[derive(Clone)]
@@ -107,6 +115,17 @@ struct CreateMembershipOrderResponse {
     quantity: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     grant_quantity: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateMembershipSeatShrinkRequest {
+    subscription_id: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    expected_version: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    target_seats: i64,
+    idempotency_key: Option<String>,
 }
 
 struct CreateMembershipCommandInput<'a> {
@@ -169,6 +188,13 @@ impl CommerceMembershipOrderStore for PostgresCommerceMembershipOrderStore {
     ) -> CommerceMembershipOrderFuture<'a, CreateMembershipOrderOutcome> {
         Box::pin(async move { self.create_membership_order(command).await })
     }
+
+    fn create_membership_seat_shrink_request<'a>(
+        &'a self,
+        command: CreateMembershipSeatShrinkRequestCommand,
+    ) -> CommerceMembershipOrderFuture<'a, CreateMembershipSeatShrinkOutcome> {
+        Box::pin(async move { self.create_membership_seat_shrink_request(command).await })
+    }
 }
 
 pub fn app_membership_order_router_with_postgres_pool(pool: PgPool) -> Router {
@@ -184,9 +210,22 @@ pub fn app_membership_order_router_with_postgres_pool_and_payments(
     registry: Arc<PaymentProviderRegistry>,
     credentials: ProviderCredentialBundle,
 ) -> Router {
-    let payments = enriched_postgres_owner_order_payments(pool.clone(), registry, credentials);
+    let payments =
+        enriched_postgres_owner_order_payments(pool.clone(), registry, credentials.clone());
+    let partial_refund_executor: Arc<dyn sdkwork_order_service::PaymentRefundExecutorPort> =
+        Arc::new(
+            sdkwork_order_integration_payment::StorePaymentRefundExecutorAdapter::postgres_with_credentials(
+                pool.clone(),
+                credentials,
+            ),
+        );
     build_app_membership_order_router_state(
-        Arc::new(PostgresCommerceMembershipOrderStore::new(pool.clone())),
+        Arc::new(
+            PostgresCommerceMembershipOrderStore::with_partial_refund_executor(
+                pool.clone(),
+                partial_refund_executor,
+            ),
+        ),
         Some(payments),
         Some(pool),
     )
@@ -213,11 +252,69 @@ fn build_app_membership_order_router_state(
             "/app/v3/api/memberships/orders",
             post(create_membership_order),
         )
+        .route(
+            "/app/v3/api/memberships/orders/seat_shrink",
+            post(create_membership_seat_shrink),
+        )
         .with_state(AppMembershipOrderState {
             store,
             payments,
             pool,
         })
+}
+
+async fn create_membership_seat_shrink(
+    State(state): State<AppMembershipOrderState>,
+    runtime_context: Option<axum::extract::Extension<IamAppContext>>,
+    request_context: Option<axum::extract::Extension<WebRequestContext>>,
+    headers: HeaderMap,
+    Json(request): Json<CreateMembershipSeatShrinkRequest>,
+) -> Response {
+    let ctx = request_context.as_ref().map(|value| &value.0);
+    let subject = match app_runtime_subject_from_contexts(runtime_context, ctx) {
+        Ok(subject) => subject,
+        Err(message) => return unauthorized(ctx, message),
+    };
+    let write_headers = match required_app_write_command_headers(ctx, &headers, |idempotency_key| {
+        format!("membership-seat-shrink-{idempotency_key}")
+    }) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    if let Some(body_key) = request
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        if body_key != write_headers.idempotency_key.trim() {
+            return validation(
+                ctx,
+                "idempotencyKey in the body must match the Idempotency-Key header",
+            );
+        }
+    }
+    let command = match CreateMembershipSeatShrinkRequestCommand::new(
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &subject.user_id,
+        &request.subscription_id,
+        request.expected_version,
+        request.target_seats,
+        &write_headers.idempotency_key,
+        &sdkwork_order_service::canonical_now_timestamp(),
+    ) {
+        Ok(command) => command,
+        Err(error) => return map_service_error(ctx, error),
+    };
+    match state
+        .store
+        .create_membership_seat_shrink_request(command)
+        .await
+    {
+        Ok(outcome) => success_item(ctx, outcome),
+        Err(error) => map_service_error(ctx, error),
+    }
 }
 
 async fn create_membership_order(
@@ -290,6 +387,11 @@ async fn create_membership_order(
     }) {
         Ok(command) => command,
         Err(error) => return map_service_error(ctx, error),
+    };
+    let command = if requested_quantity_is_explicit(&action, request.quantity()) {
+        command
+    } else {
+        command.with_omitted_quantity()
     };
 
     let outcome = match state.store.create_membership_order(command).await {
@@ -384,11 +486,16 @@ fn validate_membership_action(value: Option<&str>) -> Result<String, String> {
     )
 }
 
-/// 席位数量校验：购买类动作允许 1..=10000（缺省为单席位）；充值是额度包，
-/// 不按席位售卖，显式传 quantity 一律视为校验错误。
+/// Validates a requested seat quantity.
 ///
-/// `add_seats`（席位扩容）的 quantity 是**要追加**的席位数，而不是续费或
-/// 购买后的席位总数：它同样落在 1..=10000，并且不能缺省为 0。
+/// Purchase-like actions allow `1..=10000`; an omitted value is the historical
+/// single-seat default. Recharge is a quota package, not a seat product, so an
+/// explicit quantity is a validation error. `add_seats` carries the number of
+/// seats to ADD (also `1..=10000`) and may not be omitted as zero.
+///
+/// Team renewal and upgrade keep the current licensed seat count. An omitted
+/// value is passed through as "not provided" and the repository resolves
+/// `seats_purchased`.
 fn validate_membership_quantity(value: Option<i64>, is_recharge: bool) -> Result<i64, String> {
     if is_recharge {
         return match value {
@@ -406,6 +513,15 @@ fn validate_membership_quantity(value: Option<i64>, is_recharge: bool) -> Result
         ));
     }
     Ok(quantity)
+}
+
+/// Only an omitted `renew` or `upgrade` quantity means "keep the current seat
+/// count".
+///
+/// The other actions keep their historical omitted-quantity default of one:
+/// they do not read membership subscription state.
+fn requested_quantity_is_explicit(action: &str, value: Option<i64>) -> bool {
+    !matches!(action, "renew" | "upgrade") || value.is_some()
 }
 
 fn validate_payment_product(value: Option<&str>) -> Result<String, String> {
@@ -721,9 +837,9 @@ mod tests {
     use super::{
         apply_cashier_capability_with_secret, cashier_base_url_from_legacy_url,
         map_membership_order_outcome, membership_order_organization_scope, payment_scene,
-        provider_qr_code, validate_membership_action, validate_membership_quantity,
-        validate_payment_method, validate_payment_product, CreateMembershipOrderRequest,
-        DEFAULT_PAYMENT_PRODUCT,
+        provider_qr_code, requested_quantity_is_explicit, validate_membership_action,
+        validate_membership_quantity, validate_payment_method, validate_payment_product,
+        CreateMembershipOrderRequest, DEFAULT_PAYMENT_PRODUCT,
     };
 
     #[test]
@@ -753,6 +869,21 @@ mod tests {
         assert!(validate_membership_quantity(Some(0), false).is_err());
         assert!(validate_membership_quantity(Some(-5), false).is_err());
         assert!(validate_membership_quantity(Some(10_001), false).is_err());
+    }
+
+    #[test]
+    fn only_an_omitted_renew_or_upgrade_quantity_is_not_explicit() {
+        for action in ["renew", "upgrade"] {
+            assert!(!requested_quantity_is_explicit(action, None));
+            assert!(requested_quantity_is_explicit(action, Some(1)));
+            assert!(requested_quantity_is_explicit(action, Some(5)));
+        }
+        for action in ["purchase", "add_seats", "recharge"] {
+            assert!(
+                requested_quantity_is_explicit(action, None),
+                "{action} keeps its historical omitted-quantity default"
+            );
+        }
     }
 
     #[test]

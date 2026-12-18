@@ -259,6 +259,39 @@ fn paid_purchase_command(
         action: request.action,
         paid_amount,
         currency_code,
+        team_term: request.team_term.map(|term| {
+            sdkwork_membership_repository_sqlx::MembershipTeamTermCapture {
+                order_item_id: term.order_item_id,
+                requested_at: term.requested_at,
+                seat_unit_price_minor: term.seat_unit_price_minor,
+                currency_code: term.currency_code,
+                seat_floor: term.seat_floor,
+                seat_ceiling: term.seat_ceiling,
+                seat_credit_monthly_amount: term.seat_credit_monthly_amount,
+                seat_credit_policy_version: term.seat_credit_policy_version,
+                pricing_source: term.pricing_source,
+            }
+        }),
+        seat_expansion_quote: request.seat_expansion_quote.map(|quote| {
+            sdkwork_membership_repository_sqlx::MembershipSeatExpansionQuote {
+                quote_id: quote.quote_id,
+                subscription_id: quote.subscription_id,
+                period_id: quote.period_id,
+                subscription_version: quote.subscription_version,
+                term_version: quote.term_version,
+                period_starts_at: quote.period_starts_at,
+                period_ends_at: quote.period_ends_at,
+                requested_at: quote.requested_at,
+                valid_until: quote.valid_until,
+                seat_unit_price_minor: quote.seat_unit_price_minor,
+                currency_code: quote.currency_code,
+                added_seats: quote.added_seats,
+                total_time_micros: quote.total_time_micros,
+                remaining_time_micros: quote.remaining_time_micros,
+                formula_version: quote.formula_version,
+                quoted_amount_minor: quote.quoted_amount_minor,
+            }
+        }),
     })
 }
 
@@ -359,6 +392,8 @@ mod tests {
             quantity: 2,
             paid_amount: 6500,
             currency_code: "cny".to_owned(),
+            team_term: None,
+            seat_expansion_quote: None,
         }
     }
 

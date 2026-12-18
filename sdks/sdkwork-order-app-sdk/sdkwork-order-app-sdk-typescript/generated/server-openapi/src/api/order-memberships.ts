@@ -1,10 +1,14 @@
 import { appApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { MembershipOrderCreateCommand, MembershipOrderCreateResult } from '../types';
+import type { MembershipOrderCreateCommand, MembershipOrderCreateResult, MembershipSeatShrinkCreateCommand, MembershipSeatShrinkResult } from '../types';
 
 
 export interface OrderMembershipsMembershipsOrdersCreateParams {
+  idempotencyKey: string;
+}
+
+export interface OrderMembershipsMembershipsOrdersSeatShrinkParams {
   idempotencyKey: string;
 }
 
@@ -25,6 +29,17 @@ export class OrderMembershipsMembershipsOrdersApi {
       {}
     );
     return this.client.request<MembershipOrderCreateResult>(appApiPath(`/memberships/orders`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
+  }
+
+/** Request a paid team seat shrink with a frozen partial refund quote. */
+  async seatShrink(body: MembershipSeatShrinkCreateCommand, params: OrderMembershipsMembershipsOrdersSeatShrinkParams, requestOptions?: ApiRequestOptions): Promise<MembershipSeatShrinkResult> {
+    const requestHeaders = buildRequestHeaders(
+      {
+        'Idempotency-Key': { value: params.idempotencyKey, style: 'simple', explode: false },
+      },
+      {}
+    );
+    return this.client.request<MembershipSeatShrinkResult>(appApiPath(`/memberships/orders/seat_shrink`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', ...(requestHeaders !== undefined ? { headers: requestHeaders } : {}), sdkworkUnwrapKind: 'item' });
   }
 }
 

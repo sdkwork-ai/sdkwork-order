@@ -2,6 +2,7 @@ mod account_value;
 mod app_template;
 mod fulfillment;
 mod membership;
+mod membership_shrink;
 mod recharge;
 
 use crate::OrderItemDraft;
@@ -19,6 +20,20 @@ pub use fulfillment::{
     FulfillPointsRechargeOrderCommand, MarkPointsRechargePaymentSucceededCommand,
 };
 pub use membership::{CreateMembershipOrderCommand, MAX_MEMBERSHIP_ORDER_QUANTITY};
+pub use membership_shrink::{
+    membership_seat_shrink_refund_obligation_id_for_line,
+    membership_seat_shrink_refund_psp_idempotency_key, membership_seat_shrink_refund_request_id,
+    membership_seat_shrink_refund_request_id_for_line,
+    membership_seat_shrink_refund_request_idempotency_key,
+    membership_seat_shrink_refund_request_idempotency_key_for_line,
+    membership_seat_shrink_refund_request_no, membership_seat_shrink_refund_request_no_for_line,
+    CreateMembershipSeatShrinkOutcome, CreateMembershipSeatShrinkRequestCommand,
+    MembershipSeatRefundQuote, MembershipSeatRefundQuoteLine, MembershipSeatShrinkFuture,
+    MembershipSeatShrinkFuturePeriod, MembershipSeatShrinkPort, MembershipSeatShrinkReceipt,
+    MembershipSeatShrinkRefundBasis, MembershipSeatShrinkRefundBeginCommand,
+    MembershipSeatShrinkRefundOutcomeCommand, MembershipSeatShrinkRefundSettlementCommand,
+    MembershipSeatShrinkRequest, MEMBERSHIP_SEAT_SHRINK_REFUND_POLICY_VERSION,
+};
 pub use recharge::CreatePointsRechargeOrderCommand;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

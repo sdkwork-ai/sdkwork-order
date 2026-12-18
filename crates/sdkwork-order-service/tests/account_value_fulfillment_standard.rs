@@ -403,6 +403,8 @@ async fn membership_settlement_forwards_the_paid_order_snapshot_exactly_once() {
         quantity: 3,
         paid_amount: 6500,
         currency_code: "CNY".to_owned(),
+        team_term: None,
+        seat_expansion_quote: None,
     };
 
     let outcome = settle_owner_order_after_payment_success(
@@ -473,6 +475,8 @@ async fn membership_seat_expansion_settles_with_the_added_seat_quantity() {
         quantity: 5,
         paid_amount: 12000,
         currency_code: "USD".to_owned(),
+        team_term: None,
+        seat_expansion_quote: None,
     };
 
     let outcome = settle_owner_order_after_payment_success(
@@ -540,6 +544,8 @@ async fn membership_recharge_settlement_forwards_authoritative_paid_amount() {
         quantity: 1,
         paid_amount: 2990,
         currency_code: "CNY".to_owned(),
+        team_term: None,
+        seat_expansion_quote: None,
     };
 
     let outcome = settle_owner_order_after_payment_success(

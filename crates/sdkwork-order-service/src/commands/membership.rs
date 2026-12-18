@@ -33,6 +33,15 @@ pub struct CreateMembershipOrderCommand {
     pub amount: Option<String>,
     /// 席位数量：团队/组织套餐按席位计价（`price_unit='seat'`），默认 1。
     pub quantity: i64,
+    /// Whether the caller supplied `quantity` explicitly.
+    ///
+    /// `renew` and `upgrade` must not change the licensed seat count. When this
+    /// is false the order repository resolves the current team subscription's
+    /// `seats_purchased` and prices the renewal for that count; `quantity` is
+    /// only the placeholder used by the other actions. This mirrors the
+    /// membership fulfillment contract, which distinguishes an omitted seat
+    /// quantity from an explicit one.
+    pub quantity_explicit: bool,
 }
 
 impl CreateMembershipOrderCommand {
@@ -83,9 +92,11 @@ impl CreateMembershipOrderCommand {
         }
         // `quantity` is the seat count for every seat-priced team action. For
         // `add_seats` (席位扩容) it is the number of seats to ADD to the buyer
-        // organization's active subscription; the subscription period is never
-        // extended and no proration is applied, so the added seats are billed at
-        // the package's full seat price for the current term.
+        // organization's active subscription. The repository resolves an
+        // immutable remaining-period quote against the frozen team term; the
+        // subscription period is never extended.
+        // `renew` and `upgrade` keep the current subscription's seat count; the
+        // repository validates or resolves that count before pricing.
         if !(1..=MAX_MEMBERSHIP_ORDER_QUANTITY).contains(&quantity) {
             return Err(CommerceServiceError::validation(
                 "membership order quantity must be between 1 and 10000",
@@ -161,7 +172,19 @@ impl CreateMembershipOrderCommand {
             grant_quantity,
             amount: None,
             quantity,
+            quantity_explicit: true,
         })
+    }
+
+    /// Marks the seat quantity as omitted by the caller.
+    ///
+    /// The router calls this for an omitted `renew`/`upgrade` quantity so the
+    /// repository can adopt the current subscription's `seats_purchased`. `quantity` stays
+    /// at its validated placeholder (1) for actions that do not resolve it.
+    #[must_use]
+    pub fn with_omitted_quantity(mut self) -> Self {
+        self.quantity_explicit = false;
+        self
     }
 }
 
@@ -385,6 +408,22 @@ mod tests {
                 .quantity,
             1
         );
+    }
+
+    #[test]
+    fn membership_command_distinguishes_an_omitted_renew_or_upgrade_quantity() {
+        for action in ["renew", "upgrade"] {
+            let explicit = command(action, "2026-07-26T00:00:00Z", "2026-07-26T00:30:00Z")
+                .expect("valid seat-locked command");
+            assert!(explicit.quantity_explicit);
+            assert_eq!(explicit.quantity, 1);
+
+            let omitted = explicit.with_omitted_quantity();
+            assert!(!omitted.quantity_explicit);
+            // The placeholder is replaced with the current subscription seat
+            // count by the repository; the omitted state itself is the contract.
+            assert_eq!(omitted.quantity, 1);
+        }
     }
 
     #[test]
