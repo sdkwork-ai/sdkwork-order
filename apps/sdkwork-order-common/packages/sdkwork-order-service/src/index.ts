@@ -621,59 +621,108 @@ function createSdkworkRechargeService(
   variant: SdkworkRechargeAssetVariant,
 ): SdkworkPointsRechargeService {
   const resolveAppService = () => options.appService ?? getSdkworkOrderService();
+  const inFlightOrders = new Map<string, Promise<SdkworkPointsRechargePayment>>();
+  const retryIdempotencyKeys = new Map<string, string>();
+  let retryKeySessionScope = "";
+
+  async function listPackages(): Promise<SdkworkPointsRechargePackage[]> {
+    const response = await resolveAppService().recharges.packages.list({ page: 1, pageSize: 200 });
+    const page = unwrapSdkworkOrderListPage<unknown>(response, "Unable to load recharge packages.");
+    return page.items.map(normalizePointsRechargePackage).filter((item): item is SdkworkPointsRechargePackage => item !== null);
+  }
 
   return {
-    async listPackages() {
-      const response = await resolveAppService().recharges.packages.list({ page: 1, pageSize: 200 });
-      const page = unwrapSdkworkOrderListPage<unknown>(response, "Unable to load recharge packages.");
-      return page.items.map(normalizePointsRechargePackage).filter((item): item is SdkworkPointsRechargePackage => item !== null);
-    },
+    listPackages,
 
     async createOrder(input) {
       const packageId = String(input.packageId ?? "").trim();
       const paymentProduct = input.paymentProduct ?? "mobile_cashier_h5";
       const paymentMethod = input.paymentMethod
         ?? (paymentProduct === "alipay_native" ? "alipay" : "wechat_pay");
-      const params = createSdkworkIdempotencyParams(input.idempotencyKey);
-
-      if (!packageId) {
-        // No package: buy a custom amount. The server prices it from the
-        // currency exchange rule, so the client only validates the shape.
-        const amount = normalizeCustomRechargeAmount(input.amount);
-        const response = await resolveAppService().recharges.orders.create({
-          amount,
-          currencyCode: "CNY",
-          paymentMethod,
-          paymentProduct,
-          source: input.source ?? variant.defaultSource,
-          subject: variant.subject,
-          targetAsset: variant.targetAsset,
-        }, params);
-        return normalizePointsRechargePayment(
-          unwrapSdkworkOrderResource<unknown>(response, `Unable to create ${variant.failure} order.`),
-        );
+      const source = input.source ?? variant.defaultSource;
+      const customAmount = packageId ? undefined : normalizeCustomRechargeAmount(input.amount);
+      const explicitIdempotencyKey = input.idempotencyKey?.trim() || undefined;
+      const sessionTokens = getSdkworkOrderSessionTokens();
+      const sessionScope = `${sessionTokens.accessToken ?? ""}\u0000${sessionTokens.authToken ?? ""}`;
+      if (retryKeySessionScope !== sessionScope) {
+        retryIdempotencyKeys.clear();
+        retryKeySessionScope = sessionScope;
       }
-
-      const packages = await this.listPackages();
-      const selectedPackage = packages.find((item) => item.id === packageId);
-      if (!selectedPackage) {
-        throw new Error("The selected recharge package is unavailable.");
-      }
-
-      const body = {
-        amount: selectedPackage.priceAmount,
-        currencyCode: selectedPackage.currencyCode,
-        packageId: selectedPackage.id,
+      const intentScope = [
+        variant.subject,
+        packageId ? `package:${packageId}` : `amount:${customAmount}`,
         paymentMethod,
         paymentProduct,
-        source: input.source ?? variant.defaultSource,
-        subject: variant.subject,
-        targetAsset: variant.targetAsset,
-      };
-      const response = await resolveAppService().recharges.orders.create(body, params);
-      return normalizePointsRechargePayment(
-        unwrapSdkworkOrderResource<unknown>(response, `Unable to create ${variant.failure} order.`),
+        source,
+      ].join("\u0000");
+      const singleFlightKey = `${sessionScope}\u0000${explicitIdempotencyKey ?? ""}\u0000${intentScope}`;
+      const existing = inFlightOrders.get(singleFlightKey);
+      if (existing) {
+        return existing;
+      }
+      const retryKeyScope = `${sessionScope}\u0000${intentScope}`;
+      let idempotencyKey = explicitIdempotencyKey;
+      if (!idempotencyKey) {
+        idempotencyKey = retryIdempotencyKeys.get(retryKeyScope);
+        if (!idempotencyKey) {
+          idempotencyKey = createSdkworkIdempotencyParams().idempotencyKey;
+          retryIdempotencyKeys.set(retryKeyScope, idempotencyKey);
+        }
+      }
+      const params = createSdkworkIdempotencyParams(idempotencyKey);
+      const order = (async (): Promise<SdkworkPointsRechargePayment> => {
+        if (customAmount !== undefined) {
+          // No package: buy a custom amount. The server prices it from the
+          // currency exchange rule, so the client only validates the shape.
+          const response = await resolveAppService().recharges.orders.create({
+            amount: customAmount,
+            currencyCode: "CNY",
+            paymentMethod,
+            paymentProduct,
+            source,
+            subject: variant.subject,
+            targetAsset: variant.targetAsset,
+          }, params);
+          const payment = normalizePointsRechargePayment(
+            unwrapSdkworkOrderResource<unknown>(response, `Unable to create ${variant.failure} order.`),
+          );
+          if (!explicitIdempotencyKey) {
+            retryIdempotencyKeys.delete(retryKeyScope);
+          }
+          return payment;
+        }
+
+        const packages = await listPackages();
+        const selectedPackage = packages.find((item) => item.id === packageId);
+        if (!selectedPackage) {
+          throw new Error("The selected recharge package is unavailable.");
+        }
+
+        const body = {
+          amount: selectedPackage.priceAmount,
+          currencyCode: selectedPackage.currencyCode,
+          packageId: selectedPackage.id,
+          paymentMethod,
+          paymentProduct,
+          source,
+          subject: variant.subject,
+          targetAsset: variant.targetAsset,
+        };
+        const response = await resolveAppService().recharges.orders.create(body, params);
+        const payment = normalizePointsRechargePayment(
+          unwrapSdkworkOrderResource<unknown>(response, `Unable to create ${variant.failure} order.`),
+        );
+        if (!explicitIdempotencyKey) {
+          retryIdempotencyKeys.delete(retryKeyScope);
+        }
+        return payment;
+      })();
+      inFlightOrders.set(singleFlightKey, order);
+      void order.then(
+        () => inFlightOrders.delete(singleFlightKey),
+        () => inFlightOrders.delete(singleFlightKey),
       );
+      return order;
     },
 
     async readSettings() {

@@ -111,6 +111,89 @@ describe("createSdkworkTokenBankRechargeService", () => {
     expect(create.mock.calls[0][0]).not.toHaveProperty("grantAmount");
     expect(create.mock.calls[0][0]).not.toHaveProperty("packageId");
   });
+
+  it("reuses the generated idempotency key after a lost response and retires it after success", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "token-bank-session" }));
+    const { appService, create } = createAppService();
+    create
+      .mockRejectedValueOnce(new Error("network response was lost"))
+      .mockResolvedValue({
+        item: {
+          amount: "90",
+          cashierUrl: "http://127.0.0.1:3901/cashier/recharge-order-900",
+          orderId: "order-900",
+          points: 900,
+          status: "pending",
+        },
+      });
+    const service = createSdkworkTokenBankRechargeService({ appService });
+    const input = { packageId: "recharge-900" } as const;
+
+    await expect(service.createOrder(input)).rejects.toThrow("network response was lost");
+    await expect(service.createOrder(input)).resolves.toMatchObject({
+      orderId: "order-900",
+      status: "pending",
+    });
+    await expect(service.createOrder(input)).resolves.toMatchObject({
+      orderId: "order-900",
+      status: "pending",
+    });
+
+    const keys = create.mock.calls.map((call) => call[1]?.idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+    configureSdkworkOrderSessionTokenProvider(null);
+  });
+
+  it("coalesces concurrent identical recharge intents but keeps explicit keys separate", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "token-bank-session" }));
+    const pending: Array<(value: unknown) => void> = [];
+    const create = vi.fn(
+      (_body: unknown, _params?: { idempotencyKey?: string }) =>
+        new Promise<unknown>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const { appService } = createAppService();
+    (appService.recharges.orders as unknown as { create: typeof create }).create = create;
+    const service = createSdkworkTokenBankRechargeService({ appService });
+
+    const first = service.createOrder({ packageId: "recharge-900" });
+    const duplicate = service.createOrder({ packageId: "recharge-900" });
+    const explicitA = service.createOrder({ packageId: "recharge-900", idempotencyKey: "key-a" });
+    const explicitA2 = service.createOrder({ packageId: "recharge-900", idempotencyKey: " key-a " });
+    const explicitB = service.createOrder({ packageId: "recharge-900", idempotencyKey: "key-b" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(create.mock.calls.map((call) => call[1]?.idempotencyKey)).toEqual([
+      expect.any(String),
+      "key-a",
+      "key-b",
+    ]);
+
+    pending.forEach((resolve, index) => resolve({
+      item: {
+        amount: "90",
+        cashierUrl: `https://cashier.test/recharge-${index}`,
+        orderId: `order-${index}`,
+        points: 900,
+        status: "pending",
+      },
+    }));
+    await Promise.all([first, duplicate, explicitA, explicitA2, explicitB]);
+    configureSdkworkOrderSessionTokenProvider(null);
+  });
+
+  it("keeps createOrder independent of the caller's this binding", async () => {
+    const { appService } = createAppService();
+    const service = createSdkworkTokenBankRechargeService({ appService });
+    const createOrder = service.createOrder;
+
+    await expect(createOrder({ packageId: "recharge-900" })).resolves.toMatchObject({
+      orderId: "order-900",
+      status: "pending",
+    });
+  });
 });
 
 describe("createSdkworkPointsRechargeService", () => {
