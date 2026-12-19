@@ -290,6 +290,43 @@ describe("createSdkworkMembershipCheckoutService", () => {
     expect(key.trim().length).toBeGreaterThan(0);
   });
 
+  it("reuses the generated idempotency key after a failed response and retires it once the order is created", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const create = vi.fn()
+      .mockRejectedValueOnce(new Error("network response was lost"))
+      .mockResolvedValue({
+        item: {
+          amount: "58",
+          cashierUrl: "https://cashier.test/order-58",
+          orderId: "order-58",
+          packageId: "58",
+          status: "pending",
+        },
+      });
+    const appService = {
+      memberships: { orders: { create } },
+      orders: { paymentSuccess: { retrieve: vi.fn() } },
+      recharges: {},
+    } as unknown as SdkworkOrderAppService;
+    const service = createSdkworkMembershipCheckoutService({ appService });
+    const input = { action: "purchase", packageId: 58 } as const;
+
+    await expect(service.createCheckout(input)).rejects.toThrow("network response was lost");
+    await expect(service.createCheckout(input)).resolves.toMatchObject({
+      orderId: "order-58",
+      status: "pending",
+    });
+    await expect(service.createCheckout(input)).resolves.toMatchObject({
+      orderId: "order-58",
+      status: "pending",
+    });
+
+    const keys = create.mock.calls.map((call) => call[1]?.idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+    expect(create).toHaveBeenCalledTimes(3);
+  });
+
   it("maps failed and pending order statuses from the payment-success probe", async () => {
     configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
     const cases = [

@@ -783,6 +783,12 @@ export function createSdkworkMembershipCheckoutService(
 ): SdkworkMembershipCheckoutService {
   const resolveAppService = () => options.appService ?? getSdkworkOrderService();
   const inFlightCheckouts = new Map<string, Promise<SdkworkMembershipCheckoutPayment>>();
+  // A sequential retry after a lost/failed response must reuse the generated
+  // Idempotency-Key so the backend can replay the original purchase intent.
+  // Once a response is received, the key is retired: a later purchase (for
+  // example after the previous order expired) is a new logical attempt.
+  const retryIdempotencyKeys = new Map<string, string>();
+  let retryKeySessionScope = "";
 
   return {
     createCheckout(input) {
@@ -840,9 +846,7 @@ export function createSdkworkMembershipCheckoutService(
       // caller keys could hand one buyer another buyer's order.
       const sessionTokens = getSdkworkOrderSessionTokens();
       const sessionScope = `${sessionTokens.accessToken ?? ""}\u0000${sessionTokens.authToken ?? ""}`;
-      const singleFlightKey = [
-        sessionScope,
-        explicitIdempotencyKey ?? "",
+      const intentScope = [
         input.action,
         packageId,
         paymentMethod,
@@ -851,9 +855,23 @@ export function createSdkworkMembershipCheckoutService(
         input.grantQuantity ?? "",
         input.amountCny ?? "",
       ].join("\u0000");
+      if (retryKeySessionScope !== sessionScope) {
+        retryIdempotencyKeys.clear();
+        retryKeySessionScope = sessionScope;
+      }
+      const retryKeyScope = `${sessionScope}\u0000${intentScope}`;
+      const singleFlightKey = `${sessionScope}\u0000${explicitIdempotencyKey ?? ""}\u0000${intentScope}`;
       const existing = inFlightCheckouts.get(singleFlightKey);
       if (existing) {
         return existing;
+      }
+      let idempotencyKey = explicitIdempotencyKey;
+      if (!idempotencyKey) {
+        idempotencyKey = retryIdempotencyKeys.get(retryKeyScope);
+        if (!idempotencyKey) {
+          idempotencyKey = createSdkworkIdempotencyParams().idempotencyKey;
+          retryIdempotencyKeys.set(retryKeyScope, idempotencyKey);
+        }
       }
       const body = {
         action: input.action,
@@ -868,7 +886,7 @@ export function createSdkworkMembershipCheckoutService(
           : {}),
       };
       const checkout = (async () => {
-        const params = createSdkworkIdempotencyParams(explicitIdempotencyKey);
+        const params = createSdkworkIdempotencyParams(idempotencyKey);
         const response = await resolveAppService().memberships.orders.create(body, params);
         return normalizeMembershipCheckoutPayment(
           unwrapSdkworkOrderResource<unknown>(response, "Unable to create membership order."),
@@ -878,7 +896,12 @@ export function createSdkworkMembershipCheckoutService(
       })();
       inFlightCheckouts.set(singleFlightKey, checkout);
       void checkout.then(
-        () => inFlightCheckouts.delete(singleFlightKey),
+        () => {
+          inFlightCheckouts.delete(singleFlightKey);
+          if (!explicitIdempotencyKey) {
+            retryIdempotencyKeys.delete(retryKeyScope);
+          }
+        },
         () => inFlightCheckouts.delete(singleFlightKey),
       );
       return checkout;
