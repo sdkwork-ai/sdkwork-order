@@ -2212,9 +2212,6 @@ fn map_settings_row(
         .unwrap_or_else(|| DEFAULT_BASE_CURRENCY_CODE.to_string())
         .trim()
         .to_ascii_uppercase();
-    currency_to_cny_rates
-        .entry(base_currency_code.clone())
-        .or_insert_with(|| "1".to_string());
 
     Ok(RechargeSettingsModel {
         base_currency_code,
@@ -2976,17 +2973,16 @@ fn compute_grant_amount(
         ));
     }
     let base_points_scaled = decimal_to_scaled_i128(&settings.base_points_per_cny, 6)?;
+    let normalized_currency = currency_code.trim().to_ascii_uppercase();
     let currency_rate = settings
         .currency_to_cny_rates
-        .get(&currency_code.trim().to_ascii_uppercase())
+        .get(&normalized_currency)
         .cloned()
-        .unwrap_or_else(|| {
-            settings
-                .currency_to_cny_rates
-                .get(DEFAULT_BASE_CURRENCY_CODE)
-                .cloned()
-                .unwrap_or_else(|| "1".to_string())
-        });
+        .ok_or_else(|| {
+            CommerceServiceError::validation(format!(
+                "recharge currency {normalized_currency} has no configured exchange rate"
+            ))
+        })?;
     let currency_rate_scaled = decimal_to_scaled_i128(&currency_rate, 6)?;
     let numerator = amount_scaled
         .checked_mul(currency_rate_scaled)
@@ -4232,6 +4228,29 @@ mod tests {
             compute_grant_amount("20.00", "USD", 50, &settings).unwrap(),
             1_550_000_000
         );
+    }
+
+    #[test]
+    fn postgres_recharge_rejects_a_currency_without_an_exchange_rate() {
+        let settings = RechargeSettingsModel {
+            base_currency_code: "USD".to_string(),
+            base_points_per_cny: "10".to_string(),
+            currency_to_cny_rates: BTreeMap::from([("CNY".to_string(), "1".to_string())]),
+        };
+
+        // A missing rate must surface as a configuration error, never silently
+        // borrow CNY's 1:1 rate (which would misprice EUR/USD packages).
+        for currency in ["EUR", "USD"] {
+            let error = compute_grant_amount("20.00", currency, 0, &settings)
+                .expect_err("missing currency rate must fail closed");
+            assert!(
+                error
+                    .message()
+                    .contains(&format!("recharge currency {currency} has no configured exchange rate")),
+                "unexpected error: {}",
+                error.message()
+            );
+        }
     }
 
     #[test]
