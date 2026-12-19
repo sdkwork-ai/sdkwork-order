@@ -134,4 +134,184 @@ describe("createSdkworkMembershipCheckoutService", () => {
       expect.objectContaining({ orderId: "order-58", reused: true }),
     ]);
   });
+
+  it("rejects malformed package ids and seat quantities before calling the order API", () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const { appService, create } = createAppService();
+    const service = createSdkworkMembershipCheckoutService({ appService });
+
+    for (const packageId of [undefined, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        service.createCheckout({
+          action: "purchase",
+          packageId: packageId as never,
+        }),
+      ).toThrow("A valid membership package is required.");
+    }
+    for (const quantity of [0, -1, 1.5, Number.NaN, 10_001]) {
+      expect(() =>
+        service.createCheckout({
+          action: "add_seats",
+          packageId: 58,
+          quantity,
+        }),
+      ).toThrow("between 1 and 10000");
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("sends a valid seat quantity as a decimal string and omits it for personal purchases", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const { appService, create } = createAppService();
+    const service = createSdkworkMembershipCheckoutService({ appService });
+
+    await service.createCheckout({ action: "purchase", packageId: 58, quantity: 5 });
+    await service.createCheckout({ action: "add_seats", packageId: 58, quantity: 10_000 });
+    await service.createCheckout({ action: "purchase", packageId: 58 });
+
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ quantity: "5" });
+    expect(create.mock.calls[1]?.[0]).toMatchObject({ quantity: "10000" });
+    expect(create.mock.calls[2]?.[0]).not.toHaveProperty("quantity");
+  });
+
+  it("validates quota recharge inputs and sends the synthetic package id when none is selected", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const { appService, create } = createAppService();
+    const service = createSdkworkMembershipCheckoutService({ appService });
+
+    await service.createCheckout({
+      action: "recharge",
+      grantQuantity: 5,
+      amountCny: " 12.50 ",
+    });
+    expect(create).toHaveBeenCalledWith(
+      {
+        action: "recharge",
+        packageId: "membership-quota-recharge",
+        paymentMethod: "wechat_pay",
+        paymentProduct: "mobile_cashier_h5",
+        grantQuantity: "5",
+        amount: "12.50",
+      },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+
+    for (const invalid of [
+      { grantQuantity: 0, amountCny: "1.00" },
+      { grantQuantity: 1.5, amountCny: "1.00" },
+      { grantQuantity: 1, amountCny: "0" },
+      { grantQuantity: 1, amountCny: "-1.00" },
+      { grantQuantity: 1, amountCny: "1e3" },
+      { grantQuantity: 1, amountCny: "1.234" },
+      { grantQuantity: 1, amountCny: "Infinity" },
+      { grantQuantity: 1, amountCny: "1.00", quantity: 1 },
+    ]) {
+      expect(() =>
+        service.createCheckout({
+          action: "recharge",
+          ...invalid,
+        } as never),
+      ).toThrow();
+    }
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates single-flight checkout promises by session and explicit idempotency key", async () => {
+    let session = "token-a";
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: session }));
+    const pending: Array<(value: unknown) => void> = [];
+    const create = vi.fn(
+      (_body: unknown, _params?: { idempotencyKey?: string }) =>
+        new Promise<unknown>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const appService = {
+      memberships: { orders: { create } },
+      orders: { paymentSuccess: { retrieve: vi.fn() } },
+      recharges: {},
+    } as unknown as SdkworkOrderAppService;
+    const service = createSdkworkMembershipCheckoutService({ appService });
+
+    const first = service.createCheckout({ action: "purchase", packageId: 58 });
+    const sameSession = service.createCheckout({ action: "purchase", packageId: 58 });
+    expect(create).toHaveBeenCalledTimes(1);
+
+    session = "token-b";
+    const otherSession = service.createCheckout({ action: "purchase", packageId: 58 });
+    const explicitA1 = service.createCheckout({
+      action: "purchase",
+      packageId: 58,
+      idempotencyKey: "  key-a  ",
+    });
+    const explicitA2 = service.createCheckout({
+      action: "purchase",
+      packageId: 58,
+      idempotencyKey: "key-a",
+    });
+    const explicitB = service.createCheckout({
+      action: "purchase",
+      packageId: 58,
+      idempotencyKey: "key-b",
+    });
+    expect(create).toHaveBeenCalledTimes(4);
+    expect(create.mock.calls.map((call) => call[1]?.idempotencyKey)).toEqual([
+      expect.any(String),
+      expect.any(String),
+      "key-a",
+      "key-b",
+    ]);
+
+    pending.forEach((resolve, index) => resolve({
+      item: {
+        amount: "58",
+        cashierUrl: `https://cashier.test/order-${index}`,
+        orderId: `order-${index}`,
+        packageId: "58",
+        status: "pending",
+      },
+    }));
+    await Promise.all([first, sameSession, otherSession, explicitA1, explicitA2, explicitB]);
+  });
+
+  it("generates an idempotency key when the caller only supplies whitespace", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const { appService, create } = createAppService();
+    const service = createSdkworkMembershipCheckoutService({ appService });
+
+    await service.createCheckout({
+      action: "purchase",
+      packageId: 58,
+      idempotencyKey: "   ",
+    });
+
+    const key = create.mock.calls[0]?.[1]?.idempotencyKey;
+    expect(typeof key).toBe("string");
+    expect(key.trim().length).toBeGreaterThan(0);
+  });
+
+  it("maps failed and pending order statuses from the payment-success probe", async () => {
+    configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "access-token" }));
+    const cases = [
+      [{ status: "pending_payment" }, "pending"],
+      [{ status: "cancelled" }, "failed"],
+      [{ status: "expired" }, "failed"],
+      [{ status: "paid" }, "completed"],
+    ] as const;
+
+    for (const [record, expected] of cases) {
+      const retrieve = vi.fn().mockResolvedValue({ item: record });
+      const appService = {
+        memberships: { orders: { create: vi.fn() } },
+        orders: { paymentSuccess: { retrieve } },
+        recharges: {},
+      } as unknown as SdkworkOrderAppService;
+      const service = createSdkworkMembershipCheckoutService({ appService });
+
+      await expect(service.getCheckoutStatus("order-58")).resolves.toMatchObject({
+        orderId: "order-58",
+        status: expected,
+      });
+    }
+  });
 });

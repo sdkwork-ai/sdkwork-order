@@ -769,6 +769,14 @@ export function createSdkworkCouponRechargeService(
  * is never consulted, but the wire contract still requires a package id.
  */
 const MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID = "membership-quota-recharge";
+const MAX_MEMBERSHIP_CHECKOUT_QUANTITY = 10_000;
+
+function normalizeMembershipCheckoutPackageId(value: number | undefined): string {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error("A valid membership package is required.");
+  }
+  return String(value);
+}
 
 export function createSdkworkMembershipCheckoutService(
   options: CreateSdkworkMembershipCheckoutServiceOptions = {},
@@ -784,8 +792,16 @@ export function createSdkworkMembershipCheckoutService(
       if (isRecharge) {
         const grantQuantity = input.grantQuantity ?? 0;
         const amount = input.amountCny?.trim() ?? "";
-        if (grantQuantity <= 0 || !amount || Number.isNaN(Number(amount)) || Number(amount) <= 0) {
+        if (
+          !Number.isSafeInteger(grantQuantity)
+          || grantQuantity <= 0
+          || !/^\d+(\.\d{1,2})?$/u.test(amount)
+          || Number(amount) <= 0
+        ) {
           throw new Error("Membership quota recharge requires a positive grantQuantity and amount.");
+        }
+        if (input.quantity !== undefined) {
+          throw new Error("Seat quantity is not valid for membership quota recharge.");
         }
       }
       // Recharge is priced from grantQuantity + amountCny, so a caller may omit
@@ -794,19 +810,47 @@ export function createSdkworkMembershipCheckoutService(
       const packageId = input.action === "recharge"
         ? (input.packageId === undefined
           ? MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_ID
-          : String(input.packageId).trim())
-        : String(input.packageId).trim();
-      if (input.action !== "recharge" && (!packageId || input.packageId <= 0)) {
-        throw new Error("A valid membership package is required.");
-      }
+          : normalizeMembershipCheckoutPackageId(input.packageId))
+        : normalizeMembershipCheckoutPackageId(input.packageId);
 
       const paymentProduct = input.paymentProduct ?? "mobile_cashier_h5";
       const paymentMethod = normalizeMembershipPaymentMethod(input.paymentMethod, paymentProduct);
-      // Seat quantity for organization (team) packages. Normalized to the wire
-      // decimal string and folded into the single-flight key so two different
-      // seat counts never share one in-flight checkout promise.
-      const quantity = input.quantity && input.quantity > 0 ? String(input.quantity) : undefined;
-      const singleFlightKey = [input.action, packageId, paymentMethod, paymentProduct, quantity ?? "", input.grantQuantity ?? "", input.amountCny ?? ""].join(":");
+      // Seat quantity for organization (team) packages is validated here so an
+      // invalid value never degrades into the backend's default of one seat.
+      // It is folded into the single-flight key so two different seat counts
+      // never share one in-flight checkout promise.
+      const requestedQuantity = input.quantity;
+      const quantity = requestedQuantity === undefined
+        ? undefined
+        : (() => {
+          if (
+            !Number.isSafeInteger(requestedQuantity)
+            || requestedQuantity < 1
+            || requestedQuantity > MAX_MEMBERSHIP_CHECKOUT_QUANTITY
+          ) {
+            throw new Error(
+              `Membership seat quantity must be an integer between 1 and ${MAX_MEMBERSHIP_CHECKOUT_QUANTITY}.`,
+            );
+          }
+          return String(requestedQuantity);
+        })();
+      const explicitIdempotencyKey = input.idempotencyKey?.trim() || undefined;
+      // A single-flight promise belongs to one signed-in session and one
+      // explicit purchase attempt. Sharing it across users or across distinct
+      // caller keys could hand one buyer another buyer's order.
+      const sessionTokens = getSdkworkOrderSessionTokens();
+      const sessionScope = `${sessionTokens.accessToken ?? ""}\u0000${sessionTokens.authToken ?? ""}`;
+      const singleFlightKey = [
+        sessionScope,
+        explicitIdempotencyKey ?? "",
+        input.action,
+        packageId,
+        paymentMethod,
+        paymentProduct,
+        quantity ?? "",
+        input.grantQuantity ?? "",
+        input.amountCny ?? "",
+      ].join("\u0000");
       const existing = inFlightCheckouts.get(singleFlightKey);
       if (existing) {
         return existing;
@@ -824,7 +868,7 @@ export function createSdkworkMembershipCheckoutService(
           : {}),
       };
       const checkout = (async () => {
-        const params = createSdkworkIdempotencyParams(input.idempotencyKey);
+        const params = createSdkworkIdempotencyParams(explicitIdempotencyKey);
         const response = await resolveAppService().memberships.orders.create(body, params);
         return normalizeMembershipCheckoutPayment(
           unwrapSdkworkOrderResource<unknown>(response, "Unable to create membership order."),
