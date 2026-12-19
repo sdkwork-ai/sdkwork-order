@@ -112,6 +112,55 @@ describe("createSdkworkTokenBankRechargeService", () => {
     expect(create.mock.calls[0][0]).not.toHaveProperty("packageId");
   });
 
+  it("reads the Token Bank credited amount from grantAmount when the legacy points field is zero", async () => {
+    const { appService } = createAppService({
+      create: {
+        item: {
+          amount: "90",
+          cashierUrl: "http://127.0.0.1:3901/cashier/recharge-order-900",
+          grantAmount: "125000000",
+          orderId: "order-token-bank-900",
+          points: 0,
+          status: "pending",
+          targetAsset: "token_bank",
+        },
+      },
+    });
+    const service = createSdkworkTokenBankRechargeService({ appService });
+
+    await expect(service.createOrder({ packageId: "recharge-900" })).resolves.toMatchObject({
+      orderId: "order-token-bank-900",
+      points: 125_000_000,
+      status: "pending",
+    });
+  });
+
+  it("keeps package grant amounts in micro-credits and bonus points in whole Compute Credits", async () => {
+    const { appService } = createAppService({
+      packages: {
+        items: [
+          {
+            id: "recharge-900",
+            priceAmount: "90",
+            currencyCode: "CNY",
+            bonusPoints: 20,
+            grantAmount: "125000000",
+            points: 0,
+          },
+        ],
+      },
+    });
+    const service = createSdkworkTokenBankRechargeService({ appService });
+
+    await expect(service.listPackages()).resolves.toEqual([
+      expect.objectContaining({
+        bonusPoints: 20,
+        grantAmount: 125_000_000,
+        points: 125_000_000,
+      }),
+    ]);
+  });
+
   it("reuses the generated idempotency key after a lost response and retires it after success", async () => {
     configureSdkworkOrderSessionTokenProvider(() => ({ accessToken: "token-bank-session" }));
     const { appService, create } = createAppService();

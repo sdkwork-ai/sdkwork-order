@@ -1144,13 +1144,17 @@ function normalizePointsRechargePackage(value: unknown): SdkworkPointsRechargePa
   if (!id) {
     return null;
   }
+  const grantAmount = toSdkworkOrderNumber(record.grantAmount);
+  const points = grantAmount > 0
+    ? grantAmount
+    : toSdkworkOrderNumber(record.points ?? record.bonusPoints);
   return {
     id,
     priceAmount: toSdkworkOrderNumber(record.priceAmount ?? record.price),
     currencyCode: toSdkworkOrderOptionalString(record.currencyCode) ?? "CNY",
     bonusPoints: toSdkworkOrderNumber(record.bonusPoints),
-    grantAmount: toSdkworkOrderNumber(record.grantAmount),
-    points: toSdkworkOrderNumber(record.points ?? record.grantAmount ?? record.bonusPoints),
+    grantAmount,
+    points,
   };
 }
 
@@ -1164,13 +1168,21 @@ function normalizePointsRechargePayment(value: unknown): SdkworkPointsRechargePa
   const providerQrCode = toSdkworkOrderOptionalString(
     record.qrCode ?? record.qrCodePayload ?? record.providerQrCode,
   );
+  // Account-value Token Bank orders serialize the real credited micro-credits in
+  // `grantAmount` and also emit `points: 0` (that legacy field only carries a
+  // value for the membership-points asset). Prefer a positive grant amount so a
+  // Token Bank purchase is never reported as zero credits.
+  const grantAmount = toSdkworkOrderNumber(record.grantAmount);
+  const points = grantAmount > 0
+    ? grantAmount
+    : toSdkworkOrderNumber(record.points ?? record.bonusPoints);
   return {
     amountCny: toNullableSdkworkOrderNumber(record.amountCny ?? record.amount),
     cashierUrl,
     expiresAt: toSdkworkOrderOptionalString(record.expiresAt),
     orderId: toSdkworkOrderOptionalString(record.orderId ?? record.id),
     orderNo: toSdkworkOrderOptionalString(record.orderNo ?? record.outTradeNo),
-    points: toSdkworkOrderNumber(record.points ?? record.grantAmount),
+    points,
     qrCode: paymentProduct === "mobile_cashier_h5" ? cashierUrl : providerQrCode ?? cashierUrl,
     status,
   };
