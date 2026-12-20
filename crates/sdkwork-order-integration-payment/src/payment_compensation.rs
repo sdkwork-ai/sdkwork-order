@@ -45,9 +45,11 @@ use sdkwork_payment_providers::{
 };
 use sdkwork_payment_repository_sqlx::{
     claim_due_payment_attempts_postgres, claim_due_refunds_postgres,
+    claim_paid_unfulfilled_membership_attempts_postgres,
     claim_succeeded_unsettled_payment_attempts_postgres,
     claim_succeeded_unsettled_refunds_postgres, ensure_provider_account_matches,
-    load_active_provider_account_postgres, load_claim_attempt_provider_context_postgres,
+    list_due_compensation_tenants_postgres, load_active_provider_account_postgres,
+    load_claim_attempt_provider_context_postgres,
     load_provider_account_for_existing_payment_postgres, provider_account_binding,
     ClaimedPaymentAttempt, ClaimedRefund,
 };
@@ -89,6 +91,9 @@ pub struct PaymentCompensationRunSummary {
     pub claimed_refunds: usize,
     /// Settled (`succeeded`) attempts claimed for order-side convergence.
     pub claimed_settled_attempts: usize,
+    /// Paid membership orders claimed because their fulfillment never
+    /// completed (the membership port failed after the order was paid).
+    pub claimed_membership_fulfillment_attempts: usize,
     /// Settled (`succeeded`) refunds claimed for order-side convergence.
     pub claimed_settled_refunds: usize,
     pub payment_events_applied: usize,
@@ -146,6 +151,7 @@ pub async fn run_payment_compensation_pass_with_registries(
         claimed_payment_attempts: 0,
         claimed_refunds: 0,
         claimed_settled_attempts: 0,
+        claimed_membership_fulfillment_attempts: 0,
         claimed_settled_refunds: 0,
         payment_events_applied: 0,
         converged_payments: 0,
@@ -158,19 +164,27 @@ pub async fn run_payment_compensation_pass_with_registries(
         skipped_unrepresentable: 0,
         errors: 0,
     };
-    let tenant_id = config.tenant_id.as_deref().unwrap_or("0");
     let organization_id = config.organization_id.as_deref();
-
-    let attempts = claim_due_payment_attempts_postgres(
-        pool,
-        tenant_id,
-        organization_id,
-        config.batch_size,
-        now_seconds,
-        config.min_age_seconds,
-    )
-    .await?;
-    summary.claimed_payment_attempts = attempts.len();
+    // `tenant_id = None` means "every tenant with due work" (the documented
+    // default). The claim queries are tenant-scoped, so enumerate the due
+    // tenants from the index. Running the scans with the sentinel tenant `0`
+    // matched no real tenant and turned the whole worker into a silent no-op.
+    let tenants = match config
+        .tenant_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(tenant_id) => vec![tenant_id.to_owned()],
+        None => {
+            list_due_compensation_tenants_postgres(
+                pool,
+                config.min_age_seconds,
+                config.batch_size.clamp(1, 1_000),
+            )
+            .await?
+        }
+    };
     let ports = StorePaymentNotifyPorts::postgres(
         pool.clone(),
         credentials.clone(),
@@ -182,147 +196,227 @@ pub async fn run_payment_compensation_pass_with_registries(
     );
     let refund_state_store = PostgresCommerceOrderStore::new(pool.clone());
 
-    for attempt in attempts {
-        match compensate_payment_attempt(
+    for tenant_id in tenants {
+        let tenant_id = tenant_id.as_str();
+        let attempts = claim_due_payment_attempts_postgres(
             pool,
-            credentials,
-            &ports,
-            settlement_ports,
-            payment_notify_registry,
-            &attempt,
+            tenant_id,
+            organization_id,
+            config.batch_size,
+            now_seconds,
+            config.min_age_seconds,
         )
-        .await
-        {
-            Ok(AppliedCompensation::Applied) => summary.payment_events_applied += 1,
-            Ok(AppliedCompensation::StillPending) => summary.payments_still_pending += 1,
-            Ok(AppliedCompensation::NotFound) => summary.payments_not_found += 1,
-            Ok(AppliedCompensation::Unrepresentable) => summary.skipped_unrepresentable += 1,
-            Err(error) => {
-                summary.errors += 1;
-                tracing::warn!(
-                    target = "order.payment_compensation",
-                    attempt_id = %attempt.id,
-                    error = ?error,
-                    "payment compensation pass failed for one attempt"
-                );
+        .await?;
+        summary.claimed_payment_attempts += attempts.len();
+
+        for attempt in attempts {
+            match compensate_payment_attempt(
+                pool,
+                credentials,
+                &ports,
+                settlement_ports,
+                payment_notify_registry,
+                &attempt,
+            )
+            .await
+            {
+                Ok(AppliedCompensation::Applied) => summary.payment_events_applied += 1,
+                Ok(AppliedCompensation::StillPending) => summary.payments_still_pending += 1,
+                Ok(AppliedCompensation::NotFound) => summary.payments_not_found += 1,
+                Ok(AppliedCompensation::Unrepresentable) => summary.skipped_unrepresentable += 1,
+                Err(error) => {
+                    summary.errors += 1;
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        attempt_id = %attempt.id,
+                        error = ?error,
+                        "payment compensation pass failed for one attempt"
+                    );
+                }
             }
         }
-    }
 
-    // Convergence sweep: attempts the payment side already settled
-    // (succeeded) whose owning order never recorded the payment success —
-    // the cross-domain crash window between webhook ingest and order-side
-    // settlement (or a settlement that kept failing after the PSP stopped
-    // retrying). No PSP query is involved: the succeeded attempt IS the
-    // fact, and a synthetic succeeded event re-enters the full notify
-    // framework so confirm → mark-paid → fulfillment run idempotently.
-    let settled_attempts = claim_succeeded_unsettled_payment_attempts_postgres(
-        pool,
-        tenant_id,
-        organization_id,
-        config.batch_size,
-        now_seconds,
-        config.min_age_seconds,
-    )
-    .await?;
-    summary.claimed_settled_attempts = settled_attempts.len();
-    for attempt in settled_attempts {
-        match converge_settled_payment_attempt(
-            &ports,
-            settlement_ports,
-            payment_notify_registry,
-            &attempt,
+        // Convergence sweep: attempts the payment side already settled
+        // (succeeded) whose owning order never recorded the payment success —
+        // the cross-domain crash window between webhook ingest and order-side
+        // settlement (or a settlement that kept failing after the PSP stopped
+        // retrying). No PSP query is involved: the succeeded attempt IS the
+        // fact, and a synthetic succeeded event re-enters the full notify
+        // framework so confirm → mark-paid → fulfillment run idempotently.
+        let settled_attempts = claim_succeeded_unsettled_payment_attempts_postgres(
+            pool,
+            tenant_id,
+            organization_id,
+            config.batch_size,
+            now_seconds,
+            config.min_age_seconds,
         )
-        .await
-        {
-            Ok(ConvergedPayment::Converged) => summary.converged_payments += 1,
-            Ok(ConvergedPayment::Unrepresentable) => summary.skipped_unrepresentable += 1,
-            Err(error) => {
-                summary.errors += 1;
-                tracing::warn!(
-                    target = "order.payment_compensation",
-                    attempt_id = %attempt.id,
-                    order_id = %attempt.order_id,
-                    error = ?error,
-                    "settled payment convergence failed for one attempt"
-                );
+        .await?;
+        summary.claimed_settled_attempts += settled_attempts.len();
+        for attempt in settled_attempts {
+            match converge_settled_payment_attempt(
+                &ports,
+                settlement_ports,
+                payment_notify_registry,
+                &attempt,
+            )
+            .await
+            {
+                Ok(ConvergedPayment::Converged) => summary.converged_payments += 1,
+                Ok(ConvergedPayment::Unrepresentable) => summary.skipped_unrepresentable += 1,
+                Err(error) => {
+                    summary.errors += 1;
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        attempt_id = %attempt.id,
+                        order_id = %attempt.order_id,
+                        error = ?error,
+                        "settled payment convergence failed for one attempt"
+                    );
+                }
             }
         }
-    }
 
-    // Refund convergence is the counterpart to the settled-attempt sweep:
-    // Payment may have persisted succeeded before the order rejected settlement
-    // or crashed. Because terminal refunds are absent from claim_due_refunds,
-    // this independent claim is required; otherwise a successful provider
-    // refund could remain unrecorded by the order forever.
-    let settled_refunds = claim_succeeded_unsettled_refunds_postgres(
-        pool,
-        tenant_id,
-        organization_id,
-        config.batch_size,
-        now_seconds,
-        config.min_age_seconds,
-    )
-    .await?;
-    summary.claimed_settled_refunds = settled_refunds.len();
-    for refund in settled_refunds {
-        match converge_settled_refund(
+        // Paid membership orders whose fulfillment never completed: the order was
+        // marked paid (the PSP success was recorded), but the membership
+        // entitlement port failed before it credited the subscription. The webhook
+        // retry window is over, so without this sweep the buyer would have paid and
+        // never received the plan. Re-enter the same idempotent settlement with the
+        // already-succeeded attempt; the membership fulfillment key makes the
+        // retry deliver exactly once. The per-order attempt counter bounds a
+        // permanently invalid order.
+        let membership_attempts = claim_paid_unfulfilled_membership_attempts_postgres(
             pool,
-            &ports,
-            &refund_state_store,
-            refund_notify_registry,
-            &refund,
+            tenant_id,
+            organization_id,
+            config.batch_size,
+            now_seconds,
+            config.min_age_seconds,
         )
-        .await
-        {
-            Ok(ConvergedRefund::Converged) => summary.converged_refunds += 1,
-            Ok(ConvergedRefund::Unrepresentable) => summary.skipped_unrepresentable += 1,
-            Err(error) => {
-                summary.errors += 1;
-                tracing::warn!(
-                    target = "order.payment_compensation",
-                    refund_no = %refund.refund_no,
-                    order_id = %refund.order_id,
-                    error = ?error,
-                    "settled refund convergence failed for one refund"
-                );
+        .await?;
+        summary.claimed_membership_fulfillment_attempts += membership_attempts.len();
+        for attempt in membership_attempts {
+            let mut failed = false;
+            match converge_settled_payment_attempt(
+                &ports,
+                settlement_ports,
+                payment_notify_registry,
+                &attempt,
+            )
+            .await
+            {
+                Ok(ConvergedPayment::Converged) => summary.converged_payments += 1,
+                Ok(ConvergedPayment::Unrepresentable) => {
+                    summary.skipped_unrepresentable += 1;
+                    failed = true;
+                }
+                Err(error) => {
+                    summary.errors += 1;
+                    failed = true;
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        attempt_id = %attempt.id,
+                        order_id = %attempt.order_id,
+                        error = ?error,
+                        "paid membership fulfillment convergence failed for one attempt"
+                    );
+                }
+            }
+            if failed {
+                // Count this order's failed re-dispatch so a permanent failure
+                // stops being claimed after the bounded number of attempts.
+                if let Err(mark_error) = refund_state_store
+                    .record_membership_fulfillment_retry_failure(
+                        &attempt.tenant_id,
+                        attempt.organization_id.as_deref(),
+                        &attempt.order_id,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        order_id = %attempt.order_id,
+                        error = ?mark_error,
+                        "failed to record membership fulfillment retry failure"
+                    );
+                }
             }
         }
-    }
 
-    let refunds = claim_due_refunds_postgres(
-        pool,
-        tenant_id,
-        organization_id,
-        config.batch_size,
-        now_seconds,
-        config.min_age_seconds,
-    )
-    .await?;
-    summary.claimed_refunds = refunds.len();
-    for refund in refunds {
-        match compensate_refund(
+        // Refund convergence is the counterpart to the settled-attempt sweep:
+        // Payment may have persisted succeeded before the order rejected settlement
+        // or crashed. Because terminal refunds are absent from claim_due_refunds,
+        // this independent claim is required; otherwise a successful provider
+        // refund could remain unrecorded by the order forever.
+        let settled_refunds = claim_succeeded_unsettled_refunds_postgres(
             pool,
-            credentials,
-            &ports,
-            &refund_state_store,
-            refund_notify_registry,
-            &refund,
+            tenant_id,
+            organization_id,
+            config.batch_size,
+            now_seconds,
+            config.min_age_seconds,
         )
-        .await
-        {
-            Ok(AppliedCompensation::Applied) => summary.refund_events_applied += 1,
-            Ok(AppliedCompensation::StillPending) => summary.refunds_still_processing += 1,
-            Ok(AppliedCompensation::NotFound) => summary.refunds_not_found += 1,
-            Ok(AppliedCompensation::Unrepresentable) => summary.skipped_unrepresentable += 1,
-            Err(error) => {
-                summary.errors += 1;
-                tracing::warn!(
-                    target = "order.payment_compensation",
-                    refund_no = %refund.refund_no,
-                    error = ?error,
-                    "refund compensation pass failed for one refund"
-                );
+        .await?;
+        summary.claimed_settled_refunds += settled_refunds.len();
+        for refund in settled_refunds {
+            match converge_settled_refund(
+                pool,
+                &ports,
+                &refund_state_store,
+                refund_notify_registry,
+                &refund,
+            )
+            .await
+            {
+                Ok(ConvergedRefund::Converged) => summary.converged_refunds += 1,
+                Ok(ConvergedRefund::Unrepresentable) => summary.skipped_unrepresentable += 1,
+                Err(error) => {
+                    summary.errors += 1;
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        refund_no = %refund.refund_no,
+                        order_id = %refund.order_id,
+                        error = ?error,
+                        "settled refund convergence failed for one refund"
+                    );
+                }
+            }
+        }
+
+        let refunds = claim_due_refunds_postgres(
+            pool,
+            tenant_id,
+            organization_id,
+            config.batch_size,
+            now_seconds,
+            config.min_age_seconds,
+        )
+        .await?;
+        summary.claimed_refunds += refunds.len();
+        for refund in refunds {
+            match compensate_refund(
+                pool,
+                credentials,
+                &ports,
+                &refund_state_store,
+                refund_notify_registry,
+                &refund,
+            )
+            .await
+            {
+                Ok(AppliedCompensation::Applied) => summary.refund_events_applied += 1,
+                Ok(AppliedCompensation::StillPending) => summary.refunds_still_processing += 1,
+                Ok(AppliedCompensation::NotFound) => summary.refunds_not_found += 1,
+                Ok(AppliedCompensation::Unrepresentable) => summary.skipped_unrepresentable += 1,
+                Err(error) => {
+                    summary.errors += 1;
+                    tracing::warn!(
+                        target = "order.payment_compensation",
+                        refund_no = %refund.refund_no,
+                        error = ?error,
+                        "refund compensation pass failed for one refund"
+                    );
+                }
             }
         }
     }

@@ -176,6 +176,85 @@ impl PostgresCommerceOrderStore {
 }
 
 impl PostgresCommerceOrderStore {
+    /// Marks a paid membership order's order-side fulfillment as completed
+    /// after the membership fulfillment port accepted the settlement.
+    ///
+    /// Membership entitlement mutation is owned by the membership service, so
+    /// the order only records the delivery milestone here. Replay-safe: an
+    /// already fulfilled order (or one no longer in `paid` status, e.g. a
+    /// refund in progress) is left untouched.
+    pub async fn mark_membership_order_fulfilled(
+        &self,
+        attempt: &OrderPaymentSettlementAttempt,
+    ) -> Result<(), CommerceServiceError> {
+        let now = paid_at_now();
+        sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_status = 'fulfilled',
+                updated_at = CAST($1 AS TIMESTAMPTZ)
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND (organization_id = CAST($3 AS TEXT)
+                   OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
+              AND subject = 'membership'
+              AND LOWER(COALESCE(payment_status, '')) IN ('success', 'succeeded', 'paid')
+              AND LOWER(COALESCE(status, '')) = 'paid'
+              AND LOWER(COALESCE(fulfillment_status, '')) = 'unfulfilled'
+            "#,
+        )
+        .bind(&now)
+        .bind(&attempt.tenant_id)
+        .bind(attempt.organization_id.as_deref())
+        .bind(&attempt.owner_user_id)
+        .bind(&attempt.order_id)
+        .execute(self.pool())
+        .await
+        .map_err(|error| {
+            map_sqlx_store_error("failed to mark membership order fulfilled", error)
+        })?;
+        Ok(())
+    }
+
+    /// Counts one failed convergence re-dispatch for a paid membership order
+    /// that is still unfulfilled. The compensation claim stops claiming the
+    /// order after a bounded number of attempts so a permanently invalid
+    /// fulfillment snapshot cannot occupy the worker batch forever.
+    pub async fn record_membership_fulfillment_retry_failure(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        order_id: &str,
+    ) -> Result<(), CommerceServiceError> {
+        sqlx::query(
+            r#"
+            UPDATE commerce_order
+            SET fulfillment_credit_attempt = COALESCE(fulfillment_credit_attempt, 0) + 1,
+                updated_at = NOW()
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND (organization_id = CAST($2 AS TEXT)
+                   OR (organization_id = '0' AND $2 IS NULL))
+              AND id = CAST($3 AS TEXT)
+              AND subject = 'membership'
+              AND LOWER(COALESCE(status, '')) = 'paid'
+              AND LOWER(COALESCE(fulfillment_status, '')) = 'unfulfilled'
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(organization_id)
+        .bind(order_id)
+        .execute(self.pool())
+        .await
+        .map_err(|error| {
+            map_sqlx_store_error(
+                "failed to record membership fulfillment retry failure",
+                error,
+            )
+        })?;
+        Ok(())
+    }
+
     /// Marks the owner order cancelled after a provider payment failure or
     /// closure webhook. Terminal orders (already paid, fulfilled, cancelled,
     /// closed, expired) are preserved so a late failure callback can never
@@ -730,6 +809,13 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
             PostgresCommerceOrderStore::mark_owner_order_payment_succeeded(self, attempt, paid_at)
                 .await
         })
+    }
+
+    fn mark_owner_order_fulfilled<'a>(
+        &'a self,
+        attempt: &'a OrderPaymentSettlementAttempt,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async move { self.mark_membership_order_fulfilled(attempt).await })
     }
 }
 

@@ -7,6 +7,7 @@
 //! application, and order-side settlement — against real PostgreSQL.
 //! Skipped when `SDKWORK_DATABASE_TEST_POSTGRES_URL` is not configured.
 
+use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_order_integration_payment::{
     run_payment_compensation_pass, PaymentCompensationPassConfig,
 };
@@ -15,7 +16,11 @@ use sdkwork_order_repository_sqlx::{
     PostgresCommerceRechargeStore,
 };
 use sdkwork_order_service::{
-    AccountPointsCreditFuture, AccountPointsCreditPort, FulfillPaidPhysicalOrderRequest,
+    AccountPointsCreditFuture, AccountPointsCreditPort, CouponSubscriptionFulfillmentOutcome,
+    CouponSubscriptionFulfillmentRequest, FulfillPaidPhysicalOrderRequest,
+    MembershipPurchaseFulfillmentFuture, MembershipPurchaseFulfillmentOutcome,
+    MembershipPurchaseFulfillmentPort, MembershipPurchaseFulfillmentRequest,
+    MembershipQuotaRechargeFulfillmentOutcome, MembershipQuotaRechargeFulfillmentRequest,
     NoopAccountValueLedgerPort, NoopAppTemplatePurchaseFulfillmentPort, NoopCouponRedemptionPort,
     NoopMembershipPurchaseFulfillmentPort, NoopPromotionDiscountPort, OwnerOrderSettlementPorts,
     PhysicalGoodsFulfillmentOutcome, PhysicalGoodsFulfillmentPort, PhysicalGoodsFuture,
@@ -75,6 +80,8 @@ async fn reset_fixture_tenant(pool: &PgPool) {
         "DELETE FROM commerce_payment_event WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_payment_attempt WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_payment_intent WHERE tenant_id = 'tenant-1'",
+        "DELETE FROM commerce_order_amount_breakdown WHERE tenant_id = 'tenant-1'",
+        "DELETE FROM commerce_order_item WHERE tenant_id = 'tenant-1'",
         "DELETE FROM commerce_order WHERE tenant_id = 'tenant-1'",
     ] {
         let _ = sqlx::query(sql).execute(pool).await;
@@ -265,6 +272,96 @@ async fn order_refund_status(pool: &PgPool, order_id: &str) -> String {
         .unwrap_or_default()
 }
 
+async fn order_fulfillment_status(pool: &PgPool, order_id: &str) -> String {
+    sqlx::query_scalar("SELECT COALESCE(fulfillment_status, '') FROM commerce_order WHERE id = $1")
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_default()
+}
+
+/// Seeds a paid membership order whose entitlement was never delivered: the
+/// payment is confirmed (`payment_status = success`) and the order is `paid`,
+/// but the membership fulfillment port failed, leaving
+/// `fulfillment_status = 'unfulfilled'`. The order line carries the immutable
+/// membership snapshot the settlement context reads.
+async fn insert_unfulfilled_membership_order(
+    pool: &PgPool,
+    order_id: &str,
+    created_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM commerce_order_item WHERE order_id = $1")
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM commerce_order_amount_breakdown WHERE order_id = $1")
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM commerce_order WHERE id = $1")
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order
+            (id, tenant_id, organization_id, owner_user_id, order_no, status, subject,
+             currency_code, payment_status, fulfillment_status, refund_status,
+             membership_action, request_no, idempotency_key,
+             paid_at, created_at, updated_at)
+        VALUES
+            ($1, 'tenant-1', '0', 'user-1', $1, 'paid', 'membership',
+             'CNY', 'success', 'unfulfilled', 'none',
+             'purchase', $1, $1, $2::timestamptz, $2::timestamptz, $2::timestamptz)
+        "#,
+    )
+    .bind(order_id)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_item
+            (id, tenant_id, organization_id, order_id, sku_id, sku_snapshot_json, title,
+             quantity, unit_price_amount, discount_amount, tax_amount, total_amount,
+             fulfillment_status, refund_status, created_at)
+        VALUES
+            ($1, 'tenant-1', '0', $2, 'sku-membership-comp', $3, 'Membership comp',
+             1, 100, 0, 0, 100, 'unfulfilled', 'none', $4::timestamptz)
+        "#,
+    )
+    .bind(format!("{order_id}-item"))
+    .bind(order_id)
+    .bind(r#"{"action":"purchase","packageId":"21","quantity":1,"currencyCode":"CNY"}"#)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"
+        INSERT INTO commerce_order_amount_breakdown
+            (id, tenant_id, organization_id, order_id, allocation_type, original_amount,
+             discount_amount, payable_amount, currency_code, created_at)
+        VALUES
+            ($1, 'tenant-1', '0', $2, 'order_total', 100, 0, 100, 'CNY', $3::timestamptz)
+        "#,
+    )
+    .bind(format!("{order_id}-total"))
+    .bind(order_id)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    insert_payment_attempt(
+        pool,
+        &format!("{order_id}-attempt"),
+        order_id,
+        &format!("{order_id}-trade"),
+        "succeeded",
+        created_at,
+    )
+    .await?;
+    Ok(())
+}
+
 async fn webhook_event_count(pool: &PgPool, provider_code: &str, out_trade_no: &str) -> i64 {
     sqlx::query_scalar(
         r#"
@@ -333,6 +430,47 @@ impl PhysicalGoodsFulfillmentPort for AcceptingPhysicalGoodsFulfillmentPort {
                 replayed: false,
                 fulfillment_status: "awaiting_shipment".to_owned(),
             })
+        })
+    }
+}
+
+/// Membership fulfillment port that accepts the paid settlement, so the test
+/// can assert the order-side fulfillment milestone and the compensation retry.
+struct AcceptingMembershipFulfillmentPort;
+
+impl MembershipPurchaseFulfillmentPort for AcceptingMembershipFulfillmentPort {
+    fn fulfill_membership_purchase<'a>(
+        &'a self,
+        _request: MembershipPurchaseFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipPurchaseFulfillmentOutcome> {
+        Box::pin(async move {
+            Ok(MembershipPurchaseFulfillmentOutcome {
+                accepted: true,
+                replayed: false,
+                fulfillment_status: "active".to_owned(),
+            })
+        })
+    }
+
+    fn fulfill_coupon_subscription<'a>(
+        &'a self,
+        _request: CouponSubscriptionFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, CouponSubscriptionFulfillmentOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership coupon subscription fulfillment is not part of this test",
+            ))
+        })
+    }
+
+    fn fulfill_membership_quota_recharge<'a>(
+        &'a self,
+        _request: MembershipQuotaRechargeFulfillmentRequest,
+    ) -> MembershipPurchaseFulfillmentFuture<'a, MembershipQuotaRechargeFulfillmentOutcome> {
+        Box::pin(async move {
+            Err(CommerceServiceError::unsupported_capability(
+                "membership quota recharge fulfillment is not part of this test",
+            ))
         })
     }
 }
@@ -596,4 +734,93 @@ async fn compensation_pass_respects_scan_window_and_terminal_states() {
     assert_eq!(1, summary.claimed_payment_attempts);
     assert_eq!(0, summary.claimed_refunds);
     assert_eq!(0, summary.errors);
+}
+
+#[tokio::test]
+async fn paid_membership_order_without_fulfillment_is_recovered_and_marked_fulfilled() {
+    let _guard = TEST_LOCK.lock().await;
+    let Some(pool) = fixture().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    reset_fixture_tenant(&pool).await;
+    insert_unfulfilled_membership_order(&pool, "order-comp-membership", &minutes_ago_iso(10))
+        .await
+        .expect("seed paid unfulfilled membership order");
+    assert_eq!(
+        "unfulfilled",
+        order_fulfillment_status(&pool, "order-comp-membership").await
+    );
+
+    let settlement = TestSettlement::new(pool.clone());
+    let mut ports = settlement.ports();
+    ports.membership_port = &AcceptingMembershipFulfillmentPort;
+    let summary = run_payment_compensation_pass(
+        &pool,
+        &ProviderCredentialBundle::from_env(),
+        ports,
+        &default_config(),
+    )
+    .await
+    .expect("compensation pass must run");
+
+    assert_eq!(1, summary.claimed_membership_fulfillment_attempts);
+    assert_eq!(1, summary.converged_payments);
+    assert_eq!(0, summary.errors);
+    assert_eq!(
+        "fulfilled",
+        order_fulfillment_status(&pool, "order-comp-membership").await,
+        "an accepted membership settlement must record the order-side delivery milestone",
+    );
+
+    // Idempotent replay: a fulfilled order is no longer claimed, and the
+    // membership fulfillment key means a manual webhook replay cannot double-credit.
+    let mut ports = settlement.ports();
+    ports.membership_port = &AcceptingMembershipFulfillmentPort;
+    let again = run_payment_compensation_pass(
+        &pool,
+        &ProviderCredentialBundle::from_env(),
+        ports,
+        &default_config(),
+    )
+    .await
+    .expect("replayed compensation pass must run");
+    assert_eq!(0, again.claimed_membership_fulfillment_attempts);
+    assert_eq!(0, again.errors);
+}
+
+#[tokio::test]
+async fn compensation_pass_without_tenant_filter_scans_due_tenants() {
+    let _guard = TEST_LOCK.lock().await;
+    let Some(pool) = fixture().await else {
+        eprintln!("SKIP: SDKWORK_DATABASE_TEST_POSTGRES_URL is not configured");
+        return;
+    };
+    reset_fixture_tenant(&pool).await;
+    insert_unfulfilled_membership_order(&pool, "order-comp-membership-all", &minutes_ago_iso(10))
+        .await
+        .expect("seed paid unfulfilled membership order");
+
+    let settlement = TestSettlement::new(pool.clone());
+    let mut ports = settlement.ports();
+    ports.membership_port = &AcceptingMembershipFulfillmentPort;
+    // Documented default: tenant filter unset scans every tenant with due work
+    // instead of silently scanning the sentinel tenant `0`.
+    let config = PaymentCompensationPassConfig {
+        tenant_id: None,
+        organization_id: None,
+        batch_size: 100,
+        min_age_seconds: 60,
+    };
+    let summary =
+        run_payment_compensation_pass(&pool, &ProviderCredentialBundle::from_env(), ports, &config)
+            .await
+            .expect("compensation pass must run");
+    assert_eq!(1, summary.claimed_membership_fulfillment_attempts);
+    assert_eq!(1, summary.converged_payments);
+    assert_eq!(0, summary.errors);
+    assert_eq!(
+        "fulfilled",
+        order_fulfillment_status(&pool, "order-comp-membership-all").await,
+    );
 }

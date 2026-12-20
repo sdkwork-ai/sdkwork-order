@@ -5,6 +5,15 @@ pub fn order_points_recharge_e2e_migration_sql() -> &'static str {
 }
 
 pub fn split_order_e2e_sql_statements(sql: &str) -> Vec<String> {
+    // Strip `--` comment lines BEFORE splitting on `;`: a semicolon inside a
+    // SQL comment (for example "…query uses; membership remains the owning")
+    // would otherwise leave the comment tail as a bogus standalone statement,
+    // and the whole DB-backed fixture would fail to bootstrap.
+    let sql = sql
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect::<Vec<_>>()
+        .join("\n");
     sql.split(';')
         .map(|chunk| {
             chunk
@@ -66,9 +75,7 @@ pub fn order_postgres_test_schema_from_env() -> Result<Option<String>, String> {
 /// Pool options honoring the optional test schema, so auxiliary pools a
 /// suite builds for itself stay in the same isolated schema as the
 /// fixture pool.
-pub fn order_postgres_test_pool_options(
-    max_connections: u32,
-) -> Result<PgPoolOptions, String> {
+pub fn order_postgres_test_pool_options(max_connections: u32) -> Result<PgPoolOptions, String> {
     let mut pool_options = PgPoolOptions::new().max_connections(max_connections);
     if let Some(schema) = order_postgres_test_schema_from_env()? {
         pool_options = pool_options.after_connect(move |connection, _| {

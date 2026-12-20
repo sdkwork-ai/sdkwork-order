@@ -94,6 +94,25 @@ pub trait OwnerOrderPaymentStatePort: Send + Sync {
         paid_at: &'a str,
     ) -> OwnerOrderPaymentConfirmationFuture<'a, OwnerOrderPaymentStateOutcome>;
 
+    /// Records that the capability-owned fulfillment accepted the paid
+    /// settlement and the purchased entitlement now exists.
+    ///
+    /// Membership subscription orders have no order-side fulfillment state
+    /// machine of their own: their credit/activation happens in the membership
+    /// service. Without this mark a paid membership order keeps
+    /// `fulfillment_status = 'unfulfilled'`, so operations cannot tell a
+    /// delivered subscription from a lost fulfillment, and the convergence
+    /// sweep has no way to find paid-but-unfulfilled orders. Replay-safe: an
+    /// already fulfilled order stays fulfilled. The default is a no-op so
+    /// test doubles and deployments without the order state store keep
+    /// compiling.
+    fn mark_owner_order_fulfilled<'a>(
+        &'a self,
+        _attempt: &'a OrderPaymentSettlementAttempt,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Durably records failed promotion settlement. Replays upsert the same
     /// order task; the remote promotion operation itself is idempotent.
     fn enqueue_promotion_discount_retry<'a>(

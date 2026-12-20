@@ -306,6 +306,18 @@ pub async fn settle_owner_order_after_payment_success_with_registry(
     )
     .await?;
 
+    // Membership entitlement ownership lives in the membership service, so the
+    // order cannot observe the credit directly. Once the membership fulfillment
+    // port accepted the settlement, record the delivery milestone on the order:
+    // operations can then tell a fulfilled subscription from a paid order whose
+    // credit never landed, and the convergence sweep can retry the latter.
+    if subject_kind == OrderSubjectKind::Membership && fulfillment.accepted {
+        ports
+            .order_state_store
+            .mark_owner_order_fulfilled(attempt)
+            .await?;
+    }
+
     // A paid order must move its promotion discount reservation from
     // `reserved` to `used`. The order is already paid and fulfilled at this
     // point, so a promotion outage is logged rather than turning a successful
