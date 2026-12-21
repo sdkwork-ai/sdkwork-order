@@ -41,13 +41,14 @@ use crate::subject::{app_runtime_subject_from_contexts, AppRuntimeSubject};
 /// `wechat_pay`/`alipay` 是收银台展示层方法（落到 native 扫码），
 /// `wechat_jsapi`（微信 App 内拉起，需 openid）、`wechat_h5`（手机浏览器 H5 跳转）
 /// 与 `alipay_wap`（H5/WAP 跳转）是环境差异化的渠道方法。
+/// `balance` 暂不在白名单：订单侧只能把支付方式转给支付服务，而支付服务还没有
+/// balance 的 method/channel/provider 实现；接受它只会得到一个无法选出渠道的支付。
 const ALLOWED_PAYMENT_METHODS: &[&str] = &[
     "wechat_pay",
     "wechat_h5",
     "wechat_jsapi",
     "alipay",
     "alipay_wap",
-    "balance",
 ];
 
 pub type CommerceOrderFuture<'a, T> =
@@ -1204,7 +1205,9 @@ impl OrderPaymentRecordStore for PostgresCommercePaymentRecordStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{order_payment_succeeded, payment_success_organization_scopes};
+    use super::{
+        order_payment_succeeded, payment_success_organization_scopes, validate_payment_method,
+    };
     use sdkwork_order_service::OrderOwnerPaymentStatus;
 
     #[test]
@@ -1216,6 +1219,16 @@ mod tests {
         assert_eq!(
             vec![Some("org-1".to_owned())],
             payment_success_organization_scopes(Some(" org-1 "))
+        );
+    }
+
+    #[test]
+    fn balance_is_rejected_until_the_payment_service_can_charge_it() {
+        let error = validate_payment_method(Some("balance")).expect_err("balance must be rejected");
+        assert!(error.contains("payment method must be one of"));
+        assert_eq!(
+            validate_payment_method(Some("wechat_pay")).expect("wechat_pay"),
+            "wechat_pay"
         );
     }
 

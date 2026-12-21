@@ -38,7 +38,7 @@ use crate::subject::{app_runtime_subject_from_contexts, AppRuntimeSubject};
 pub(crate) fn payment_expire_seconds() -> i64 {
     sdkwork_order_service::payment_expire_seconds()
 }
-const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay", "balance"];
+const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay"];
 /// Cashier product that resolves its provider after the order exists. Shared
 /// with the app-template family, which pays through the same seam.
 pub(crate) const DEFAULT_PAYMENT_PRODUCT: &str = "mobile_cashier_h5";

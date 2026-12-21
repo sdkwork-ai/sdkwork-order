@@ -47,7 +47,7 @@ use crate::owner_order_payment_enrich::enriched_postgres_owner_order_payments;
 use crate::subject::{app_runtime_subject_from_contexts, AppRuntimeSubject};
 
 const PLATFORM_ORGANIZATION_SCOPE_SENTINEL: &str = "0";
-const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay", "balance"];
+const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay"];
 /// Stored snapshot value for an order paid through the H5 cashier, which picks
 /// its provider after the order exists.
 const CASHIER_PAYMENT_METHOD: &str = "cashier";

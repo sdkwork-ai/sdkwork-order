@@ -65,7 +65,7 @@ fn payment_expire_minutes() -> i64 {
 }
 
 /// 允许的支付方式白名单。新增支付方式时只需扩展此处。
-const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay", "balance"];
+const ALLOWED_PAYMENT_METHODS: &[&str] = &["wechat_pay", "alipay"];
 
 pub type CommerceRechargeCheckoutFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
