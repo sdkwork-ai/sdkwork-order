@@ -192,6 +192,7 @@ struct OrderSummaryResponse {
     paid_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     discount_amount: Option<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     quantity: i64,
     created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,6 +237,7 @@ struct OrderDetailResponse {
 struct OrderItemResponse {
     id: String,
     product_name: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     quantity: i64,
     unit_price: String,
     total_amount: String,
@@ -284,6 +286,7 @@ struct OrderClassificationResponse {
 #[serde(rename_all = "camelCase")]
 struct OrderSceneFacetResponse {
     scene: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     count: i64,
 }
 
@@ -291,6 +294,7 @@ struct OrderSceneFacetResponse {
 #[serde(rename_all = "camelCase")]
 struct OrderTagFacetResponse {
     tag: String,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     count: i64,
 }
 
@@ -299,6 +303,7 @@ struct OrderTagFacetResponse {
 struct OrderFacetResponse {
     scenes: Vec<OrderSceneFacetResponse>,
     tags: Vec<OrderTagFacetResponse>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
     total_orders: i64,
 }
 
@@ -1532,5 +1537,68 @@ mod admin_refund_request_tests {
             "missing targetAsset must be reported as a validation error: {body}"
         );
         assert!(refunds.commands().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod order_wire_serialization_tests {
+    use super::{
+        OrderFacetResponse, OrderItemResponse, OrderSceneFacetResponse, OrderSummaryResponse,
+        OrderTagFacetResponse,
+    };
+
+    #[test]
+    fn int64_order_fields_cross_the_wire_as_decimal_strings() {
+        let summary = OrderSummaryResponse {
+            order_id: "order-1".to_owned(),
+            order_sn: "SO-1".to_owned(),
+            status: "paid".to_owned(),
+            status_name: "Paid".to_owned(),
+            subject: "Points".to_owned(),
+            total_amount: "9007199254740993".to_owned(),
+            currency_code: "USD".to_owned(),
+            paid_amount: None,
+            discount_amount: None,
+            quantity: 9_007_199_254_740_993,
+            created_at: "2026-12-21T00:00:00Z".to_owned(),
+            pay_time: None,
+            expire_time: None,
+            payment_method: None,
+            partner_id: None,
+            partner_name: None,
+            partner_level_no: None,
+            partner_status: None,
+            scene: "recharge".to_owned(),
+            tags: Vec::new(),
+            remark: None,
+        };
+        let summary = serde_json::to_value(&summary).expect("order summary json");
+        assert_eq!(summary["quantity"], "9007199254740993");
+
+        let item = OrderItemResponse {
+            id: "item-1".to_owned(),
+            product_name: "Points".to_owned(),
+            quantity: 2,
+            unit_price: "1".to_owned(),
+            total_amount: "2".to_owned(),
+        };
+        let item = serde_json::to_value(&item).expect("order item json");
+        assert_eq!(item["quantity"], "2");
+
+        let facets = OrderFacetResponse {
+            scenes: vec![OrderSceneFacetResponse {
+                scene: "recharge".to_owned(),
+                count: 3,
+            }],
+            tags: vec![OrderTagFacetResponse {
+                tag: "vip".to_owned(),
+                count: 4,
+            }],
+            total_orders: 5,
+        };
+        let facets = serde_json::to_value(&facets).expect("order facet json");
+        assert_eq!(facets["totalOrders"], "5");
+        assert_eq!(facets["scenes"][0]["count"], "3");
+        assert_eq!(facets["tags"][0]["count"], "4");
     }
 }
