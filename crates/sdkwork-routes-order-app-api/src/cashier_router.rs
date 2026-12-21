@@ -65,6 +65,19 @@ const ANONYMOUS_PAYMENT_METHODS: &[&str] = &[
     "alipay_wap",
 ];
 
+/// Platform scene for a cashier payment method, in the vocabulary used by
+/// channel `scene_code` and route-rule `client_platform` (`web` / `api` /
+/// `mini_program`). The cashier used to send no scene at all, so those
+/// operator configurations never matched cashier-page payments.
+fn cashier_payment_scene(payment_method: &str) -> Option<&'static str> {
+    match payment_method.trim().to_ascii_lowercase().as_str() {
+        "wechat_pay" => Some("api"),
+        "wechat_h5" | "alipay" | "alipay_wap" => Some("web"),
+        "wechat_jsapi" => Some("mini_program"),
+        _ => None,
+    }
+}
+
 #[derive(Clone)]
 pub struct AppCashierState {
     pool: PgPool,
@@ -380,6 +393,7 @@ async fn create_cashier_payment(
     );
     let payment_request_key =
         cashier_payment_request_key(&claims.token_id, &payment_method, payer_key.as_deref());
+    let payment_scene = cashier_payment_scene(&payment_method).map(str::to_owned);
     let command = match PayOwnerOrderCommand::new(PayOwnerOrderCommandInput {
         tenant_id: claims.tenant_id.clone(),
         organization_id: order.organization_id.clone(),
@@ -388,9 +402,11 @@ async fn create_cashier_payment(
         owner_user_id: order.owner_user_id.clone(),
         order_id: order.order_id.clone(),
         payment_method: payment_method.clone(),
-        // The cashier scene is display metadata, not a provider selector: the
-        // provider method key comes from `payment_method`.
-        payment_scene: None,
+        // The provider method key still comes from `payment_method`; the scene
+        // is the platform hint used by channel `scene_code` preference and
+        // route-rule `client_platform` matching. The payment service keeps the
+        // persisted scene unchanged for the same request.
+        payment_scene,
         payment_attempt_callback_payload: None,
         payment_metadata,
         request_no: payment_request_key.clone(),
@@ -781,6 +797,16 @@ mod tests {
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"wechat_jsapi"));
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"wechat_h5"));
         assert!(ANONYMOUS_PAYMENT_METHODS.contains(&"alipay_wap"));
+    }
+
+    #[test]
+    fn cashier_payment_scene_maps_methods_to_channel_platforms() {
+        assert_eq!(cashier_payment_scene("wechat_pay"), Some("api"));
+        assert_eq!(cashier_payment_scene("wechat_h5"), Some("web"));
+        assert_eq!(cashier_payment_scene("alipay"), Some("web"));
+        assert_eq!(cashier_payment_scene("alipay_wap"), Some("web"));
+        assert_eq!(cashier_payment_scene("wechat_jsapi"), Some("mini_program"));
+        assert_eq!(cashier_payment_scene("balance"), None);
     }
 
     #[test]
