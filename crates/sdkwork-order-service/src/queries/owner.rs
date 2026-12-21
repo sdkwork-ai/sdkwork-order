@@ -200,6 +200,12 @@ pub struct OrderOwnerDetail {
 pub struct OrderOwnerPaymentStatus {
     pub status: String,
     pub payment_status: Option<String>,
+    /// Order subject (`membership`, `points_recharge`, ...). Consumers use it
+    /// to decide whether "payment recorded" also means "entitlement delivered".
+    pub subject: String,
+    /// Delivery milestone recorded by the order after a subject fulfillment
+    /// port accepted the settlement (`fulfilled` once delivered).
+    pub fulfillment_status: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

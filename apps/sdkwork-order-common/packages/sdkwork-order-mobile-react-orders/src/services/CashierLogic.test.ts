@@ -20,10 +20,18 @@ describe("resolveCashierPhaseFromPaymentStatus", () => {
     expect(resolveCashierPhaseFromPaymentStatus(paidStatus, "pending_payment")).toBe("paid");
   });
 
-  it("resolves paid when the order already moved to a paid state", () => {
-    for (const status of ["paid", "fulfilled", "completed", "shipped", "delivered"]) {
+  it("resolves paid when the order already moved past payment", () => {
+    for (const status of ["fulfilled", "completed", "shipped", "delivered"]) {
       expect(resolveCashierPhaseFromPaymentStatus(pendingStatus, status)).toBe("paid");
     }
+  });
+
+  it("keeps pending for a paid order the probe has not confirmed yet", () => {
+    // A membership order records `paid` before its entitlement is delivered;
+    // the payment-success probe stays false until the fulfilled milestone is
+    // recorded, so the cashier must not claim success from the order status.
+    expect(resolveCashierPhaseFromPaymentStatus(pendingStatus, "paid")).toBe("pending");
+    expect(resolveCashierPhaseFromPaymentStatus(paidStatus, "paid")).toBe("paid");
   });
 
   it("resolves refunding/refunded orders as paid", () => {

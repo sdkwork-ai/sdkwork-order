@@ -240,7 +240,7 @@ LIMIT 1
 "#;
 
 const RETRIEVE_OWNER_ORDER_PAYMENT_STATUS: &str = r#"
-SELECT o.status, o.payment_status
+SELECT o.status, o.payment_status, o.subject, o.fulfillment_status
 FROM commerce_order o
 WHERE o.tenant_id = CAST($1 AS TEXT)
   AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
@@ -667,6 +667,8 @@ impl PostgresCommerceOrderStore {
         Ok(row.map(|row| OrderOwnerPaymentStatus {
             status: string_cell(&row, "status"),
             payment_status: optional_string_cell(&row, "payment_status"),
+            subject: string_cell(&row, "subject"),
+            fulfillment_status: optional_string_cell(&row, "fulfillment_status"),
         }))
     }
 

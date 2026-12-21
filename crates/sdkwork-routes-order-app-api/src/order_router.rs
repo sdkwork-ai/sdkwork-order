@@ -663,8 +663,35 @@ async fn retrieve_payment_success_order(
 }
 
 fn order_payment_succeeded(status: &OrderOwnerPaymentStatus) -> bool {
+    let order_status = status.status.trim().to_ascii_lowercase();
+    if status.subject.trim().eq_ignore_ascii_case("membership") {
+        // Membership entitlement lives in the membership service: a paid
+        // membership order whose fulfillment has not been recorded yet is
+        // still being activated (the compensation sweep retries the
+        // fulfillment). Do not report the payment as complete until the order
+        // recorded the `fulfilled` delivery milestone, and never report a
+        // refunded/cancelled membership as paid.
+        if matches!(
+            order_status.as_str(),
+            "refunding"
+                | "refunded"
+                | "cancelled"
+                | "canceled"
+                | "closed"
+                | "expired"
+                | "timeout"
+                | "failed"
+        ) {
+            return false;
+        }
+        let fulfilled = status
+            .fulfillment_status
+            .as_deref()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("fulfilled"));
+        return fulfilled || matches!(order_status.as_str(), "fulfilled" | "completed");
+    }
     matches!(
-        status.status.trim().to_ascii_lowercase().as_str(),
+        order_status.as_str(),
         "paid" | "completed" | "fulfilled" | "awaiting_external_fulfillment"
     ) || status.payment_status.as_deref().is_some_and(|value| {
         matches!(
@@ -1197,14 +1224,39 @@ mod tests {
         assert!(order_payment_succeeded(&OrderOwnerPaymentStatus {
             status: "pending_payment".to_owned(),
             payment_status: Some("succeeded".to_owned()),
+            subject: "digital".to_owned(),
+            fulfillment_status: None,
         }));
         assert!(order_payment_succeeded(&OrderOwnerPaymentStatus {
             status: "fulfilled".to_owned(),
             payment_status: None,
+            subject: "digital".to_owned(),
+            fulfillment_status: None,
         }));
         assert!(!order_payment_succeeded(&OrderOwnerPaymentStatus {
             status: "pending_payment".to_owned(),
             payment_status: Some("pending".to_owned()),
+            subject: "digital".to_owned(),
+            fulfillment_status: None,
         }));
+    }
+
+    #[test]
+    fn membership_payment_success_waits_for_the_fulfilled_milestone() {
+        let membership = |status: &str, fulfillment: Option<&str>| OrderOwnerPaymentStatus {
+            status: status.to_owned(),
+            payment_status: Some("success".to_owned()),
+            subject: "membership".to_owned(),
+            fulfillment_status: fulfillment.map(str::to_owned),
+        };
+        // Payment recorded, entitlement not delivered yet: not complete.
+        assert!(!order_payment_succeeded(&membership("paid", Some("unfulfilled"))));
+        assert!(!order_payment_succeeded(&membership("paid", None)));
+        // The order-side delivery milestone was recorded: complete.
+        assert!(order_payment_succeeded(&membership("paid", Some("fulfilled"))));
+        assert!(order_payment_succeeded(&membership("fulfilled", None)));
+        // A refunded/cancelled membership never reports paid.
+        assert!(!order_payment_succeeded(&membership("refunded", Some("fulfilled"))));
+        assert!(!order_payment_succeeded(&membership("expired", Some("fulfilled"))));
     }
 }

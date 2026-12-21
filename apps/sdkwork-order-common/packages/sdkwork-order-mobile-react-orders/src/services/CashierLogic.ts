@@ -36,7 +36,6 @@ export function resolveCashierPhaseFromPaymentStatus(
     return "paid";
   }
   if (
-    normalized === "paid" ||
     normalized === "fulfilled" ||
     normalized === "completed" ||
     normalized === "shipped" ||
@@ -44,6 +43,11 @@ export function resolveCashierPhaseFromPaymentStatus(
   ) {
     return "paid";
   }
+  // `paid` on the order while the payment-success probe still reports it as
+  // not paid means a membership order whose entitlement has not landed yet
+  // (the order records `fulfilled` once the membership port accepts the
+  // settlement). Keep the cashier pending until the probe confirms completion
+  // instead of showing success before the entitlement exists.
   return "pending";
 }
 
