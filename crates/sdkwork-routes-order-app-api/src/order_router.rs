@@ -299,6 +299,13 @@ struct PayOrderRequest {
     /// 微信 JSAPI 支付所需的 payer openid（微信 App 内经 OAuth 授权获得）。
     #[serde(rename = "openid", alias = "openId", alias = "payerOpenId")]
     openid: Option<String>,
+    /// Optional payment-domain application identity. Required only when the
+    /// credential account has several confirmed AppID associations.
+    #[serde(rename = "paymentAppId", alias = "payment_app_id")]
+    payment_app_id: Option<String>,
+    /// Optional receiving merchant; must be an active binding of paymentAppId.
+    #[serde(rename = "paymentMerchantId", alias = "payment_merchant_id")]
+    payment_merchant_id: Option<String>,
 }
 
 impl PayOrderRequest {
@@ -915,6 +922,9 @@ async fn pay_order(
     body: Option<Json<PayOrderRequest>>,
 ) -> Response {
     let ctx = request_context.as_ref().map(|value| &value.0);
+    let caller_app_id = runtime_context
+        .as_ref()
+        .map(|Extension(context)| context.app_id.clone());
     let subject = match app_runtime_subject_from_contexts(runtime_context, ctx) {
         Ok(subject) => subject,
         Err(message) => return unauthorized(ctx, message),
@@ -923,6 +933,8 @@ async fn pay_order(
         payment_method: None,
         payment_password: None,
         openid: None,
+        payment_app_id: None,
+        payment_merchant_id: None,
     });
     let payment_method = match validate_payment_method(body.payment_method()) {
         Ok(value) => value,
@@ -953,6 +965,29 @@ async fn pay_order(
                 .map(str::to_owned)
         });
         payment_metadata = serde_json::json!({ "client_ip": client_ip.to_string() });
+    }
+    if let Some(payment_app_id) = body
+        .payment_app_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        payment_metadata["paymentAppId"] = serde_json::json!(payment_app_id);
+    }
+    if let Some(payment_merchant_id) = body
+        .payment_merchant_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        payment_metadata["paymentMerchantId"] = serde_json::json!(payment_merchant_id);
+    }
+    if let Some(caller_app_id) = caller_app_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        payment_metadata["paymentCallerAppId"] = serde_json::json!(caller_app_id);
     }
     let command = match PayOwnerOrderCommand::new(PayOwnerOrderCommandInput {
         tenant_id: subject.tenant_id.clone(),

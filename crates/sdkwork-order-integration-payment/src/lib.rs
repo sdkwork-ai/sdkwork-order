@@ -26,7 +26,8 @@ use sdkwork_payment_providers::{
     ProviderRefundSubmissionState,
 };
 use sdkwork_payment_repository_sqlx::{
-    ensure_provider_account_matches, load_active_provider_account_postgres,
+    apply_provider_app_id_snapshot, ensure_provider_account_matches,
+    load_active_provider_account_postgres,
     load_payment_attempt_provider_context_by_id_postgres,
     load_provider_account_for_existing_payment_postgres, provider_account_binding,
     PostgresCommerceRefundStore,
@@ -234,7 +235,7 @@ async fn submit_postgres_provider_refund(
     let registry = if provider_code == "sandbox" || provider_code.is_empty() {
         PaymentProviderRegistry::from_credentials(credentials.clone())
     } else {
-        let account = match context.provider_account_id.as_deref() {
+        let mut account = match context.provider_account_id.as_deref() {
             Some(provider_account_id) => load_provider_account_for_existing_payment_postgres(
                 pool,
                 tenant_id,
@@ -260,6 +261,13 @@ async fn submit_postgres_provider_refund(
             }
         };
         ensure_provider_account_matches(account.as_ref(), &provider_code)?;
+        if let Some(record) = account.as_mut() {
+            apply_provider_app_id_snapshot(
+                record,
+                &provider_code,
+                context.provider_app_id.as_deref(),
+            )?;
+        }
         provider_registry_for_account(credentials, account.as_ref().map(provider_account_binding))
     };
     // Refund notifications resolve through the same tenant notify domain as

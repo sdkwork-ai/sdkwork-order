@@ -33,13 +33,14 @@ use sdkwork_payment_providers::{
     ProviderCredentialBundle,
 };
 use sdkwork_payment_repository_sqlx::{
-    ingest_internal_converged_provider_webhook_postgres,
+    apply_provider_app_id_snapshot, ingest_internal_converged_provider_webhook_postgres,
     ingest_internal_synthetic_provider_webhook_postgres, ingest_provider_refund_webhook_postgres,
     ingest_provider_webhook_postgres, list_active_provider_accounts_postgres,
     load_active_provider_account_by_merchant_id_postgres, load_active_provider_account_postgres,
+    load_provider_account_for_existing_payment_postgres,
     load_webhook_attempt_context_by_out_trade_no_postgres, provider_account_binding,
-    record_rejected_provider_webhook_postgres, IngestProviderWebhookCommand,
-    PaymentProviderAccountRecord, PaymentWebhookAttemptContext,
+    record_rejected_provider_webhook_postgres, resolve_webhook_verification_app_id_postgres,
+    IngestProviderWebhookCommand, PaymentProviderAccountRecord, PaymentWebhookAttemptContext,
 };
 use sqlx::PgPool;
 
@@ -385,13 +386,31 @@ async fn resolve_webhook_provider_account_postgres(
             organization_id: context.organization_id.clone(),
         });
     let account = if let Some(context) = attempt_context.as_ref() {
-        load_active_provider_account_postgres(
-            pool,
-            &context.tenant_id,
-            context.organization_id.as_deref(),
-            &context.provider_code,
-        )
-        .await?
+        if let Some(provider_account_id) = context.provider_account_id.as_deref() {
+            let mut account = load_provider_account_for_existing_payment_postgres(
+                pool,
+                &context.tenant_id,
+                context.organization_id.as_deref(),
+                provider_account_id,
+            )
+            .await?;
+            if let Some(record) = account.as_mut() {
+                apply_provider_app_id_snapshot(
+                    record,
+                    &context.provider_code,
+                    context.provider_app_id.as_deref(),
+                )?;
+            }
+            account
+        } else {
+            load_active_provider_account_postgres(
+                pool,
+                &context.tenant_id,
+                context.organization_id.as_deref(),
+                &context.provider_code,
+            )
+            .await?
+        }
     } else if let Some(merchant_id) = peek.merchant_id.as_deref() {
         load_active_provider_account_by_merchant_id_postgres(pool, provider_code, merchant_id)
             .await?
@@ -457,7 +476,19 @@ async fn resolve_wechat_account_by_verification(
         body: body.to_vec(),
         metadata: serde_json::json!({ "provider_code": provider_code }),
     };
-    for account in candidates {
+    for mut account in candidates {
+        if let Some(provider_app_id) = resolve_webhook_verification_app_id_postgres(
+            pool,
+            &account.tenant_id,
+            account.organization_id.as_deref(),
+            &account.id,
+        )
+        .await?
+        {
+            apply_provider_app_id_snapshot(&mut account, provider_code, Some(&provider_app_id))?;
+        } else {
+            continue;
+        }
         let registry =
             provider_registry_for_account(credentials, Some(provider_account_binding(&account)));
         let Some(adapter) = registry.resolve(provider_code) else {

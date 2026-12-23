@@ -13,7 +13,8 @@ use sdkwork_payment_providers::{
     PaymentQueryPaymentIntentRequest, ProviderCredentialBundle,
 };
 use sdkwork_payment_repository_sqlx::{
-    ensure_provider_account_matches, load_active_provider_account_postgres,
+    apply_provider_app_id_snapshot, ensure_provider_account_matches,
+    load_active_provider_account_postgres,
     load_payment_attempt_provider_context_by_id_postgres,
     load_provider_account_for_existing_payment_postgres, persist_attempt_enrichment_postgres,
     provider_account_binding, PaymentAttemptProviderContext,
@@ -222,7 +223,7 @@ async fn reconciliation_registry_postgres(
     request: &ReconcileOwnerOrderPaymentRequest,
     context: &PaymentAttemptProviderContext,
 ) -> Result<PaymentProviderRegistry, CommerceServiceError> {
-    let account = match context.provider_account_id.as_deref() {
+    let mut account = match context.provider_account_id.as_deref() {
         Some(account_id) => load_provider_account_for_existing_payment_postgres(
             pool,
             &request.tenant_id,
@@ -244,6 +245,13 @@ async fn reconciliation_registry_postgres(
         }
     };
     ensure_provider_account_matches(account.as_ref(), &context.provider_code)?;
+    if let Some(record) = account.as_mut() {
+        apply_provider_app_id_snapshot(
+            record,
+            &context.provider_code,
+            context.provider_app_id.as_deref(),
+        )?;
+    }
     Ok(provider_registry_for_account(
         credentials,
         account.as_ref().map(provider_account_binding),

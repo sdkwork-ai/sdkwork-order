@@ -44,7 +44,8 @@ use sdkwork_payment_providers::{
     ProviderRefundSubmissionState,
 };
 use sdkwork_payment_repository_sqlx::{
-    claim_due_payment_attempts_postgres, claim_due_refunds_postgres,
+    apply_provider_app_id_snapshot, claim_due_payment_attempts_postgres,
+    claim_due_refunds_postgres,
     claim_paid_unfulfilled_membership_attempts_postgres,
     claim_succeeded_unsettled_payment_attempts_postgres,
     claim_succeeded_unsettled_refunds_postgres, ensure_provider_account_matches,
@@ -460,6 +461,7 @@ async fn compensate_payment_attempt(
         &provider_code,
         attempt.channel_id.as_deref(),
         attempt.provider_account_id.as_deref(),
+        attempt.provider_app_id.as_deref(),
     )
     .await?;
     let Some(query) = query_provider_payment_intent(
@@ -781,6 +783,7 @@ async fn compensate_refund(
         &provider_code,
         context.channel_id.as_deref(),
         context.provider_account_id.as_deref(),
+        context.provider_app_id.as_deref(),
     )
     .await?;
     let Some(state) = query_provider_refund(
@@ -864,8 +867,9 @@ async fn compensation_provider_registry(
     provider_code: &str,
     channel_id: Option<&str>,
     provider_account_id: Option<&str>,
+    provider_app_id: Option<&str>,
 ) -> Result<sdkwork_payment_providers::PaymentProviderRegistry, CommerceServiceError> {
-    let account = match provider_account_id {
+    let mut account = match provider_account_id {
         Some(account_id) => {
             load_provider_account_for_existing_payment_postgres(
                 pool,
@@ -882,6 +886,9 @@ async fn compensation_provider_registry(
         }
     };
     ensure_provider_account_matches(account.as_ref(), provider_code)?;
+    if let Some(record) = account.as_mut() {
+        apply_provider_app_id_snapshot(record, provider_code, provider_app_id)?;
+    }
     Ok(sdkwork_payment_providers::provider_registry_for_account(
         credentials,
         account.as_ref().map(provider_account_binding),
