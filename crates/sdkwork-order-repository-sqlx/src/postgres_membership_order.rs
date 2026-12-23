@@ -31,17 +31,20 @@ fn catalog_sql(template: &'static str) -> String {
 /// mutable catalog. Team renewal and upgrade lock to the membership-owned
 /// current `seats_purchased`.
 /// Enforces the catalog's own seat bounds at order creation, before any
-/// payment exists: seat-priced packages sell `seat_min..=seat_max` seats
-/// (add_seats adds 1..=seat_max to the existing pool), while package-priced
-/// packages are single-unit products — charging `price × quantity` for them
-/// would bill multiples for one granted period.
+/// payment exists: a new seat-priced purchase sells `seat_min..=seat_max`
+/// seats. `add_seats` adds 1..=seat_max to the existing pool, and
+/// `renew`/`upgrade` keep the membership-owned current `seats_purchased`: the
+/// buyer is continuing an existing subscription, not committing to a new
+/// minimum, so the target package's `seat_min` never blocks those actions.
+/// Package-priced packages are single-unit products — charging
+/// `price × quantity` for them would bill multiples for one granted period.
 fn validate_membership_order_quantity_bounds(
     package: &MembershipPackageCatalog,
     action: &str,
     quantity: i64,
 ) -> Result<(), CommerceServiceError> {
     if package.price_unit == "seat" {
-        let min = if action == "add_seats" {
+        let min = if matches!(action, "add_seats" | "renew" | "upgrade") {
             1
         } else {
             package.seat_min.unwrap_or(1).max(1)
@@ -1847,8 +1850,16 @@ mod tests {
         package.seat_max = Some(200);
         assert!(validate_membership_order_quantity_bounds(&package, "purchase", 2).is_err());
         assert!(validate_membership_order_quantity_bounds(&package, "purchase", 3).is_ok());
+        // Renew/upgrade keep the current seat count: an existing subscriber is
+        // not making a new minimum commitment, so the catalog floor does not
+        // block continuing on a higher plan. The ceiling still applies.
+        assert!(validate_membership_order_quantity_bounds(&package, "renew", 2).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "upgrade", 2).is_ok());
+        assert!(validate_membership_order_quantity_bounds(&package, "renew", 0).is_err());
+        assert!(validate_membership_order_quantity_bounds(&package, "upgrade", 0).is_err());
         assert!(validate_membership_order_quantity_bounds(&package, "renew", 200).is_ok());
         assert!(validate_membership_order_quantity_bounds(&package, "renew", 201).is_err());
+        assert!(validate_membership_order_quantity_bounds(&package, "upgrade", 201).is_err());
         assert!(validate_membership_order_quantity_bounds(&package, "add_seats", 1).is_ok());
         assert!(validate_membership_order_quantity_bounds(&package, "add_seats", 201).is_err());
     }
