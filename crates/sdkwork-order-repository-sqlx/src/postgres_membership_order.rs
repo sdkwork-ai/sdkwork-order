@@ -757,10 +757,21 @@ async fn load_membership_order_in_tx(
             LEFT JOIN commerce_order_amount_breakdown ab
                 ON ab.tenant_id = o.tenant_id
                AND ab.order_id = o.id
-            LEFT JOIN membership_package mp
-                ON mp.sku_id = oi.sku_id
-               AND CAST(mp.external_id AS TEXT) = $2
-               AND mp.status = 'active'
+            LEFT JOIN LATERAL (
+                SELECT mp.external_id, mp.name, mp.duration_days
+                FROM membership_package mp
+                WHERE mp.sku_id = oi.sku_id
+                  AND CAST(mp.external_id AS TEXT) = $2
+                  AND mp.status = 'active'
+                  AND mp.tenant_id = o.tenant_id
+                  AND (
+                        mp.organization_id = o.organization_id
+                        OR (mp.organization_id = '0' AND o.organization_id <> '0')
+                      )
+                ORDER BY CASE WHEN mp.organization_id = o.organization_id THEN 0 ELSE 1 END,
+                         mp.id ASC
+                LIMIT 1
+            ) mp ON TRUE
             WHERE o.tenant_id = CAST($4 AS TEXT)
               AND ((o.organization_id = CAST($5 AS TEXT)) OR (o.organization_id = '0' AND $5 IS NULL))
               AND o.owner_user_id = CAST($6 AS TEXT)

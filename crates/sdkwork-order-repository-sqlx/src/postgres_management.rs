@@ -47,7 +47,7 @@ SELECT
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
               AND b.order_id = o.id
-              AND b.allocation_type = 'order_total'
+            AND b.allocation_type = 'order_total'
             LIMIT 1
         ),
         '0'
@@ -58,7 +58,7 @@ SELECT
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
               AND b.order_id = o.id
-              AND b.allocation_type = 'order_total'
+            AND b.allocation_type = 'order_total'
             LIMIT 1
         ),
         '0'
@@ -89,7 +89,7 @@ LEFT JOIN LATERAL (
     FROM commerce_payment_intent pi
     WHERE pi.tenant_id = o.tenant_id
       AND pi.order_id = o.id
-      AND COALESCE(pi.organization_id, '0') IN (o.organization_id, '0')
+      AND pi.organization_id = o.organization_id
     ORDER BY pi.created_at DESC, pi.id DESC
     LIMIT 1
 ) pi ON TRUE
@@ -98,7 +98,7 @@ LEFT JOIN LATERAL (
     FROM commerce_payment_attempt pa
     WHERE pa.tenant_id = o.tenant_id
       AND pa.order_id = o.id
-      AND COALESCE(pa.organization_id, '0') IN (o.organization_id, '0')
+      AND pa.organization_id = o.organization_id
     ORDER BY pa.created_at DESC, pa.id DESC
     LIMIT 1
 ) pa ON TRUE
@@ -539,7 +539,7 @@ impl PostgresCommerceOrderStore {
                         FROM commerce_order_amount_breakdown b
                         WHERE b.tenant_id = o.tenant_id
                           AND b.order_id = o.id
-                          AND b.allocation_type = 'order_total'
+                        AND b.allocation_type = 'order_total'
                         LIMIT 1
                     ),
                     '0'
@@ -550,7 +550,7 @@ impl PostgresCommerceOrderStore {
                         FROM commerce_order_amount_breakdown b
                         WHERE b.tenant_id = o.tenant_id
                           AND b.order_id = o.id
-                          AND b.allocation_type = 'order_total'
+                        AND b.allocation_type = 'order_total'
                         LIMIT 1
                     ),
                     '0'

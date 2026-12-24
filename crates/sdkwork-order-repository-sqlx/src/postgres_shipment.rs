@@ -365,7 +365,13 @@ impl PostgresCommerceOrderStore {
             return Err(CommerceServiceError::not_found("shipment was not found"));
         }
 
-        let organization_id = query.organization_id.clone().unwrap_or_default();
+        let organization_id = query
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0")
+            .to_owned();
         let rows = sqlx::query(
             r#"
             SELECT
@@ -380,7 +386,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_tracking_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-              AND ($3 = '' OR organization_id = CAST($3 AS TEXT))
+              AND organization_id = CAST($3 AS TEXT)
             ORDER BY event_time DESC, id DESC
             LIMIT $4 OFFSET $5
            "#,

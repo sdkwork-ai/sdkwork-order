@@ -2659,9 +2659,9 @@ async fn insert_order_item(
     sqlx::query(
         r#"
         INSERT INTO commerce_order_item
-            (id, tenant_id, order_id, sku_id, sku_snapshot_json, title, quantity, unit_price_amount, total_amount, fulfillment_status, refund_status, created_at)
+            (id, tenant_id, order_id, sku_id, sku_snapshot_json, title, quantity, unit_price_amount, total_amount, fulfillment_status, refund_status, created_at, organization_id)
         VALUES
-            ($1, CAST($2 AS TEXT), $3, $4, $5, $6, 1, CAST($7 AS NUMERIC), CAST($7 AS NUMERIC), 'unfulfilled', 'none', CAST($8 AS TIMESTAMPTZ))
+            ($1, CAST($2 AS TEXT), $3, $4, $5, $6, 1, CAST($7 AS NUMERIC), CAST($7 AS NUMERIC), 'unfulfilled', 'none', CAST($8 AS TIMESTAMPTZ), CAST($9 AS TEXT))
         "#,
     )
     .bind(&command.order_item_id)
@@ -2677,6 +2677,7 @@ async fn insert_order_item(
     .bind(product_name)
     .bind(command.amount.as_str())
     .bind(&command.requested_at)
+    .bind(normalize_organization_scope(command.organization_id.as_deref()))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert recharge order item", error))?;
@@ -2690,9 +2691,9 @@ async fn insert_order_amount_breakdown(
     sqlx::query(
         r#"
         INSERT INTO commerce_order_amount_breakdown
-            (id, tenant_id, order_id, original_amount, discount_amount, payable_amount, currency_code, created_at)
+            (id, tenant_id, order_id, original_amount, discount_amount, payable_amount, currency_code, created_at, organization_id)
         VALUES
-            ($1, CAST($2 AS TEXT), $3, CAST($4 AS NUMERIC), 0, CAST($4 AS NUMERIC), $5, $6::timestamptz)
+            ($1, CAST($2 AS TEXT), $3, CAST($4 AS NUMERIC), 0, CAST($4 AS NUMERIC), $5, $6::timestamptz, CAST($7 AS TEXT))
         "#,
     )
     .bind(format!("{}-amount", command.order_id))
@@ -2701,6 +2702,7 @@ async fn insert_order_amount_breakdown(
     .bind(command.amount.as_str())
     .bind(&command.currency_code)
     .bind(&command.requested_at)
+    .bind(normalize_organization_scope(command.organization_id.as_deref()))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert recharge order amount breakdown", error))?;

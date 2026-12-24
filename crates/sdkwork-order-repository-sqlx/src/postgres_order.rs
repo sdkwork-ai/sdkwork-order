@@ -269,8 +269,9 @@ SELECT
 FROM commerce_order_item
 WHERE tenant_id = CAST($1 AS TEXT)
   AND order_id = CAST($2 AS TEXT)
+  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
 ORDER BY created_at ASC, id ASC
-LIMIT $3
+LIMIT $5
 "#;
 
 const OWNER_ORDER_STATISTICS: &str = r#"
@@ -673,7 +674,13 @@ impl PostgresCommerceOrderStore {
         };
 
         let summary = map_order_summary_row(&row)?;
-        let items = load_order_items(&self.pool, &query.tenant_id, &query.order_id).await?;
+        let items = load_order_items(
+            &self.pool,
+            &query.tenant_id,
+            query.organization_id.as_deref(),
+            &query.order_id,
+        )
+        .await?;
         Ok(Some(OrderOwnerDetail {
             summary,
             payment_status: optional_string_cell(&row, "payment_status"),
@@ -994,10 +1001,10 @@ impl PostgresCommerceOrderStore {
                 INSERT INTO commerce_order_item
                     (id, tenant_id, order_id, product_id, shop_id, sku_id, sku_snapshot_json,
                      title, quantity, unit_price_amount, discount_amount, tax_amount,
-                     total_amount, fulfillment_status, refund_status, created_at)
+                     total_amount, fulfillment_status, refund_status, created_at, organization_id)
                 VALUES
                     ($1, CAST($2 AS TEXT), $3, $4, $5, $6, $7, $8, $9, CAST($10 AS NUMERIC), '0', '0',
-                     CAST($11 AS NUMERIC), 'unfulfilled', 'none', CAST($12 AS TIMESTAMPTZ))
+                     CAST($11 AS NUMERIC), 'unfulfilled', 'none', CAST($12 AS TIMESTAMPTZ), CAST($13 AS TEXT))
                 "#,
             )
             .bind(&item_id)
@@ -1012,6 +1019,9 @@ impl PostgresCommerceOrderStore {
             .bind(&unit_price)
             .bind(&total_amount)
             .bind(&now)
+            .bind(normalize_organization_scope(
+                command.organization_id.as_deref(),
+            ))
             .execute(&mut *tx)
             .await
             .map_err(|error| store_error("failed to insert owner order item", error))?;
@@ -1389,11 +1399,14 @@ impl PostgresCommerceOrderStore {
 async fn load_order_items(
     pool: &PgPool,
     tenant_id: &str,
+    organization_id: Option<&str>,
     order_id: &str,
 ) -> Result<Vec<OrderOwnerItem>, CommerceServiceError> {
     let rows = sqlx::query(LIST_ORDER_ITEMS)
         .bind(tenant_id)
         .bind(order_id)
+        .bind(organization_id)
+        .bind(organization_id)
         .bind(MAX_ORDER_LINE_ITEMS)
         .fetch_all(pool)
         .await

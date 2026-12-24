@@ -591,14 +591,17 @@ async fn load_paid_order_facts(
                o.payment_status, o.status AS order_status,
                COALESCE(
                    (SELECT CAST(b.payable_amount AS TEXT) FROM commerce_order_amount_breakdown b
-                     WHERE b.tenant_id = o.tenant_id AND b.order_id = o.id
+                     WHERE b.tenant_id = o.tenant_id
+                       AND b.order_id = o.id
                        AND b.allocation_type = 'order_total' LIMIT 1),
                    (SELECT CAST(COALESCE(SUM(CAST(i.total_amount AS NUMERIC)), 0) AS TEXT)
                       FROM commerce_order_item i
-                     WHERE i.tenant_id = o.tenant_id AND i.order_id = o.id)
+                     WHERE i.tenant_id = o.tenant_id
+                       AND i.order_id = o.id)
                ) AS amount_minor_text,
                (SELECT i.sku_snapshot_json FROM commerce_order_item i
-                 WHERE i.tenant_id = o.tenant_id AND i.order_id = o.id
+                 WHERE i.tenant_id = o.tenant_id
+                   AND i.order_id = o.id
                  ORDER BY i.created_at ASC, i.id ASC LIMIT 1) AS sku_snapshot_json
         FROM commerce_order o
         WHERE o.tenant_id = $1
@@ -4325,8 +4328,8 @@ impl PostgresDispatchRepository {
             r#"
             INSERT INTO commerce_order_item (
                 id, tenant_id, order_id, sku_snapshot_json, title, quantity,
-                total_amount, created_at)
-            VALUES ($1, $2, $3, $4, $5, 1, CAST($6 AS NUMERIC), CAST($7 AS TIMESTAMPTZ))
+                total_amount, created_at, organization_id)
+            VALUES ($1, $2, $3, $4, $5, 1, CAST($6 AS NUMERIC), CAST($7 AS TIMESTAMPTZ), $8)
             "#,
         )
         .bind(&item_id)
@@ -4336,6 +4339,7 @@ impl PostgresDispatchRepository {
         .bind(&demand_title)
         .bind(&quote_minor)
         .bind(&now)
+        .bind(&organization_id)
         .execute(&mut *transaction)
         .await
         .map_err(|e| map_sqlx_store_error("insert claim handoff order item", e))?;

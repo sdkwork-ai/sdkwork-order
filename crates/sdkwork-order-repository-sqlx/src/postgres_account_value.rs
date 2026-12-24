@@ -761,7 +761,8 @@ impl PostgresCommerceRechargeStore {
               AND LOWER(COALESCE(o.payment_status, '')) IN ('success', 'succeeded', 'paid')
               AND COALESCE((
                     SELECT b.payable_amount FROM commerce_order_amount_breakdown b
-                    WHERE b.tenant_id = o.tenant_id AND b.order_id = o.id
+                    WHERE b.tenant_id = o.tenant_id
+                      AND b.order_id = o.id
                       AND b.allocation_type = 'order_total'
                     LIMIT 1
                   ), '0')::NUMERIC
@@ -840,7 +841,8 @@ impl PostgresCommerceRechargeStore {
                 COALESCE(NULLIF(o.payment_status, ''), 'none') AS payment_status,
                 COALESCE((
                     SELECT b.payable_amount FROM commerce_order_amount_breakdown b
-                    WHERE b.tenant_id = o.tenant_id AND b.order_id = o.id
+                    WHERE b.tenant_id = o.tenant_id
+                      AND b.order_id = o.id
                       AND b.allocation_type = 'order_total'
                     LIMIT 1
                 ), '0')::NUMERIC
@@ -1710,9 +1712,12 @@ impl PostgresCommerceRechargeStore {
                 o.status
             FROM commerce_order o
             LEFT JOIN commerce_order_item oi
-                ON oi.tenant_id = o.tenant_id AND oi.order_id = o.id
+                ON oi.tenant_id = o.tenant_id
+               AND oi.order_id = o.id
             LEFT JOIN commerce_order_amount_breakdown b
-                ON b.tenant_id = o.tenant_id AND b.order_id = o.id AND b.allocation_type = 'order_total'
+                ON b.tenant_id = o.tenant_id
+               AND b.order_id = o.id
+               AND b.allocation_type = 'order_total'
             WHERE o.tenant_id = CAST($1 AS TEXT)
               AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
               AND o.owner_user_id = CAST($3 AS TEXT)
