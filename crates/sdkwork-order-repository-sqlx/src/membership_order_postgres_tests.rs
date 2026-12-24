@@ -213,7 +213,7 @@ async fn postgres_team_renew_and_upgrade_quantity_is_locked_to_the_current_seat_
             duration_days, sort_weight, status, created_at, updated_at
         ) VALUES (
             '720004', '100001', '0', 'team', 202, 'team-monthly-align',
-            '720003', 'sku-team-monthly-align', 'Team Monthly Align', 6800, 'seat',
+            '720003', 'sku-team-monthly-align', 'Team Monthly Align', 68, 'seat',
             1, 100, 'team-monthly-align', NULL, 'CNY',
             30, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
         ) ON CONFLICT (id) DO UPDATE SET

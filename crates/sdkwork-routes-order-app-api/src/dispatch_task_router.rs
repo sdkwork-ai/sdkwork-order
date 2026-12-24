@@ -244,6 +244,47 @@ fn status_filter_from(
         .map(ToOwned::to_owned))
 }
 
+async fn require_task_scope(
+    state: &DispatchState,
+    subject: &AppRuntimeSubject,
+    task_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .task_in_organization(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            task_id,
+        )
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("dispatch task not found"))
+    }
+}
+
+async fn require_worker_scope(
+    state: &DispatchState,
+    subject: &AppRuntimeSubject,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .worker_user_in_organization(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found(
+            "worker registration not found",
+        ))
+    }
+}
+
 async fn list_dispatch_tasks(
     State(state): State<DispatchState>,
     context: Option<Extension<WebRequestContext>>,
@@ -279,8 +320,9 @@ async fn list_dispatch_tasks(
         };
     match state
         .repository
-        .list_tasks(
+        .list_tasks_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             &subject.user_id,
             role,
             status_filter.as_deref(),
@@ -314,7 +356,12 @@ async fn dispatch_task_statistics(
     };
     match state
         .repository
-        .task_statistics(&subject.tenant_id, &subject.user_id, role)
+        .task_statistics_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+            role,
+        )
         .await
     {
         Ok(stats) => success_item(request_context, stats),
@@ -335,7 +382,12 @@ async fn retrieve_dispatch_task(
     };
     match state
         .repository
-        .find_task_for_viewer(&subject.tenant_id, &task_id, &subject.user_id)
+        .find_task_for_viewer_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &task_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(task)) => success_item(request_context, task),
@@ -360,7 +412,12 @@ async fn list_dispatch_events(
     };
     match state
         .repository
-        .find_task_for_viewer(&subject.tenant_id, &task_id, &subject.user_id)
+        .find_task_for_viewer_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &task_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(_)) => {}
@@ -374,7 +431,12 @@ async fn list_dispatch_events(
     }
     match state
         .repository
-        .list_events(&subject.tenant_id, &task_id, 200)
+        .list_events_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &task_id,
+            200,
+        )
         .await
     {
         Ok(events) => {
@@ -410,6 +472,9 @@ async fn grab_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let request_no = resolved_request_no(request_context, &headers);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .grab_task(&subject.tenant_id, &task_id, &subject.user_id, &request_no)
@@ -434,6 +499,9 @@ async fn accept_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let request_no = resolved_request_no(request_context, &headers);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .accept_offer(&subject.tenant_id, &task_id, &subject.user_id, &request_no)
@@ -457,6 +525,9 @@ async fn decline_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let command = action_command(body);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .decline_offer(
@@ -487,6 +558,9 @@ macro_rules! worker_action {
                 Err(error) => return map_service_error(request_context, error),
             };
             let command = action_command(body);
+            if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+                return map_service_error(request_context, error);
+            }
             match state
                 .repository
                 .$method(&subject.tenant_id, &task_id, &subject.user_id, &command)
@@ -517,6 +591,9 @@ async fn complete_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let command = action_command(body);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .complete_task(&subject.tenant_id, &task_id, &subject.user_id, &command)
@@ -540,6 +617,9 @@ async fn rework_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let command = action_command(body);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .rework_task(&subject.tenant_id, &task_id, &subject.user_id, &command)
@@ -563,6 +643,9 @@ async fn cancel_dispatch_task(
         Err(error) => return map_service_error(request_context, error),
     };
     let command = action_command(body);
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .cancel_task(&subject.tenant_id, &task_id, &subject.user_id, &command)
@@ -586,7 +669,12 @@ async fn list_dispatch_stages(
     };
     match state
         .repository
-        .list_stages(&subject.tenant_id, &task_id, &subject.user_id)
+        .list_stages_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &task_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(stages) => {
@@ -614,6 +702,9 @@ async fn submit_dispatch_stage(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .submit_stage(
@@ -642,6 +733,9 @@ async fn confirm_dispatch_stage(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .confirm_stage(&subject.tenant_id, &task_id, &stage_id, &subject.user_id)
@@ -664,6 +758,9 @@ async fn reject_dispatch_stage(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .reject_stage(
@@ -693,7 +790,12 @@ async fn list_dispatch_materials(
     };
     match state
         .repository
-        .list_materials(&subject.tenant_id, &task_id, &subject.user_id)
+        .list_materials_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &task_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(materials) => {
@@ -721,6 +823,9 @@ async fn submit_dispatch_material(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .submit_material(
@@ -749,6 +854,9 @@ async fn review_dispatch_material(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_task_scope(&state, &subject, &task_id).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .review_material(
@@ -791,8 +899,9 @@ async fn list_dispatch_hall(
         };
     match state
         .repository
-        .list_hall(
+        .list_hall_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             &subject.user_id,
             params.service_type.as_deref(),
             params.profile.as_deref(),
@@ -820,7 +929,11 @@ async fn dispatch_hall_statistics(
     };
     match state
         .repository
-        .hall_statistics(&subject.tenant_id, &subject.user_id)
+        .hall_statistics_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
         .await
     {
         Ok(stats) => success_item(request_context, stats),
@@ -866,7 +979,11 @@ async fn retrieve_my_worker(
     };
     match state
         .repository
-        .find_worker_view(&subject.tenant_id, &subject.user_id)
+        .find_worker_view_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(worker)) => success_item(request_context, worker),
@@ -889,6 +1006,9 @@ async fn update_my_worker(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_worker_scope(&state, &subject).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .update_worker_me(&subject.tenant_id, &subject.user_id, &command)
@@ -912,6 +1032,9 @@ macro_rules! worker_online_action {
                 Ok(subject) => subject,
                 Err(error) => return map_service_error(request_context, error),
             };
+            if let Err(error) = require_worker_scope(&state, &subject).await {
+                return map_service_error(request_context, error);
+            }
             match state
                 .repository
                 .set_worker_online(&subject.tenant_id, &subject.user_id, $online)
@@ -938,6 +1061,9 @@ async fn update_dispatch_location(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_worker_scope(&state, &subject).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .update_worker_location(&subject.tenant_id, &subject.user_id, &command)
@@ -960,7 +1086,11 @@ async fn list_my_credentials(
     };
     match state
         .repository
-        .list_my_credentials(&subject.tenant_id, &subject.user_id)
+        .list_my_credentials_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
         .await
     {
         Ok(credentials) => {
@@ -987,6 +1117,9 @@ async fn create_my_credential(
         Ok(subject) => subject,
         Err(error) => return map_service_error(request_context, error),
     };
+    if let Err(error) = require_worker_scope(&state, &subject).await {
+        return map_service_error(request_context, error);
+    }
     match state
         .repository
         .create_credential(&subject.tenant_id, &subject.user_id, &command)
@@ -1015,8 +1148,9 @@ async fn list_my_earnings(
         };
     match state
         .repository
-        .list_my_earnings(
+        .list_my_earnings_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             &subject.user_id,
             page_params.page,
             page_params.page_size,
@@ -1040,7 +1174,11 @@ async fn list_my_offers(
     };
     match state
         .repository
-        .list_my_offers(&subject.tenant_id, &subject.user_id)
+        .list_my_offers_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
         .await
     {
         Ok(offers) => {
@@ -1068,7 +1206,11 @@ async fn dispatch_earning_summary(
     };
     match state
         .repository
-        .earning_summary(&subject.tenant_id, &subject.user_id)
+        .earning_summary_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &subject.user_id,
+        )
         .await
     {
         Ok(summary) => success_item(request_context, summary),

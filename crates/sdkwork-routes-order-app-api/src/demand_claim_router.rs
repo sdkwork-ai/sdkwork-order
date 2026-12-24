@@ -175,6 +175,7 @@ async fn list_demand_claims(
     };
     let query = DemandClaimListQuery {
         tenant_id: subject.tenant_id,
+        organization_id: subject.organization_id,
         viewer_user_id: subject.user_id,
         role,
         status,
@@ -208,6 +209,7 @@ async fn demand_claim_statistics(
         .repository
         .statistics(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             &subject.user_id,
             DemandClaimViewerRole::Provider,
         )
@@ -231,7 +233,12 @@ async fn retrieve_demand_claim(
     };
     match state
         .repository
-        .find_claim(&subject.tenant_id, &claim_id, &subject.user_id)
+        .find_claim(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &claim_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(claim)) if claim.role != "operator" => success_item(request_context, claim),
@@ -260,7 +267,12 @@ async fn list_demand_claim_events(
     };
     match state
         .repository
-        .find_claim(&subject.tenant_id, &claim_id, &subject.user_id)
+        .find_claim(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &claim_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(claim)) if claim.role != "operator" => {}
@@ -280,7 +292,12 @@ async fn list_demand_claim_events(
     }
     match state
         .repository
-        .list_events(&subject.tenant_id, &claim_id, 200)
+        .list_events(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &claim_id,
+            200,
+        )
         .await
     {
         Ok(events) => {
@@ -473,7 +490,12 @@ async fn apply_action(
     };
     let claim = match state
         .repository
-        .find_claim(&subject.tenant_id, &claim_id, &subject.user_id)
+        .find_claim(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &claim_id,
+            &subject.user_id,
+        )
         .await
     {
         Ok(Some(claim)) => claim,
@@ -535,6 +557,7 @@ async fn apply_action(
     let now = sdkwork_order_service::canonical_now_timestamp();
     let patch = DemandClaimTransitionPatch {
         tenant_id: subject.tenant_id.clone(),
+        organization_id: subject.organization_id.clone(),
         claim_id: claim_id.clone(),
         demand_id: claim.demand_id.clone(),
         expected_status: current.as_str().to_owned(),
@@ -579,7 +602,12 @@ async fn apply_action(
     {
         Ok(true) => match state
             .repository
-            .find_claim(&subject.tenant_id, &claim_id, &subject.user_id)
+            .find_claim(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &claim_id,
+            &subject.user_id,
+        )
             .await
         {
             Ok(Some(updated)) => success_item(request_context, updated),

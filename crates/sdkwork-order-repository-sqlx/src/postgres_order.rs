@@ -335,6 +335,34 @@ FROM (
 "#;
 
 const LIST_PAYMENT_METHODS: &str = r#"
+WITH scoped_methods AS (
+    SELECT m.*,
+           CASE
+               WHEN m.organization_id = CAST($2 AS TEXT) THEN 0
+               WHEN m.organization_id = '0' THEN 1
+               ELSE 2
+           END AS scope_rank
+    FROM commerce_payment_method m
+    WHERE m.tenant_id = CAST($1 AS TEXT)
+      AND (
+            m.organization_id = CAST($2 AS TEXT)
+            OR (m.organization_id = '0' AND CAST($2 AS TEXT) <> '0')
+          )
+      AND m.status = 'active'
+      AND m.deleted_at IS NULL
+),
+selected_methods AS (
+    SELECT *
+    FROM (
+        SELECT sm.*,
+               ROW_NUMBER() OVER (
+                   PARTITION BY sm.method_key
+                   ORDER BY sm.scope_rank ASC, sm.sort_order ASC, sm.id ASC
+               ) AS scope_row
+        FROM scoped_methods sm
+    ) ranked
+    WHERE scope_row = 1
+)
 SELECT
     m.id,
     m.method_key,
@@ -345,7 +373,18 @@ SELECT
         SELECT STRING_AGG(DISTINCT c.scene_code, ',')
         FROM commerce_payment_channel c
         WHERE c.tenant_id = m.tenant_id
-          AND (c.organization_id = m.organization_id)
+          AND c.organization_id = CASE
+                WHEN CAST($2 AS TEXT) <> '0' AND EXISTS (
+                    SELECT 1
+                    FROM commerce_payment_channel cx
+                    WHERE cx.tenant_id = m.tenant_id
+                      AND cx.organization_id = CAST($2 AS TEXT)
+                      AND (cx.method_id = m.id OR (cx.method_id IS NULL AND cx.provider_code = m.provider_code))
+                      AND cx.status = 'active'
+                      AND cx.deleted_at IS NULL
+                ) THEN CAST($2 AS TEXT)
+                ELSE '0'
+              END
           AND (
                 c.method_id = m.id
                 OR (c.method_id IS NULL AND c.provider_code = m.provider_code)
@@ -353,13 +392,7 @@ SELECT
           AND c.status = 'active'
           AND c.deleted_at IS NULL
     ), 'web') AS scene_codes
-FROM commerce_payment_method m
-WHERE (
-        (m.tenant_id = CAST($1 AS TEXT) AND m.organization_id = CAST($2 AS TEXT))
-        OR (m.tenant_id = CAST($1 AS TEXT) AND m.organization_id = '0')
-      )
-  AND m.status = 'active'
-  AND m.deleted_at IS NULL
+FROM selected_methods m
 ORDER BY COALESCE(m.sort_order, 0) ASC, m.id ASC
 "#;
 
@@ -732,9 +765,15 @@ impl PostgresCommerceOrderStore {
         &self,
         query: PaymentMethodListQuery,
     ) -> Result<Vec<PaymentMethodItem>, CommerceServiceError> {
+        let organization_scope = query
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0");
         let rows = sqlx::query(LIST_PAYMENT_METHODS)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(organization_scope)
             .fetch_all(&self.pool)
             .await
             .or_else(empty_rows_when_read_model_is_missing)
@@ -835,6 +874,7 @@ impl PostgresCommerceOrderStore {
             let inventory_lines = load_order_inventory_lines_postgres(
                 &mut tx,
                 &command.tenant_id,
+                command.organization_id.as_deref(),
                 &string_cell(&row, "order_id"),
             )
             .await?;
@@ -1010,6 +1050,7 @@ impl PostgresCommerceOrderStore {
             WHERE id = $3
               AND tenant_id = CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
+              AND organization_id = CAST($6 AS TEXT)
             "#,
         )
         .bind(&now)
@@ -1017,6 +1058,9 @@ impl PostgresCommerceOrderStore {
         .bind(&command.checkout_session_id)
         .bind(&command.tenant_id)
         .bind(&command.owner_user_id)
+        .bind(normalize_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to submit checkout session", error))?;
@@ -1040,6 +1084,7 @@ impl PostgresCommerceOrderStore {
     pub async fn mark_owner_order_inventory_reserved(
         &self,
         tenant_id: &str,
+        organization_id: Option<&str>,
         owner_user_id: &str,
         order_id: &str,
     ) -> Result<(), CommerceServiceError> {
@@ -1047,12 +1092,15 @@ impl PostgresCommerceOrderStore {
             r#"
             UPDATE commerce_order
             SET status = 'pending_payment', fulfillment_status = 'inventory_reserved', updated_at = CAST($1 AS TIMESTAMPTZ)
-            WHERE tenant_id = CAST($2 AS TEXT) AND owner_user_id = CAST($3 AS TEXT)
-              AND id = CAST($4 AS TEXT) AND status IN ('pending_inventory', 'pending_payment')
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT) AND status IN ('pending_inventory', 'pending_payment')
             "#,
         )
         .bind(current_command_timestamp())
         .bind(tenant_id)
+        .bind(organization_id)
         .bind(owner_user_id)
         .bind(order_id)
         .execute(&self.pool)
@@ -1069,6 +1117,7 @@ impl PostgresCommerceOrderStore {
     pub async fn mark_owner_order_inventory_failed(
         &self,
         tenant_id: &str,
+        organization_id: Option<&str>,
         owner_user_id: &str,
         order_id: &str,
     ) -> Result<(), CommerceServiceError> {
@@ -1076,12 +1125,15 @@ impl PostgresCommerceOrderStore {
             r#"
             UPDATE commerce_order
             SET status = 'inventory_failed', fulfillment_status = 'inventory_failed', updated_at = CAST($1 AS TIMESTAMPTZ)
-            WHERE tenant_id = CAST($2 AS TEXT) AND owner_user_id = CAST($3 AS TEXT)
-              AND id = CAST($4 AS TEXT) AND status = 'pending_inventory'
+            WHERE tenant_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND owner_user_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT) AND status = 'pending_inventory'
             "#,
         )
         .bind(current_command_timestamp())
         .bind(tenant_id)
+        .bind(organization_id)
         .bind(owner_user_id)
         .bind(order_id)
         .execute(&self.pool)
@@ -1542,12 +1594,16 @@ async fn load_checkout_lines_for_order(
         FROM commerce_checkout_line
         WHERE tenant_id = CAST($1 AS TEXT)
           AND checkout_session_id = $2
+          AND organization_id = CAST($3 AS TEXT)
           AND selected = 1
         ORDER BY created_at ASC, id ASC
         "#,
     )
     .bind(&command.tenant_id)
     .bind(&command.checkout_session_id)
+    .bind(normalize_organization_scope(
+        command.organization_id.as_deref(),
+    ))
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load checkout lines", error))
@@ -1563,6 +1619,7 @@ async fn load_checkout_quote_for_order(
         FROM commerce_checkout_quote
         WHERE tenant_id = CAST($1 AS TEXT)
           AND checkout_session_id = $2
+          AND organization_id = CAST($3 AS TEXT)
           AND LOWER(COALESCE(quote_status, '')) IN ('active', 'quoted', 'ready')
         ORDER BY created_at DESC, id DESC
         LIMIT 1
@@ -1570,6 +1627,9 @@ async fn load_checkout_quote_for_order(
     )
     .bind(&command.tenant_id)
     .bind(&command.checkout_session_id)
+    .bind(normalize_organization_scope(
+        command.organization_id.as_deref(),
+    ))
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load checkout quote", error))?
@@ -1626,17 +1686,21 @@ fn physical_inventory_lines_postgres(
 async fn load_order_inventory_lines_postgres(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: Option<&str>,
     order_id: &str,
 ) -> Result<Vec<sdkwork_order_service::PhysicalInventoryLine>, CommerceServiceError> {
     let rows = sqlx::query(
         r#"
         SELECT sku_id, shop_id, quantity
         FROM commerce_order_item
-        WHERE tenant_id = CAST($1 AS TEXT) AND order_id = CAST($2 AS TEXT)
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND order_id = CAST($3 AS TEXT)
         ORDER BY created_at ASC, id ASC
         "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
     .bind(order_id)
     .fetch_all(&mut **tx)
     .await

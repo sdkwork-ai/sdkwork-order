@@ -41,6 +41,8 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
                 FROM commerce_order_refund_request r
                 JOIN commerce_refund c
                   ON c.tenant_id = r.tenant_id
+                 AND COALESCE(NULLIF(TRIM(c.organization_id), ''), '0')
+                   = COALESCE(NULLIF(TRIM(r.organization_id), ''), '0')
                  AND c.idempotency_key = 'refund-request:payment-refund:' || r.id
                 WHERE c.tenant_id = CAST($1 AS TEXT)
                   AND c.refund_no = CAST($2 AS TEXT)
@@ -103,11 +105,16 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
     fn mark_refund_request_settled<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         request_id: &'a str,
         target_status: &'a str,
         provider_reference_id: Option<&'a str>,
     ) -> RefundRequestSettlementFuture<'a, bool> {
         Box::pin(async move {
+            let organization_scope = organization_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != "0")
+                .unwrap_or("0");
             let mut tx = self.pool.begin().await.map_err(|error| {
                 map_sql_store_error("failed to begin refund request settlement", error)
             })?;
@@ -118,6 +125,7 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
                     updated_at = CURRENT_TIMESTAMP,
                     provider_reference_id = COALESCE(CAST($3 AS TEXT), provider_reference_id)
                 WHERE tenant_id = CAST($1 AS TEXT)
+                  AND COALESCE(NULLIF(TRIM(organization_id), ''), '0') = CAST($5 AS TEXT)
                   AND id = CAST($4 AS TEXT)
                   AND status = 'provider_refund_processing'
                 "#,
@@ -126,6 +134,7 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
             .bind(target_status)
             .bind(provider_reference_id)
             .bind(request_id)
+            .bind(organization_scope)
             .execute(&mut *tx)
             .await
             .map_err(|error| map_sql_store_error("failed to mark refund request settled", error))?;
@@ -146,12 +155,14 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
                     SET refund_status = CAST($1 AS TEXT),
                         updated_at = CURRENT_TIMESTAMP
                     WHERE tenant_id = CAST($2 AS TEXT)
+                      AND COALESCE(NULLIF(TRIM(organization_id), ''), '0') = CAST($4 AS TEXT)
                       AND refund_request_id = CAST($3 AS TEXT)
                     "#,
                 )
                 .bind(after_sales_status)
                 .bind(tenant_id)
                 .bind(request_id)
+                .bind(organization_scope)
                 .execute(&mut *tx)
                 .await
                 .map_err(|error| {

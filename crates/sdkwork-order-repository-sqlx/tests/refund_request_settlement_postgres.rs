@@ -76,7 +76,13 @@ async fn webhook_terminalization_mirrors_the_refund_status_onto_the_after_sales_
 
     let store = PostgresRefundRequestSettlementStore::new(pool.clone());
     let settled = store
-        .mark_refund_request_settled(TENANT, REQUEST_ID, "refunded", Some("RF-SYNC-1"))
+        .mark_refund_request_settled(
+            TENANT,
+            Some(ORGANIZATION),
+            REQUEST_ID,
+            "refunded",
+            Some("RF-SYNC-1"),
+        )
         .await
         .expect("settle refund request");
     assert!(settled);
@@ -111,7 +117,13 @@ async fn webhook_terminalization_mirrors_the_refund_status_onto_the_after_sales_
     // A replay of the same webhook is a no-op: the in-flight guard keeps the
     // request immutable and never lets a second delivery re-run the sync.
     let replayed = store
-        .mark_refund_request_settled(TENANT, REQUEST_ID, "provider_refund_failed", None)
+        .mark_refund_request_settled(
+            TENANT,
+            Some(ORGANIZATION),
+            REQUEST_ID,
+            "provider_refund_failed",
+            None,
+        )
         .await
         .expect("replay settlement");
     assert!(!replayed);

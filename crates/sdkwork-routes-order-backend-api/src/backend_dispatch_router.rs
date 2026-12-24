@@ -200,6 +200,142 @@ pub fn backend_dispatch_router_with_postgres_pool(pool: PgPool) -> Router {
         .with_state(state)
 }
 
+async fn require_task_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    task_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .task_in_organization(tenant_id, organization_id, task_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("task not found"))
+    }
+}
+
+async fn require_worker_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    worker_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .worker_in_organization(tenant_id, organization_id, worker_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("worker not found"))
+    }
+}
+
+async fn require_credential_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    credential_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .credential_in_organization(tenant_id, organization_id, credential_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("credential not found"))
+    }
+}
+
+async fn require_earning_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    earning_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .earning_in_organization(tenant_id, organization_id, earning_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("earning not found"))
+    }
+}
+
+async fn require_policy_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    policy_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .policy_in_organization(tenant_id, organization_id, policy_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("policy not found"))
+    }
+}
+
+async fn require_template_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    template_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .stage_template_in_organization(tenant_id, organization_id, template_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("template not found"))
+    }
+}
+
+async fn require_order_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .order_in_organization(tenant_id, organization_id, order_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("order not found"))
+    }
+}
+
+async fn require_claim_scope(
+    state: &BackendDispatchState,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    claim_id: &str,
+) -> Result<(), CommerceServiceError> {
+    if state
+        .repository
+        .demand_claim_in_organization(tenant_id, organization_id, claim_id)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::not_found("claim not found"))
+    }
+}
+
 async fn list_dispatch_tasks_backend(
     State(state): State<BackendDispatchState>,
     Extension(runtime_context): Extension<IamAppContext>,
@@ -217,8 +353,9 @@ async fn list_dispatch_tasks_backend(
     };
     match state
         .repository
-        .list_tasks_backend(
+        .list_tasks_backend_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             params.status.as_deref(),
             params.profile.as_deref(),
             params.service_type.as_deref(),
@@ -246,7 +383,7 @@ async fn retrieve_dispatch_task_backend(
     };
     match state
         .repository
-        .find_task_any(&subject.tenant_id, &task_id)
+        .find_task_any_scoped(&subject.tenant_id, subject.organization_id.as_deref(), &task_id)
         .await
     {
         Ok(Some(task)) => success_item(ctx, task),
@@ -270,6 +407,16 @@ async fn create_dispatch_task_backend(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_order_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &order_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .create_task_for_order_backend(&subject.tenant_id, &order_id)
@@ -291,6 +438,16 @@ async fn create_claim_handoff(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_claim_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &body.claim_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .create_order_from_awarded_claim(
@@ -318,6 +475,31 @@ async fn assign_dispatch_task(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_task_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &task_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
+    match state
+        .repository
+        .worker_user_in_organization(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            &body.worker_user_id,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return map_service_error(ctx, CommerceServiceError::not_found("worker not found"))
+        }
+        Err(error) => return map_service_error(ctx, error),
+    }
     match state
         .repository
         .assign_task(
@@ -346,6 +528,16 @@ async fn reopen_dispatch_task(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_task_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &task_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .reopen_task(&subject.tenant_id, &task_id, &operator_id)
@@ -370,6 +562,16 @@ async fn cancel_dispatch_task_backend(
         Err(response) => return *response,
     };
     let reason = body.and_then(|Json(value)| value.reason);
+    if let Err(error) = require_task_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &task_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .cancel_task_as_operator(
@@ -402,8 +604,9 @@ async fn list_dispatch_workers_backend(
     };
     match state
         .repository
-        .list_workers_backend(
+        .list_workers_backend_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             params.status.as_deref(),
             page_params.page,
             page_params.page_size,
@@ -430,6 +633,16 @@ macro_rules! worker_review {
                     Ok(subject) => subject,
                     Err(response) => return *response,
                 };
+            if let Err(error) = require_worker_scope(
+                &state,
+                &subject.tenant_id,
+                subject.organization_id.as_deref(),
+                &worker_id,
+            )
+            .await
+            {
+                return map_service_error(ctx, error);
+            }
             match state
                 .repository
                 .review_worker(&subject.tenant_id, &worker_id, $approve)
@@ -465,7 +678,12 @@ async fn list_dispatch_credentials_review(
     };
     match state
         .repository
-        .list_credentials_review(&subject.tenant_id, page_params.page, page_params.page_size)
+        .list_credentials_review_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            page_params.page,
+            page_params.page_size,
+        )
         .await
     {
         Ok((items, total)) => success_items(ctx, items, total, page_params),
@@ -487,6 +705,16 @@ async fn verify_dispatch_credential(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_credential_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &credential_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .review_credential(&subject.tenant_id, &credential_id, true, &operator_id, None)
@@ -512,6 +740,16 @@ async fn reject_dispatch_credential(
         Err(response) => return *response,
     };
     let reason = body.and_then(|Json(value)| value.reason);
+    if let Err(error) = require_credential_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &credential_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .review_credential(
@@ -541,8 +779,9 @@ async fn list_dispatch_policies(
     };
     match state
         .repository
-        .list_policies(
+        .list_policies_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             params.profile.as_deref(),
             params.service_type.as_deref(),
         )
@@ -565,7 +804,7 @@ async fn create_dispatch_policy(
     State(state): State<BackendDispatchState>,
     Extension(runtime_context): Extension<IamAppContext>,
     request_context: Extension<WebRequestContext>,
-    Json(command): Json<DispatchPolicyUpsertCommand>,
+    Json(mut command): Json<DispatchPolicyUpsertCommand>,
 ) -> Response {
     let ctx = Some(&request_context.0);
     let subject = match require_backend_operator(ctx, runtime_context, permissions::POLICIES_MANAGE)
@@ -573,6 +812,15 @@ async fn create_dispatch_policy(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    command.organization_id = Some(
+        subject
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0")
+            .to_owned(),
+    );
     match state
         .repository
         .upsert_policy(&subject.tenant_id, &command)
@@ -596,6 +844,16 @@ async fn update_dispatch_policy(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_policy_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &policy_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     let existing = match state
         .repository
         .find_policy_by_id(&subject.tenant_id, &policy_id)
@@ -621,9 +879,7 @@ async fn update_dispatch_policy(
             ),
         );
     }
-    if command.organization_id.is_none() {
-        command.organization_id = Some(existing.organization_id.clone());
-    }
+    command.organization_id = Some(existing.organization_id.clone());
     match state
         .repository
         .upsert_policy(&subject.tenant_id, &command)
@@ -648,7 +904,11 @@ async fn list_dispatch_templates(
     };
     match state
         .repository
-        .list_stage_templates(&subject.tenant_id, params.service_type.as_deref())
+        .list_stage_templates_scoped(
+            &subject.tenant_id,
+            subject.organization_id.as_deref(),
+            params.service_type.as_deref(),
+        )
         .await
     {
         Ok(templates) => {
@@ -705,6 +965,16 @@ async fn update_dispatch_template(
             Ok(subject) => subject,
             Err(response) => return *response,
         };
+    if let Err(error) = require_template_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &template_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .update_stage_template(&subject.tenant_id, &template_id, &command)
@@ -728,6 +998,16 @@ async fn activate_dispatch_template(
             Ok(subject) => subject,
             Err(response) => return *response,
         };
+    if let Err(error) = require_template_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &template_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .activate_stage_template(&subject.tenant_id, &template_id)
@@ -755,8 +1035,9 @@ async fn list_dispatch_earnings_backend(
     };
     match state
         .repository
-        .list_earnings_backend(
+        .list_earnings_backend_scoped(
             &subject.tenant_id,
+            subject.organization_id.as_deref(),
             params.status.as_deref(),
             params.worker_id.as_deref(),
             page_params.page,
@@ -782,6 +1063,16 @@ async fn settle_dispatch_earning(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_earning_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &earning_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .release_earning_for_settlement(&subject.tenant_id, &earning_id)
@@ -805,6 +1096,16 @@ async fn freeze_dispatch_earning(
         Ok(subject) => subject,
         Err(response) => return *response,
     };
+    if let Err(error) = require_earning_scope(
+        &state,
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        &earning_id,
+    )
+    .await
+    {
+        return map_service_error(ctx, error);
+    }
     match state
         .repository
         .freeze_earning(&subject.tenant_id, &earning_id)

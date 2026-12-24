@@ -4854,3 +4854,117 @@ DROP INDEX IF EXISTS uk_order_refund_request_seat_shrink_request;
 
 COMMIT;
 
+
+
+-- folded migration: migrations/postgres/0042_commerce_cart_org_scope.up.sql
+-- sdkwork:migration
+-- id: 0042_commerce_cart_org_scope
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Scope the buyer's single active cart to the resolved organization as
+--   well as the verified tenant and buyer. An organization login and a tenant
+--   login for the same user must never share or overwrite one cart row.
+-- reversible: true
+-- rollback: down-migration (restore the tenant + buyer active-cart index; a user
+--   with two active organization carts cannot be collapsed safely, so the down
+--   migration fails closed instead of deleting buyer state)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+DROP INDEX IF EXISTS uk_commerce_cart_owner_active;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_commerce_cart_owner_scope_active
+    ON commerce_cart (tenant_id, organization_id, owner_user_id)
+    WHERE status = 'active';
+
+COMMIT;
+
+
+-- folded migration: migrations/postgres/0043_commerce_checkout_org_scope.up.sql
+-- sdkwork:migration
+-- id: 0043_commerce_checkout_org_scope
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Include the resolved organization scope in the checkout idempotency
+--   uniqueness contract so an organization login and a tenant login (or two
+--   organizations) of the same buyer can never collide on one Idempotency-Key.
+-- reversible: true
+-- rollback: down-migration (refuses while the same buyer has checkout sessions
+--   for one idempotency key in more than one organization)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+DROP INDEX IF EXISTS uk_checkout_session_idempotency;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_checkout_session_scope_idempotency
+    ON commerce_checkout_session (tenant_id, organization_id, owner_user_id, idempotency_key);
+
+COMMIT;
+
+
+-- folded migration: migrations/postgres/0044_order_idempotency_org_scope.up.sql
+-- sdkwork:migration
+-- id: 0044_order_idempotency_org_scope
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Scope the shared command idempotency ledger key by the resolved
+--   organization as well as the verified tenant, so an organization login and a
+--   tenant login (or two organizations) never replay each other's response for
+--   the same Idempotency-Key.
+-- reversible: true
+-- rollback: down-migration (refuses while one idempotency key exists in more
+--   than one organization of the same tenant and scope)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+DROP INDEX IF EXISTS idx_commerce_idempotency_key_scope;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_commerce_idempotency_key_scope
+    ON commerce_idempotency_key (tenant_id, organization_id, scope, idempotency_key);
+
+COMMIT;
+
+-- folded migration: migrations/postgres/0045_after_sales_idempotency_org_scope.up.sql
+-- sdkwork:migration
+-- id: 0045_after_sales_idempotency_org_scope
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Bind after-sales request and return-shipment idempotency uniqueness
+--   to the resolved organization scope. An organization login and a tenant
+--   login (or two organizations) sharing the same client key must never replay
+--   or collide with another scope's after-sales state, and the replay reads are
+--   scoped by the same organization predicate.
+-- reversible: true
+-- rollback: down-migration (restore the superseded indexes when no idempotency
+--   key spans more than one organization of a tenant)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+
+BEGIN;
+
+DROP INDEX IF EXISTS uk_after_sales_request_idempotency;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_request_scope_idempotency
+    ON commerce_after_sales_request(tenant_id, organization_id, order_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+DROP INDEX IF EXISTS idx_after_sales_return_shipment_idempotency;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_return_shipment_scope_idempotency
+    ON commerce_after_sales_return_shipment(tenant_id, organization_id, after_sales_id, idempotency_key);
+
+COMMIT;

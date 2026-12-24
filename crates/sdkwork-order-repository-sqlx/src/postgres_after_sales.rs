@@ -668,12 +668,15 @@ impl PostgresCommerceOrderStore {
             FROM commerce_after_sales_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND after_sales_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
             ORDER BY created_at DESC, id DESC
-            LIMIT $3 OFFSET $4
+            LIMIT $5 OFFSET $6
            "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.after_sales_request_id)
+        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_deref())
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -728,13 +731,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_after_sales_return_shipment
             WHERE tenant_id = CAST($1 AS TEXT)
               AND after_sales_id = CAST($2 AS TEXT)
-              AND ($3 IS NULL OR status = CAST($4 AS TEXT))
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND ($5 IS NULL OR status = CAST($6 AS TEXT))
             ORDER BY created_at DESC, id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $7 OFFSET $8
             "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.after_sales_request_id)
+        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_deref())
         .bind(query.status.as_deref())
         .bind(query.status.as_deref())
         .bind(query.limit())
@@ -887,12 +893,15 @@ impl PostgresCommerceOrderStore {
             WHERE tenant_id = CAST($1 AS TEXT)
               AND order_id = CAST($2 AS TEXT)
               AND idempotency_key = CAST($3 AS TEXT)
+              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $5 IS NULL))
             LIMIT 1
            "#,
         )
         .bind(&command.tenant_id)
         .bind(&command.order_id)
         .bind(&command.idempotency_key)
+        .bind(normalize_organization_scope(command.organization_id.as_deref()))
+        .bind(command.organization_id.as_deref())
         .fetch_optional(self.pool())
         .await
         .map_err(|error| store_error("failed to load after sales idempotency replay", error))?;
@@ -911,12 +920,15 @@ impl PostgresCommerceOrderStore {
             WHERE tenant_id = CAST($1 AS TEXT)
               AND after_sales_id = CAST($2 AS TEXT)
               AND idempotency_key = CAST($3 AS TEXT)
+              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $5 IS NULL))
             LIMIT 1
            "#,
         )
         .bind(&command.tenant_id)
         .bind(&command.after_sales_request_id)
         .bind(&command.idempotency_key)
+        .bind(normalize_organization_scope(command.organization_id.as_deref()))
+        .bind(command.organization_id.as_deref())
         .fetch_optional(self.pool())
         .await
         .map_err(|error| {
@@ -969,7 +981,7 @@ async fn insert_after_sales_event(
     )
     .bind(&event_id)
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(normalize_organization_scope(organization_id))
     .bind(after_sales_id)
     .bind(&event_no)
     .bind(event_type)

@@ -54,6 +54,7 @@ pub async fn list_due_expiring_orders(
                 FROM commerce_payment_attempt a
                 WHERE a.order_id = commerce_order.id
                   AND a.tenant_id = commerce_order.tenant_id
+                  AND a.organization_id = commerce_order.organization_id
                   AND a.status = 'succeeded'
                   AND a.deleted_at IS NULL
           )
@@ -95,7 +96,8 @@ pub async fn expire_due_order(
         SELECT status
         FROM commerce_order
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND id = CAST($2 AS TEXT)
+          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+          AND id = CAST($4 AS TEXT)
           -- Must match `list_due_expiring_orders`; a narrower set here would
           -- select an abandoned `pending_inventory` order and then no-op.
           AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay', 'pending_inventory')
@@ -104,6 +106,7 @@ pub async fn expire_due_order(
                 FROM commerce_payment_attempt a
                 WHERE a.order_id = commerce_order.id
                   AND a.tenant_id = commerce_order.tenant_id
+                  AND a.organization_id = commerce_order.organization_id
                   AND a.status = 'succeeded'
                   AND a.deleted_at IS NULL
           )
@@ -111,6 +114,8 @@ pub async fn expire_due_order(
         "#,
     )
     .bind(&record.tenant_id)
+    .bind(record.organization_id.as_deref())
+    .bind(record.organization_id.as_deref())
     .bind(&record.order_id)
     .fetch_optional(&mut *tx)
     .await
@@ -126,12 +131,15 @@ pub async fn expire_due_order(
         UPDATE commerce_order
         SET status = 'expired', payment_status = 'expired', updated_at = CAST($1 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND id = CAST($3 AS TEXT)
+          AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND id = CAST($5 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay', 'pending_inventory')
         "#,
     )
     .bind(now)
     .bind(&record.tenant_id)
+    .bind(record.organization_id.as_deref())
+    .bind(record.organization_id.as_deref())
     .bind(&record.order_id)
     .execute(&mut *tx)
     .await

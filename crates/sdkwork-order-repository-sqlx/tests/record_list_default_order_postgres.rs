@@ -578,6 +578,7 @@ async fn demand_claim_record_lists_default_to_newest_created_at() {
     let (claims, total) = repository
         .list_claims(&DemandClaimListQuery {
             tenant_id: TENANT.to_owned(),
+            organization_id: None,
             viewer_user_id: "claim-bidder".to_owned(),
             role: DemandClaimViewerRole::Provider,
             status: None,
@@ -596,7 +597,7 @@ async fn demand_claim_record_lists_default_to_newest_created_at() {
     );
 
     let events = repository
-        .list_events(TENANT, "RL-DC-A", 200)
+        .list_events(TENANT, None, "RL-DC-A", 200)
         .await
         .expect("list demand claim events");
     assert_eq!(
@@ -607,7 +608,7 @@ async fn demand_claim_record_lists_default_to_newest_created_at() {
 
 #[test]
 fn dispatch_record_lists_encode_newest_first_defaults() {
-    let source = include_str!("../src/postgres_dispatch.rs");
+    let source = include_str!("../src/postgres_dispatch.rs").replace("\r\n", "\n");
     for expected in [
         "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $7 OFFSET $8",
         "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $6 OFFSET $7",

@@ -563,6 +563,45 @@ async fn compensate_payment_attempt(
     let amount_minor = attempt.amount.parse::<i64>().map_err(|_| {
         CommerceServiceError::conflict("payment compensation attempt amount is invalid")
     })?;
+    let notified_amount = query.amount_minor.unwrap_or(amount_minor);
+    let notified_currency = query
+        .currency
+        .as_deref()
+        .unwrap_or(attempt.currency_code.as_str());
+    let major_amount = format_minor_as_major_decimal(notified_amount);
+    let payload = match provider_code.as_str() {
+        "wechat_pay" => serde_json::json!({
+            "out_trade_no": attempt.out_trade_no,
+            "query_status": raw_status,
+            "source": "payment-compensation",
+            "amount": { "total": notified_amount, "currency": notified_currency },
+        }),
+        "alipay" => serde_json::json!({
+            "out_trade_no": attempt.out_trade_no,
+            "query_status": raw_status,
+            "source": "payment-compensation",
+            "total_amount": major_amount,
+        }),
+        "paypal" => serde_json::json!({
+            "out_trade_no": attempt.out_trade_no,
+            "query_status": raw_status,
+            "source": "payment-compensation",
+            "amount": { "value": major_amount, "currency_code": notified_currency },
+        }),
+        "adyen" => serde_json::json!({
+            "out_trade_no": attempt.out_trade_no,
+            "query_status": raw_status,
+            "source": "payment-compensation",
+            "amount": { "value": notified_amount, "currency": notified_currency },
+        }),
+        _ => serde_json::json!({
+            "out_trade_no": attempt.out_trade_no,
+            "query_status": raw_status,
+            "source": "payment-compensation",
+            "amount": notified_amount,
+            "currency": notified_currency,
+        }),
+    };
     let event = PaymentNotifyEvent {
         provider_code: provider_code.clone(),
         provider_event_id: Some(format!(
@@ -572,13 +611,7 @@ async fn compensate_payment_attempt(
         event_type: Some("query.payment".to_owned()),
         out_trade_no: Some(attempt.out_trade_no.clone()),
         payment_status: Some(raw_status.to_owned()),
-        payload: serde_json::json!({
-            "out_trade_no": attempt.out_trade_no,
-            "query_status": raw_status,
-            "source": "payment-compensation",
-            "amount": amount_minor,
-            "currency": attempt.currency_code,
-        }),
+        payload,
         tenant_id: Some(attempt.tenant_id.clone()),
         organization_id: attempt.organization_id.clone(),
         converged_attempt: false,
@@ -899,6 +932,12 @@ async fn compensation_provider_registry(
 /// vocabulary so the ingest status machine (`map_provider_payment_status`)
 /// resolves it to the same normalized state. Returns `None` when the state
 /// has no representation for the provider (skip without an event).
+fn format_minor_as_major_decimal(amount_minor: i64) -> String {
+    let sign = if amount_minor < 0 { "-" } else { "" };
+    let absolute = amount_minor.unsigned_abs();
+    format!("{sign}{}.{:02}", absolute / 100, absolute % 100)
+}
+
 fn compensation_payment_raw_status(
     provider_code: &str,
     state: ProviderPaymentQueryState,

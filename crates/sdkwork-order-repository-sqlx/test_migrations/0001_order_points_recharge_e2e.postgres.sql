@@ -647,6 +647,7 @@ CREATE TABLE IF NOT EXISTS commerce_product_spu (
     id BIGINT NOT NULL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
     organization_id TEXT NOT NULL DEFAULT '0',
+    category_id BIGINT NOT NULL DEFAULT 0,
     spu_no TEXT NOT NULL,
     name TEXT,
     title TEXT,
@@ -722,11 +723,17 @@ CREATE TABLE IF NOT EXISTS membership_package (
     sort_weight INTEGER DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    seat_credit_monthly_amount NUMERIC(20,0),
+    seat_credit_policy_version TEXT
 );
 
 ALTER TABLE membership_package
     ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'personal';
+ALTER TABLE membership_package
+    ADD COLUMN IF NOT EXISTS seat_credit_monthly_amount NUMERIC(20,0);
+ALTER TABLE membership_package
+    ADD COLUMN IF NOT EXISTS seat_credit_policy_version TEXT;
 
 CREATE TABLE IF NOT EXISTS membership_plan_benefit (
     id BIGINT NOT NULL PRIMARY KEY,
@@ -788,9 +795,9 @@ CREATE TABLE IF NOT EXISTS commerce_payment_method (
 );
 
 INSERT INTO commerce_product_spu (
-    id, tenant_id, organization_id, spu_no, name, title, sales_status, status, created_at, updated_at
+    id, tenant_id, organization_id, category_id, spu_no, name, title, sales_status, status, created_at, updated_at
 ) VALUES (
-    710001, '100001', '0', 'membership-catalog', 'Membership Catalog', 'Membership Catalog', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    710001, '100001', '0', 0, 'membership-catalog', 'Membership Catalog', 'Membership Catalog', 'active', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) ON CONFLICT DO NOTHING;
 
 INSERT INTO commerce_product_sku (
@@ -935,3 +942,520 @@ CREATE TABLE IF NOT EXISTS commerce_order_promotion_settlement_retry (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (tenant_id, organization_id, order_id)
 );
+
+-- Payment app/merchant binding columns consumed by the current owner-order
+-- checkout and compensation repository code. Keep this lightweight fixture in
+-- sync with the production baseline for tables the order integration tests use.
+ALTER TABLE commerce_payment_attempt
+    ADD COLUMN IF NOT EXISTS app_identity_id TEXT,
+    ADD COLUMN IF NOT EXISTS provider_app_id TEXT,
+    ADD COLUMN IF NOT EXISTS merchant_id TEXT,
+    ADD COLUMN IF NOT EXISTS provider_account_id TEXT,
+    ADD COLUMN IF NOT EXISTS payment_product TEXT;
+
+ALTER TABLE commerce_payment_provider_account
+    ADD COLUMN IF NOT EXISTS account_no TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS account_name TEXT,
+    ADD COLUMN IF NOT EXISTS account_name_i18n JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS account_mode TEXT NOT NULL DEFAULT 'direct',
+    ADD COLUMN IF NOT EXISTS settlement_currency TEXT NOT NULL DEFAULT 'CNY',
+    ADD COLUMN IF NOT EXISTS country_code TEXT,
+    ADD COLUMN IF NOT EXISTS partner_provider_account_id TEXT,
+    ADD COLUMN IF NOT EXISTS certificate_expires_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS last_test_status TEXT,
+    ADD COLUMN IF NOT EXISTS last_tested_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE commerce_payment_channel
+    ADD COLUMN IF NOT EXISTS channel_name TEXT,
+    ADD COLUMN IF NOT EXISTS channel_name_i18n JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS method_id TEXT,
+    ADD COLUMN IF NOT EXISTS scene_code TEXT NOT NULL DEFAULT 'app',
+    ADD COLUMN IF NOT EXISTS currency_code TEXT NOT NULL DEFAULT 'CNY',
+    ADD COLUMN IF NOT EXISTS country_code TEXT,
+    ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE commerce_payment_method
+    ADD COLUMN IF NOT EXISTS display_name_i18n JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS country_code TEXT;
+
+ALTER TABLE commerce_payment_notify_domain
+    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE commerce_payment_webhook_event
+    ADD COLUMN IF NOT EXISTS retries INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS commerce_order_late_payment (
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    order_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    out_trade_no TEXT,
+    payment_status TEXT NOT NULL,
+    order_status TEXT NOT NULL,
+    collected_amount NUMERIC(20, 0) CHECK (collected_amount >= 0),
+    currency_code TEXT,
+    settlement_amount_source TEXT NOT NULL DEFAULT 'unresolved'
+        CHECK (settlement_amount_source IN ('order_total', 'payment_attempt', 'unresolved')),
+    CHECK ((settlement_amount_source = 'unresolved') = (collected_amount IS NULL)),
+    CHECK ((collected_amount IS NULL) = (currency_code IS NULL)),
+    disposition TEXT NOT NULL DEFAULT 'pending'
+        CHECK (disposition IN ('pending', 'refund_required', 'fulfillment_required', 'resolved', 'abandoned')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    leased_until TIMESTAMPTZ,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_action TEXT,
+    resolution_evidence JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(resolution_evidence) = 'object'),
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, organization_id, order_id)
+);
+
+
+-- sdkwork:migration
+-- id: 0039_membership_seat_shrink_requests
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Persist dedicated paid-team seat-shrink requests, frozen partial
+--   refund quotes, and refund obligations separate from full purchase refunds.
+-- reversible: true
+-- rollback: down-migration - already committed membership shrinks and paid
+--   refunds remain external evidence and are not reversed.
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: none.
+
+
+CREATE TABLE IF NOT EXISTS commerce_membership_seat_shrink_request (
+    id                         TEXT NOT NULL,
+    tenant_id                  TEXT NOT NULL,
+    organization_id            TEXT NOT NULL DEFAULT '0',
+    owner_user_id              TEXT NOT NULL,
+    subscription_id            TEXT NOT NULL,
+    expected_version           BIGINT NOT NULL,
+    target_seats               INTEGER NOT NULL,
+    idempotency_key            TEXT NOT NULL,
+    request_fingerprint        TEXT NOT NULL,
+    requested_at               TIMESTAMPTZ NOT NULL,
+    status                     TEXT NOT NULL,
+    membership_shrink_id       TEXT,
+    membership_receipt_json    JSONB,
+    previous_seats             INTEGER,
+    occupied_seats             INTEGER,
+    floor_seats                INTEGER,
+    subscription_version_after BIGINT,
+    last_error                 TEXT,
+    created_at                 TIMESTAMPTZ NOT NULL,
+    updated_at                 TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_commerce_membership_seat_shrink_request PRIMARY KEY (id),
+    CONSTRAINT uk_commerce_membership_seat_shrink_idempotency
+        UNIQUE (tenant_id, organization_id, owner_user_id, idempotency_key),
+    CONSTRAINT ck_commerce_membership_seat_shrink_target CHECK (target_seats >= 1),
+    CONSTRAINT ck_commerce_membership_seat_shrink_version CHECK (expected_version >= 0),
+    CONSTRAINT ck_commerce_membership_seat_shrink_status CHECK (status IN (
+        'quoted', 'membership_failed', 'membership_committing', 'membership_committed',
+        'no_refund', 'refund_obligation_pending', 'refunded', 'no_op'
+    ))
+);
+
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_shrink_subscription
+    ON commerce_membership_seat_shrink_request (
+        tenant_id, organization_id, subscription_id, requested_at DESC
+    );
+
+CREATE TABLE IF NOT EXISTS commerce_membership_seat_refund_quote (
+    request_id                TEXT NOT NULL,
+    tenant_id                 TEXT NOT NULL,
+    organization_id           TEXT NOT NULL DEFAULT '0',
+    owner_user_id             TEXT NOT NULL,
+    source_order_id           TEXT NOT NULL,
+    currency_code             VARCHAR(3) NOT NULL,
+    paid_amount_minor         BIGINT NOT NULL,
+    prior_refunds_minor       BIGINT NOT NULL,
+    refundable_before_minor   BIGINT NOT NULL,
+    previous_seats            INTEGER NOT NULL,
+    target_seats              INTEGER NOT NULL,
+    removed_seats             INTEGER NOT NULL,
+    period_starts_at          TIMESTAMPTZ NOT NULL,
+    period_ends_at            TIMESTAMPTZ NOT NULL,
+    period_micros             BIGINT NOT NULL,
+    remaining_micros          BIGINT NOT NULL,
+    policy_version            TEXT NOT NULL,
+    quoted_refund_minor       BIGINT NOT NULL,
+    created_at                TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_commerce_membership_seat_refund_quote PRIMARY KEY (request_id),
+    CONSTRAINT fk_commerce_membership_seat_refund_quote_request
+        FOREIGN KEY (request_id) REFERENCES commerce_membership_seat_shrink_request(id)
+        ON DELETE RESTRICT,
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_amounts CHECK (
+        paid_amount_minor >= 0 AND prior_refunds_minor >= 0
+        AND refundable_before_minor >= 0
+        AND refundable_before_minor = paid_amount_minor - prior_refunds_minor
+        AND removed_seats > 0
+        AND quoted_refund_minor >= 0
+        AND quoted_refund_minor <= refundable_before_minor
+    ),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_window CHECK (
+        period_starts_at < period_ends_at
+        AND period_micros > 0
+        AND remaining_micros > 0
+        AND remaining_micros <= period_micros
+    ),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_currency CHECK (
+        currency_code ~ '^[A-Z]{3}$'
+    )
+);
+
+CREATE TABLE IF NOT EXISTS commerce_membership_seat_refund_obligation (
+    id                    TEXT NOT NULL,
+    tenant_id             TEXT NOT NULL,
+    organization_id       TEXT NOT NULL DEFAULT '0',
+    owner_user_id         TEXT NOT NULL,
+    request_id            TEXT NOT NULL,
+    source_order_id       TEXT NOT NULL,
+    amount_minor          BIGINT NOT NULL,
+    currency_code         VARCHAR(3) NOT NULL,
+    purpose               TEXT NOT NULL DEFAULT 'membership_seat_shrink',
+    status                TEXT NOT NULL,
+    psp_request_id        TEXT,
+    psp_refund_reference  TEXT,
+    idempotency_key       TEXT NOT NULL,
+    attempts              INTEGER NOT NULL DEFAULT 0,
+    last_error            TEXT,
+    created_at            TIMESTAMPTZ NOT NULL,
+    updated_at            TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_commerce_membership_seat_refund_obligation PRIMARY KEY (id),
+    CONSTRAINT uk_commerce_membership_seat_refund_obligation_request
+        UNIQUE (tenant_id, request_id),
+    CONSTRAINT uk_commerce_membership_seat_refund_obligation_idem
+        UNIQUE (tenant_id, idempotency_key),
+    CONSTRAINT ck_commerce_membership_seat_refund_obligation_purpose
+        CHECK (purpose = 'membership_seat_shrink'),
+    CONSTRAINT ck_commerce_membership_seat_refund_obligation_status
+        CHECK (status IN ('pending_psp_unwired', 'submitted', 'completed', 'failed')),
+    CONSTRAINT ck_commerce_membership_seat_refund_obligation_amount CHECK (amount_minor > 0),
+    CONSTRAINT fk_commerce_membership_seat_refund_obligation_request
+        FOREIGN KEY (request_id) REFERENCES commerce_membership_seat_shrink_request(id)
+        ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_obligation_order
+    ON commerce_membership_seat_refund_obligation (
+        tenant_id, source_order_id, status
+    );
+
+-- sdkwork:migration
+-- id: 0040_membership_seat_shrink_refund_execution
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Link the dedicated team-seat-shrink partial refund request to the
+--   frozen quote/obligation and persist the captured payment evidence needed to
+--   submit exactly one PSP partial refund with a stable idempotency key.
+-- reversible: true
+-- rollback: down-migration - a completed PSP refund remains external evidence
+--   and is not reversed.
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: pending_psp_unwired -> pending_psp. Existing quote rows without a
+--   payment snapshot stay nullable and fail closed at execution.
+
+
+ALTER TABLE commerce_membership_seat_refund_quote
+    ADD COLUMN IF NOT EXISTS payment_attempt_id TEXT,
+    ADD COLUMN IF NOT EXISTS payment_method TEXT,
+    ADD COLUMN IF NOT EXISTS provider_code TEXT,
+    ADD COLUMN IF NOT EXISTS captured_amount_minor BIGINT,
+    ADD COLUMN IF NOT EXISTS captured_currency_code VARCHAR(3);
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD COLUMN IF NOT EXISTS payment_attempt_id TEXT,
+    ADD COLUMN IF NOT EXISTS payment_method TEXT,
+    ADD COLUMN IF NOT EXISTS provider_code TEXT,
+    ADD COLUMN IF NOT EXISTS captured_amount_minor BIGINT,
+    ADD COLUMN IF NOT EXISTS captured_currency_code VARCHAR(3),
+    ADD COLUMN IF NOT EXISTS psp_idempotency_key TEXT;
+
+ALTER TABLE commerce_order_refund_request
+    ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'order_refund',
+    ADD COLUMN IF NOT EXISTS membership_seat_shrink_request_id TEXT,
+    ADD COLUMN IF NOT EXISTS membership_seat_refund_obligation_id TEXT;
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    DROP CONSTRAINT IF EXISTS ck_commerce_membership_seat_refund_obligation_status;
+UPDATE commerce_membership_seat_refund_obligation
+   SET status = 'pending_psp'
+ WHERE status = 'pending_psp_unwired';
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD CONSTRAINT ck_commerce_membership_seat_refund_obligation_status
+    CHECK (status IN ('pending_psp', 'submitted', 'completed', 'failed'));
+
+ALTER TABLE commerce_order_refund_request
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_refund_request_purpose;
+ALTER TABLE commerce_order_refund_request
+    ADD CONSTRAINT ck_commerce_order_refund_request_purpose
+    CHECK (purpose IN ('order_refund', 'membership_seat_shrink'));
+ALTER TABLE commerce_order_refund_request
+    DROP CONSTRAINT IF EXISTS ck_commerce_order_refund_request_seat_shrink_link;
+ALTER TABLE commerce_order_refund_request
+    ADD CONSTRAINT ck_commerce_order_refund_request_seat_shrink_link
+    CHECK (
+        (purpose = 'order_refund'
+         AND membership_seat_shrink_request_id IS NULL
+         AND membership_seat_refund_obligation_id IS NULL)
+        OR
+        (purpose = 'membership_seat_shrink'
+         AND membership_seat_shrink_request_id IS NOT NULL
+         AND membership_seat_refund_obligation_id IS NOT NULL)
+    );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_order_refund_request_seat_shrink_request
+    ON commerce_order_refund_request (tenant_id, membership_seat_shrink_request_id)
+    WHERE membership_seat_shrink_request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_order_refund_request_seat_shrink_obligation
+    ON commerce_order_refund_request (tenant_id, membership_seat_refund_obligation_id)
+    WHERE membership_seat_refund_obligation_id IS NOT NULL;
+
+ALTER TABLE commerce_membership_seat_refund_quote
+    DROP CONSTRAINT IF EXISTS ck_commerce_membership_seat_refund_quote_payment_snapshot;
+ALTER TABLE commerce_membership_seat_refund_quote
+    ADD CONSTRAINT ck_commerce_membership_seat_refund_quote_payment_snapshot
+    CHECK (
+        (payment_attempt_id IS NULL
+         AND payment_method IS NULL
+         AND provider_code IS NULL
+         AND captured_amount_minor IS NULL
+         AND captured_currency_code IS NULL)
+        OR
+        (payment_attempt_id IS NOT NULL
+         AND payment_method IS NOT NULL
+         AND provider_code IS NOT NULL
+         AND captured_amount_minor = paid_amount_minor
+         AND captured_currency_code = currency_code)
+    );
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    DROP CONSTRAINT IF EXISTS ck_commerce_membership_seat_refund_obligation_payment_snapshot;
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD CONSTRAINT ck_commerce_membership_seat_refund_obligation_payment_snapshot
+    CHECK (
+        (payment_attempt_id IS NULL
+         AND payment_method IS NULL
+         AND provider_code IS NULL
+         AND captured_amount_minor IS NULL
+         AND captured_currency_code IS NULL
+         AND psp_idempotency_key IS NULL)
+        OR
+        (payment_attempt_id IS NOT NULL
+         AND payment_method IS NOT NULL
+         AND provider_code IS NOT NULL
+         AND captured_amount_minor >= amount_minor
+         AND captured_currency_code = currency_code
+         AND psp_idempotency_key IS NOT NULL)
+    );
+
+-- sdkwork:migration
+-- id: 0041_membership_seat_shrink_multi_period
+-- engine: postgres
+-- module: sdkwork-order
+-- purpose: Extend the dedicated team seat-shrink refund from one paid order to
+--   every paid coverage period (purchase, renewal, add_seats) with frozen
+--   per-order allocations, per-line obligations and per-line refund requests.
+-- reversible: true
+-- rollback: down-migration
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 2s
+-- statement_timeout: 30s
+-- backfill: one line per existing frozen single-order quote so in-flight
+--   obligations keep resolving through the same frozen amount.
+
+
+CREATE TABLE IF NOT EXISTS commerce_membership_seat_refund_quote_line (
+    id                       TEXT NOT NULL,
+    request_id               TEXT NOT NULL,
+    line_no                  INTEGER NOT NULL,
+    tenant_id                TEXT NOT NULL,
+    organization_id          TEXT NOT NULL DEFAULT '0',
+    owner_user_id            TEXT NOT NULL,
+    period_id                TEXT NOT NULL,
+    period_kind              TEXT NOT NULL,
+    period_starts_at         TIMESTAMPTZ NOT NULL,
+    period_ends_at           TIMESTAMPTZ NOT NULL,
+    source_order_id          TEXT NOT NULL,
+    source_order_item_id     TEXT,
+    source_action            TEXT NOT NULL,
+    seats_basis              BIGINT NOT NULL,
+    paid_amount_minor        BIGINT NOT NULL,
+    prior_refunds_minor      BIGINT NOT NULL,
+    refundable_before_minor  BIGINT NOT NULL,
+    removed_seats_applied    BIGINT NOT NULL,
+    coverage_starts_at       TIMESTAMPTZ NOT NULL,
+    coverage_ends_at         TIMESTAMPTZ NOT NULL,
+    coverage_micros          BIGINT NOT NULL,
+    remaining_micros         BIGINT NOT NULL,
+    currency_code            VARCHAR(3) NOT NULL,
+    payment_attempt_id       TEXT,
+    payment_method           TEXT,
+    provider_code            TEXT,
+    captured_amount_minor    BIGINT,
+    captured_currency_code   VARCHAR(3),
+    quoted_refund_minor      BIGINT NOT NULL,
+    policy_version           TEXT NOT NULL,
+    created_at               TIMESTAMPTZ NOT NULL,
+    CONSTRAINT pk_commerce_membership_seat_refund_quote_line PRIMARY KEY (id),
+    CONSTRAINT uk_commerce_membership_seat_refund_quote_line_no
+        UNIQUE (tenant_id, request_id, line_no),
+    CONSTRAINT uk_commerce_membership_seat_refund_quote_line_order
+        UNIQUE (tenant_id, request_id, source_order_id),
+    CONSTRAINT fk_commerce_membership_seat_refund_quote_line_request
+        FOREIGN KEY (request_id)
+        REFERENCES commerce_membership_seat_shrink_request(id)
+        ON DELETE RESTRICT,
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_period_kind
+        CHECK (period_kind IN ('current', 'future')),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_action
+        CHECK (source_action IN ('purchase', 'renew', 'add_seats')),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_amounts CHECK (
+        line_no >= 0
+        AND seats_basis > 0
+        AND paid_amount_minor > 0
+        AND prior_refunds_minor >= 0
+        AND refundable_before_minor >= 0
+        AND refundable_before_minor = paid_amount_minor - prior_refunds_minor
+        AND removed_seats_applied >= 0
+        AND removed_seats_applied <= seats_basis
+        AND quoted_refund_minor >= 0
+        AND quoted_refund_minor <= refundable_before_minor
+    ),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_window CHECK (
+        period_starts_at < period_ends_at
+        AND coverage_starts_at >= period_starts_at
+        AND coverage_ends_at <= period_ends_at
+        AND coverage_starts_at < coverage_ends_at
+        AND coverage_micros > 0
+        AND remaining_micros > 0
+        AND remaining_micros <= coverage_micros
+    ),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_currency CHECK (
+        currency_code ~ '^[A-Z]{3}$'
+        AND (captured_currency_code IS NULL OR captured_currency_code ~ '^[A-Z]{3}$')
+    ),
+    CONSTRAINT ck_commerce_membership_seat_refund_quote_line_payment_snapshot CHECK (
+        (payment_attempt_id IS NULL
+         AND payment_method IS NULL
+         AND provider_code IS NULL
+         AND captured_amount_minor IS NULL
+         AND captured_currency_code IS NULL)
+        OR
+        (payment_attempt_id IS NOT NULL
+         AND payment_method IS NOT NULL
+         AND provider_code IS NOT NULL
+         AND captured_amount_minor = paid_amount_minor
+         AND captured_currency_code = currency_code)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_quote_line_period
+    ON commerce_membership_seat_refund_quote_line (
+        tenant_id, request_id, period_starts_at, line_no
+    );
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_quote_line_order
+    ON commerce_membership_seat_refund_quote_line (
+        tenant_id, source_order_id, created_at DESC
+    );
+
+-- Backfill one frozen line for every pre-existing single-order quote. The
+-- original quote remains the summary row; the line is the operational unit.
+INSERT INTO commerce_membership_seat_refund_quote_line
+    (id, request_id, line_no, tenant_id, organization_id, owner_user_id,
+     period_id, period_kind, period_starts_at, period_ends_at, source_order_id,
+     source_action, seats_basis, paid_amount_minor, prior_refunds_minor,
+     refundable_before_minor, removed_seats_applied, coverage_starts_at,
+     coverage_ends_at, coverage_micros, remaining_micros, currency_code,
+     payment_attempt_id, payment_method, provider_code, captured_amount_minor,
+     captured_currency_code, quoted_refund_minor, policy_version, created_at)
+SELECT
+    'membership-seat-refund-line-' || q.request_id || '-0',
+    q.request_id,
+    0,
+    q.tenant_id,
+    q.organization_id,
+    q.owner_user_id,
+    '',
+    'current',
+    q.period_starts_at,
+    q.period_ends_at,
+    q.source_order_id,
+    'purchase',
+    q.previous_seats,
+    q.paid_amount_minor,
+    q.prior_refunds_minor,
+    q.refundable_before_minor,
+    q.removed_seats,
+    q.period_starts_at,
+    q.period_ends_at,
+    q.period_micros,
+    q.remaining_micros,
+    q.currency_code,
+    q.payment_attempt_id,
+    q.payment_method,
+    q.provider_code,
+    q.captured_amount_minor,
+    q.captured_currency_code,
+    q.quoted_refund_minor,
+    q.policy_version,
+    q.created_at
+FROM commerce_membership_seat_refund_quote q
+JOIN commerce_membership_seat_shrink_request r
+  ON r.tenant_id = q.tenant_id AND r.id = q.request_id
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM commerce_membership_seat_refund_quote_line l
+    WHERE l.tenant_id = q.tenant_id AND l.request_id = q.request_id
+)
+ON CONFLICT (tenant_id, request_id, line_no) DO NOTHING;
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD COLUMN IF NOT EXISTS quote_line_id TEXT,
+    ADD COLUMN IF NOT EXISTS period_id TEXT;
+
+UPDATE commerce_membership_seat_refund_obligation o
+SET quote_line_id = l.id,
+    period_id = l.period_id
+FROM commerce_membership_seat_refund_quote_line l
+WHERE l.tenant_id = o.tenant_id
+  AND l.request_id = o.request_id
+  AND l.line_no = 0
+  AND (o.quote_line_id IS NULL OR o.period_id IS NULL);
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    DROP CONSTRAINT IF EXISTS uk_commerce_membership_seat_refund_obligation_request;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_commerce_membership_seat_refund_obligation_line
+    ON commerce_membership_seat_refund_obligation (tenant_id, quote_line_id)
+    WHERE quote_line_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_obligation_period
+    ON commerce_membership_seat_refund_obligation (tenant_id, request_id, period_id);
+
+ALTER TABLE commerce_membership_seat_refund_obligation
+    DROP CONSTRAINT IF EXISTS fk_commerce_membership_seat_refund_obligation_quote_line;
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD CONSTRAINT fk_commerce_membership_seat_refund_obligation_quote_line
+    FOREIGN KEY (quote_line_id)
+    REFERENCES commerce_membership_seat_refund_quote_line (id)
+    ON DELETE RESTRICT;
+
+-- One dedicated refund request now exists per frozen order line. Uniqueness is
+-- by obligation link; the old request-wide unique index would cap a shrink at
+-- one order and is replaced.
+DROP INDEX IF EXISTS uk_order_refund_request_seat_shrink_request;

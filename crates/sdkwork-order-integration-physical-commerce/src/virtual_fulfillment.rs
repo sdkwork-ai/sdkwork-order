@@ -65,10 +65,12 @@ async fn fulfill_postgres(
         .map_err(store_error("begin virtual fulfillment"))?;
     let fulfillment_id = fulfillment_id(&request.order_id);
     let existing = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM commerce_fulfillment_order WHERE tenant_id = $1 AND id = $2",
+        "SELECT COUNT(*) FROM commerce_fulfillment_order WHERE tenant_id = $1 AND id = $2 \
+         AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))",
     )
     .bind(&request.tenant_id)
     .bind(&fulfillment_id)
+    .bind(request.organization_id.as_deref())
     .fetch_one(&mut *tx)
     .await
     .map_err(store_error("load virtual fulfillment replay"))?;
@@ -80,10 +82,13 @@ async fn fulfill_postgres(
     }
     let order = sqlx::query(
         "SELECT organization_id, owner_user_id, payment_status, status \
-         FROM commerce_order WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+         FROM commerce_order WHERE tenant_id = $1 AND id = $2 \
+           AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL)) \
+           FOR UPDATE",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
+    .bind(request.organization_id.as_deref())
     .fetch_optional(&mut *tx)
     .await
     .map_err(store_error("load paid virtual order"))?

@@ -56,6 +56,7 @@ pub trait CommerceCheckoutStore: Send + Sync {
     fn mark_owner_order_inventory_reserved<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         owner_user_id: &'a str,
         order_id: &'a str,
     ) -> CommerceCheckoutFuture<'a, ()>;
@@ -63,6 +64,7 @@ pub trait CommerceCheckoutStore: Send + Sync {
     fn mark_owner_order_inventory_failed<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         owner_user_id: &'a str,
         order_id: &'a str,
     ) -> CommerceCheckoutFuture<'a, ()>;
@@ -184,24 +186,36 @@ impl CommerceCheckoutStore for PostgresCommerceOrderStore {
     fn mark_owner_order_inventory_reserved<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         owner_user_id: &'a str,
         order_id: &'a str,
     ) -> CommerceCheckoutFuture<'a, ()> {
         Box::pin(async move {
-            self.mark_owner_order_inventory_reserved(tenant_id, owner_user_id, order_id)
-                .await
+            self.mark_owner_order_inventory_reserved(
+                tenant_id,
+                organization_id,
+                owner_user_id,
+                order_id,
+            )
+            .await
         })
     }
 
     fn mark_owner_order_inventory_failed<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         owner_user_id: &'a str,
         order_id: &'a str,
     ) -> CommerceCheckoutFuture<'a, ()> {
         Box::pin(async move {
-            self.mark_owner_order_inventory_failed(tenant_id, owner_user_id, order_id)
-                .await
+            self.mark_owner_order_inventory_failed(
+                tenant_id,
+                organization_id,
+                owner_user_id,
+                order_id,
+            )
+            .await
         })
     }
 }
@@ -546,6 +560,7 @@ async fn create_checkout_order(
                     .store
                     .mark_owner_order_inventory_reserved(
                         &subject.tenant_id,
+                        subject.organization_id.as_deref(),
                         &subject.user_id,
                         &outcome.order_id,
                     )
@@ -563,6 +578,7 @@ async fn create_checkout_order(
                         .store
                         .mark_owner_order_inventory_failed(
                             &subject.tenant_id,
+                        subject.organization_id.as_deref(),
                             &subject.user_id,
                             &outcome.order_id,
                         )
@@ -586,6 +602,7 @@ async fn create_checkout_order(
                     .store
                     .mark_owner_order_inventory_failed(
                         &subject.tenant_id,
+                        subject.organization_id.as_deref(),
                         &subject.user_id,
                         &outcome.order_id,
                     )
@@ -599,6 +616,7 @@ async fn create_checkout_order(
                 .store
                 .mark_owner_order_inventory_reserved(
                     &subject.tenant_id,
+                        subject.organization_id.as_deref(),
                     &subject.user_id,
                     &outcome.order_id,
                 )

@@ -66,6 +66,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_order o
             JOIN commerce_order_amount_breakdown b
               ON b.tenant_id = o.tenant_id
+             AND b.organization_id = o.organization_id
              AND b.order_id = o.id
              AND b.allocation_type = 'order_total'
             WHERE o.tenant_id = CAST($1 AS TEXT)
@@ -114,12 +115,16 @@ impl PostgresCommerceOrderStore {
             SET discount_amount = CAST($1 AS NUMERIC),
                 payable_amount = CAST($2 AS NUMERIC)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND id = CAST($4 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
+              AND id = CAST($5 AS TEXT)
             "#,
         )
         .bind(new_discount.to_string())
         .bind(payable_amount.to_string())
         .bind(&command.tenant_id)
+        .bind(normalize_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(string_cell(&row, "breakdown_id"))
         .execute(&mut *tx)
         .await
@@ -158,6 +163,7 @@ impl PostgresCommerceOrderStore {
         if let Some(row) = load_checkout_idempotency_row(
             &mut tx,
             &command.tenant_id,
+            command.organization_id.as_deref(),
             CHECKOUT_SESSION_CREATE_SCOPE,
             &command.idempotency_key,
         )
@@ -178,6 +184,7 @@ impl PostgresCommerceOrderStore {
             refresh_checkout_idempotency_lock(
                 &mut tx,
                 &command.tenant_id,
+                command.organization_id.as_deref(),
                 CHECKOUT_SESSION_CREATE_SCOPE,
                 &command.idempotency_key,
                 &now,
@@ -193,6 +200,7 @@ impl PostgresCommerceOrderStore {
                 &request_hash,
                 &checkout_idempotency_id(
                     &command.tenant_id,
+                    normalize_organization_scope(command.organization_id.as_deref()).as_str(),
                     CHECKOUT_SESSION_CREATE_SCOPE,
                     &command.idempotency_key,
                 ),
@@ -245,6 +253,7 @@ impl PostgresCommerceOrderStore {
         complete_checkout_idempotency(
             &mut tx,
             &command.tenant_id,
+            command.organization_id.as_deref(),
             CHECKOUT_SESSION_CREATE_SCOPE,
             &command.idempotency_key,
             &session,
@@ -274,6 +283,7 @@ impl PostgresCommerceOrderStore {
             FROM commerce_checkout_session s
             LEFT JOIN commerce_checkout_quote q
               ON q.tenant_id = s.tenant_id
+             AND q.organization_id = s.organization_id
              AND q.checkout_session_id = s.id
              AND LOWER(COALESCE(q.quote_status, '')) IN ('active', 'quoted', 'ready')
             WHERE s.tenant_id = CAST($1 AS TEXT)
@@ -321,6 +331,7 @@ impl PostgresCommerceOrderStore {
         if let Some(row) = load_checkout_idempotency_row(
             &mut tx,
             &command.tenant_id,
+            command.organization_id.as_deref(),
             CHECKOUT_QUOTE_CREATE_SCOPE,
             &command.idempotency_key,
         )
@@ -341,6 +352,7 @@ impl PostgresCommerceOrderStore {
             refresh_checkout_idempotency_lock(
                 &mut tx,
                 &command.tenant_id,
+                command.organization_id.as_deref(),
                 CHECKOUT_QUOTE_CREATE_SCOPE,
                 &command.idempotency_key,
                 &now,
@@ -356,6 +368,7 @@ impl PostgresCommerceOrderStore {
                 &request_hash,
                 &checkout_idempotency_id(
                     &command.tenant_id,
+                    normalize_organization_scope(command.organization_id.as_deref()).as_str(),
                     CHECKOUT_QUOTE_CREATE_SCOPE,
                     &command.idempotency_key,
                 ),
@@ -408,6 +421,7 @@ impl PostgresCommerceOrderStore {
         complete_checkout_quote_idempotency(
             &mut tx,
             &command.tenant_id,
+            command.organization_id.as_deref(),
             &command.idempotency_key,
             &quote,
             &now,
@@ -436,13 +450,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_idempotency_key i
             JOIN commerce_checkout_session s
               ON s.tenant_id = i.tenant_id
+             AND s.organization_id = i.organization_id
              AND s.idempotency_key = i.idempotency_key
             LEFT JOIN commerce_checkout_quote q
               ON q.tenant_id = s.tenant_id
+             AND q.organization_id = s.organization_id
              AND q.checkout_session_id = s.id
             WHERE i.tenant_id = CAST($1 AS TEXT)
               AND i.scope = $2
               AND i.idempotency_key = $3
+              AND i.organization_id = CAST($4 AS TEXT)
               AND i.status = 'completed'
             ORDER BY q.created_at DESC, q.id DESC
             LIMIT 1
@@ -451,6 +468,7 @@ impl PostgresCommerceOrderStore {
         .bind(&command.tenant_id)
         .bind(CHECKOUT_SESSION_CREATE_SCOPE)
         .bind(&command.idempotency_key)
+        .bind(normalize_organization_scope(command.organization_id.as_deref()))
         .fetch_optional(self.pool())
         .await
         .map_err(|error| {
@@ -771,12 +789,15 @@ async fn load_checkout_lines_for_quote(
         FROM commerce_checkout_line
         WHERE tenant_id = CAST($1 AS TEXT)
           AND checkout_session_id = CAST($2 AS TEXT)
+          AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
           AND selected = 1
         ORDER BY created_at ASC, id ASC
        "#,
     )
     .bind(&command.tenant_id)
     .bind(&command.checkout_session_id)
+    .bind(command.organization_id.as_deref())
+    .bind(command.organization_id.as_deref())
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load checkout lines for quote", error))?;
@@ -859,6 +880,7 @@ async fn update_checkout_session_status(
         WHERE id = CAST($3 AS TEXT)
           AND tenant_id = CAST($4 AS TEXT)
           AND owner_user_id = CAST($5 AS TEXT)
+          AND organization_id = CAST($6 AS TEXT)
        "#,
     )
     .bind(status)
@@ -866,6 +888,9 @@ async fn update_checkout_session_status(
     .bind(&command.checkout_session_id)
     .bind(&command.tenant_id)
     .bind(&command.owner_user_id)
+    .bind(normalize_organization_scope(
+        command.organization_id.as_deref(),
+    ))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to update checkout session status", error))?;
@@ -875,6 +900,7 @@ async fn update_checkout_session_status(
 async fn load_checkout_idempotency_row(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: Option<&str>,
     scope: &str,
     idempotency_key: &str,
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
@@ -883,12 +909,14 @@ async fn load_checkout_idempotency_row(
         SELECT request_hash, response_json, status
         FROM commerce_idempotency_key
         WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+          AND organization_id = $4
         LIMIT 1
        "#,
     )
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(normalize_organization_scope(organization_id))
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load checkout idempotency record", error))
@@ -897,6 +925,7 @@ async fn load_checkout_idempotency_row(
 async fn refresh_checkout_idempotency_lock(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: Option<&str>,
     scope: &str,
     idempotency_key: &str,
     now: &str,
@@ -906,6 +935,7 @@ async fn refresh_checkout_idempotency_lock(
         UPDATE commerce_idempotency_key
         SET status = 'locked', locked_until = $1, expires_at = CAST($2 AS TIMESTAMPTZ), updated_at = CAST($3 AS TIMESTAMPTZ)
         WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+          AND organization_id = $7
        "#,
     )
     .bind(now)
@@ -914,6 +944,7 @@ async fn refresh_checkout_idempotency_lock(
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(normalize_organization_scope(organization_id))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to refresh checkout idempotency lock", error))?;
@@ -958,6 +989,7 @@ async fn insert_checkout_idempotency_lock(
 async fn complete_checkout_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: Option<&str>,
     scope: &str,
     idempotency_key: &str,
     session: &CheckoutSessionView,
@@ -979,6 +1011,7 @@ async fn complete_checkout_idempotency(
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = CAST($2 AS TIMESTAMPTZ)
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
        "#,
     )
     .bind(response_json)
@@ -986,6 +1019,7 @@ async fn complete_checkout_idempotency(
     .bind(tenant_id)
     .bind(scope)
     .bind(idempotency_key)
+    .bind(normalize_organization_scope(organization_id))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to complete checkout idempotency record", error))?;
@@ -995,6 +1029,7 @@ async fn complete_checkout_idempotency(
 async fn complete_checkout_quote_idempotency(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: Option<&str>,
     idempotency_key: &str,
     quote: &CheckoutQuoteView,
     now: &str,
@@ -1013,6 +1048,7 @@ async fn complete_checkout_quote_idempotency(
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = CAST($2 AS TIMESTAMPTZ)
         WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+          AND organization_id = $6
        "#,
     )
     .bind(response_json)
@@ -1020,6 +1056,7 @@ async fn complete_checkout_quote_idempotency(
     .bind(tenant_id)
     .bind(CHECKOUT_QUOTE_CREATE_SCOPE)
     .bind(idempotency_key)
+    .bind(normalize_organization_scope(organization_id))
     .execute(&mut **tx)
     .await
     .map_err(|error| {
@@ -1080,9 +1117,11 @@ fn replay_checkout_quote(
 }
 
 fn checkout_session_id(command: &CreateCheckoutSessionCommand) -> String {
+    let organization_id = normalize_organization_scope(command.organization_id.as_deref());
     stable_storage_id(&[
         "checkout-session",
         &command.tenant_id,
+        &organization_id,
         &command.idempotency_key,
     ])
 }
@@ -1091,8 +1130,19 @@ fn checkout_quote_id(tenant_id: &str, session_id: &str, request_no: &str) -> Str
     stable_storage_id(&["checkout-quote", tenant_id, session_id, request_no])
 }
 
-fn checkout_idempotency_id(tenant_id: &str, scope: &str, idempotency_key: &str) -> String {
-    stable_storage_id(&["checkout-idempotency", tenant_id, scope, idempotency_key])
+fn checkout_idempotency_id(
+    tenant_id: &str,
+    organization_id: &str,
+    scope: &str,
+    idempotency_key: &str,
+) -> String {
+    stable_storage_id(&[
+        "checkout-idempotency",
+        tenant_id,
+        organization_id,
+        scope,
+        idempotency_key,
+    ])
 }
 
 fn checkout_expires_at(now: &str) -> String {

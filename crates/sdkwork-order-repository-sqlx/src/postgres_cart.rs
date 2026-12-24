@@ -38,6 +38,8 @@ use crate::store_clock::now_canonical;
 /// The live cart a buyer currently owns, resolved under a row lock.
 struct LockedCart {
     cart_id: String,
+    tenant_id: String,
+    organization_id: String,
     status: String,
     currency_code: String,
 }
@@ -219,7 +221,7 @@ impl PostgresCartStore {
         validate_resulting_quantity(resulting_quantity, &sku)?;
 
         let cart_item_id = upsert_cart_line(&mut tx, &cart.cart_id, &command, &sku).await?;
-        touch_cart(&mut tx, &cart.cart_id).await?;
+        touch_cart(&mut tx, &cart).await?;
         let line = load_cart_line(&mut tx, &cart_item_id).await?;
 
         if let Some(idempotency_key) = command.idempotency_key.as_deref() {
@@ -245,10 +247,10 @@ impl PostgresCartStore {
         )
         .await?;
 
-        let current = load_cart_line(&mut tx, &command.cart_item_id).await?;
         if !cart_item_belongs_to(&mut tx, &cart.cart_id, &command.cart_item_id).await? {
             return Err(CommerceServiceError::not_found("cart item was not found"));
         }
+        let current = load_cart_line(&mut tx, &command.cart_item_id).await?;
 
         if let Some(quantity) = command.quantity {
             let sku = load_sku_snapshot(&mut tx, &command.tenant_id, &current.sku_id).await?;
@@ -270,7 +272,7 @@ impl PostgresCartStore {
             command.selected,
         )
         .await?;
-        touch_cart(&mut tx, &cart.cart_id).await?;
+        touch_cart(&mut tx, &cart).await?;
         let line = load_cart_line(&mut tx, &command.cart_item_id).await?;
 
         tx.commit()
@@ -308,7 +310,7 @@ impl PostgresCartStore {
             return Err(CommerceServiceError::not_found("cart item was not found"));
         }
 
-        touch_cart(&mut tx, &cart.cart_id).await?;
+        touch_cart(&mut tx, &cart).await?;
         tx.commit()
             .await
             .map_err(|error| store_error("failed to commit the cart line removal", error))?;
@@ -343,7 +345,7 @@ impl PostgresCartStore {
         .await
         .map_err(|error| store_error("failed to consume the cart lines", error))?;
         if !removed.is_empty() {
-            touch_cart(&mut tx, &cart.cart_id).await?;
+            touch_cart(&mut tx, &cart).await?;
         }
 
         tx.commit()
@@ -441,18 +443,22 @@ async fn lock_active_cart(
     organization_id: Option<&str>,
     owner_user_id: &str,
 ) -> Result<LockedCart, CommerceServiceError> {
+    let organization_scope = organization_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("0");
     sqlx::query(
         r#"
         INSERT INTO commerce_cart
             (id, tenant_id, organization_id, owner_user_id, status, currency_code)
         VALUES
             ($1, $2, $3, $4, 'active', $5)
-        ON CONFLICT (tenant_id, owner_user_id) WHERE status = 'active' DO NOTHING
+        ON CONFLICT (tenant_id, organization_id, owner_user_id) WHERE status = 'active' DO NOTHING
         "#,
     )
     .bind(crate::entity_identity::next_snowflake_id())
     .bind(tenant_id)
-    .bind(organization_id.unwrap_or("0"))
+    .bind(organization_scope)
     .bind(owner_user_id)
     .bind(CART_DEFAULT_CURRENCY_CODE)
     .execute(&mut **tx)
@@ -461,9 +467,10 @@ async fn lock_active_cart(
 
     let row = sqlx::query(
         r#"
-        SELECT id, status, currency_code
+        SELECT id, tenant_id, organization_id, status, currency_code
         FROM commerce_cart
         WHERE tenant_id = $1
+          AND organization_id = $3
           AND owner_user_id = $2
           AND status = 'active'
         FOR UPDATE
@@ -471,6 +478,7 @@ async fn lock_active_cart(
     )
     .bind(tenant_id)
     .bind(owner_user_id)
+    .bind(organization_scope)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to lock the buyer cart", error))?
@@ -478,6 +486,8 @@ async fn lock_active_cart(
 
     Ok(LockedCart {
         cart_id: string_cell(&row, "id")?,
+        tenant_id: string_cell(&row, "tenant_id")?,
+        organization_id: string_cell(&row, "organization_id")?,
         status: string_cell(&row, "status")?,
         currency_code: string_cell(&row, "currency_code")?,
     })
@@ -506,10 +516,12 @@ async fn align_cart_currency(
         UPDATE commerce_cart
         SET currency_code = $2, updated_at = now()
         WHERE id = $1
+          AND organization_id = $3
         "#,
     )
     .bind(&cart.cart_id)
     .bind(&sku.currency_code)
+    .bind(&cart.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to align the cart currency", error))?;
@@ -641,10 +653,14 @@ async fn update_cart_line(
 
 async fn touch_cart(
     tx: &mut Transaction<'_, Postgres>,
-    cart_id: &str,
+    cart: &LockedCart,
 ) -> Result<(), CommerceServiceError> {
-    sqlx::query("UPDATE commerce_cart SET updated_at = now() WHERE id = $1")
-        .bind(cart_id)
+    sqlx::query(
+        "UPDATE commerce_cart SET updated_at = now() WHERE id = $1 AND tenant_id = $2 AND organization_id = $3",
+    )
+        .bind(&cart.cart_id)
+        .bind(&cart.tenant_id)
+        .bind(&cart.organization_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| store_error("failed to touch the buyer cart", error))?;
@@ -755,6 +771,7 @@ const CART_LINE_LIST_SQL: &str = r#"
             SELECT SUM(st.available_quantity) AS available
             FROM commerce_inventory_stock st
             WHERE st.tenant_id = i.tenant_id
+              AND st.organization_id = i.organization_id
               AND st.sku_id = i.sku_id
               AND st.status = 'active'
         ) stock ON TRUE
@@ -788,6 +805,7 @@ const CART_LINE_SINGLE_SQL: &str = r#"
             SELECT SUM(st.available_quantity) AS available
             FROM commerce_inventory_stock st
             WHERE st.tenant_id = i.tenant_id
+              AND st.organization_id = i.organization_id
               AND st.sku_id = i.sku_id
               AND st.status = 'active'
         ) stock ON TRUE
@@ -807,12 +825,19 @@ async fn resume_idempotent_add(
              status, locked_until, expires_at, created_at, updated_at)
         VALUES
             ($1, $2, $3, $4, $5, $6, 'locked', $7, $7, $7, $7)
-        ON CONFLICT (tenant_id, scope, idempotency_key) DO NOTHING
+        ON CONFLICT (tenant_id, organization_id, scope, idempotency_key) DO NOTHING
         "#,
     )
     .bind(crate::entity_identity::next_snowflake_id())
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref().unwrap_or("0"))
+    .bind(
+        command
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0"),
+    )
     .bind(CART_ITEM_CREATE_IDEMPOTENCY_SCOPE)
     .bind(idempotency_key)
     .bind(&request_hash)
@@ -830,12 +855,21 @@ async fn resume_idempotent_add(
         SELECT request_hash, response_json, status
         FROM commerce_idempotency_key
         WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+          AND organization_id = $4
         FOR UPDATE
         "#,
     )
     .bind(&command.tenant_id)
     .bind(CART_ITEM_CREATE_IDEMPOTENCY_SCOPE)
     .bind(idempotency_key)
+    .bind(
+        command
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0"),
+    )
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to read the cart idempotency record", error))?
@@ -886,6 +920,7 @@ async fn complete_idempotent_add(
             expires_at = CAST($5 AS TIMESTAMPTZ),
             updated_at = CAST($5 AS TIMESTAMPTZ)
         WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+          AND organization_id = $6
         "#,
     )
     .bind(&command.tenant_id)
@@ -893,6 +928,14 @@ async fn complete_idempotent_add(
     .bind(idempotency_key)
     .bind(response_json)
     .bind(&now)
+    .bind(
+        command
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0"),
+    )
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to record the cart idempotent response", error))?;

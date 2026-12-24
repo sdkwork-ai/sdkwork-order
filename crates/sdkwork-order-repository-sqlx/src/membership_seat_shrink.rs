@@ -344,6 +344,7 @@ async fn load_quote_payment_snapshot(
 async fn load_prior_order_refunds(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: &str,
     source_order_id: &str,
     exclude_obligation_id: &str,
 ) -> Result<i64, CommerceServiceError> {
@@ -354,6 +355,7 @@ async fn load_prior_order_refunds(
                 SELECT SUM(CAST(amount AS NUMERIC))
                 FROM commerce_order_refund_request
                 WHERE tenant_id = CAST($1 AS TEXT)
+                  AND organization_id = CAST($4 AS TEXT)
                   AND original_order_id = $2
                   AND purpose <> 'membership_seat_shrink'
                   AND status NOT IN ('rejected', 'provider_refund_failed')
@@ -362,6 +364,7 @@ async fn load_prior_order_refunds(
                 SELECT SUM(amount_minor)
                 FROM commerce_membership_seat_refund_obligation
                 WHERE tenant_id = CAST($1 AS TEXT)
+                  AND organization_id = CAST($4 AS TEXT)
                   AND source_order_id = $2
                   AND status <> 'failed'
                   AND ($3 = '' OR id <> $3)
@@ -370,8 +373,11 @@ async fn load_prior_order_refunds(
                 SELECT SUM(l.quoted_refund_minor)
                 FROM commerce_membership_seat_refund_quote_line l
                 JOIN commerce_membership_seat_shrink_request r
-                  ON r.tenant_id = l.tenant_id AND r.id = l.request_id
+                  ON r.tenant_id = l.tenant_id
+                 AND r.organization_id = l.organization_id
+                 AND r.id = l.request_id
                 WHERE l.tenant_id = CAST($1 AS TEXT)
+                  AND l.organization_id = CAST($4 AS TEXT)
                   AND l.source_order_id = $2
                   AND r.status IN (
                       'membership_committing', 'refund_obligation_pending',
@@ -380,7 +386,9 @@ async fn load_prior_order_refunds(
                   AND NOT EXISTS (
                       SELECT 1
                       FROM commerce_membership_seat_refund_obligation o
-                      WHERE o.tenant_id = l.tenant_id AND o.request_id = l.request_id
+                      WHERE o.tenant_id = l.tenant_id
+                        AND o.organization_id = l.organization_id
+                        AND o.request_id = l.request_id
                   )
             ), 0)
         )::BIGINT
@@ -389,6 +397,7 @@ async fn load_prior_order_refunds(
     .bind(tenant_id)
     .bind(source_order_id)
     .bind(exclude_obligation_id)
+    .bind(organization_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(|error| store_error("failed to sum prior nonfailed order refunds", error))?;
@@ -762,6 +771,7 @@ async fn prepare_quote(
                    paid_amount, currency_code, period_id
             FROM membership_purchase_fulfillment
             WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
               AND subscription_id = $2
               AND period_id = $3
               AND action IN ('purchase', 'renew')
@@ -771,6 +781,7 @@ async fn prepare_quote(
         .bind(&command.tenant_id)
         .bind(&command.subscription_id)
         .bind(&period.period_id)
+        .bind(organization_id)
         .fetch_all(&mut **tx)
         .await
         .map_err(|error| {
@@ -852,8 +863,11 @@ async fn prepare_quote(
                q.subscription_version AS quote_subscription_version
         FROM membership_purchase_fulfillment f
         LEFT JOIN commerce_membership_seat_quote q
-          ON q.tenant_id = f.tenant_id AND q.order_id = f.order_id
+          ON q.tenant_id = f.tenant_id
+         AND q.organization_id = f.organization_id
+         AND q.order_id = f.order_id
         WHERE f.tenant_id = CAST($1 AS TEXT)
+          AND f.organization_id = CAST($3 AS TEXT)
           AND f.subscription_id = $2
           AND f.action = 'add_seats'
         ORDER BY f.paid_at ASC, f.order_id ASC
@@ -861,6 +875,7 @@ async fn prepare_quote(
     )
     .bind(&command.tenant_id)
     .bind(&command.subscription_id)
+    .bind(organization_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| {
@@ -971,7 +986,8 @@ async fn prepare_quote(
         )
         .await?;
         let prior_refunds_minor =
-            load_prior_order_refunds(tx, &command.tenant_id, &seed.source_order_id, "").await?;
+            load_prior_order_refunds(tx, &command.tenant_id, organization_id, &seed.source_order_id, "")
+                .await?;
         if prior_refunds_minor > 0 && prior_refunds_minor > seed.paid_amount_minor {
             return Err(CommerceServiceError::conflict(
                 "membership_seat_shrink_refund_exhausted: nonfailed refunds already exceed the captured paid amount",
@@ -1165,14 +1181,18 @@ async fn load_outcome(
         SELECT o.id, o.status
         FROM commerce_membership_seat_refund_obligation o
         LEFT JOIN commerce_membership_seat_refund_quote_line l
-          ON l.tenant_id = o.tenant_id AND l.id = o.quote_line_id
+          ON l.tenant_id = o.tenant_id
+         AND l.organization_id = o.organization_id
+         AND l.id = o.quote_line_id
         WHERE o.tenant_id = CAST($1 AS TEXT)
+          AND o.organization_id = CAST($3 AS TEXT)
           AND o.request_id = $2
         ORDER BY COALESCE(l.line_no, 0), o.id
         "#,
     )
     .bind(tenant_id)
     .bind(&request_id)
+    .bind(organization_id)
     .fetch_all(pool)
     .await
     .map_err(|error| {
@@ -1227,6 +1247,7 @@ async fn load_outcome(
 async fn load_quote_lines(
     pool: &PgPool,
     tenant_id: &str,
+    organization_id: &str,
     request_id: &str,
 ) -> Result<Vec<MembershipSeatRefundQuoteLine>, CommerceServiceError> {
     let rows = sqlx::query(
@@ -1255,12 +1276,14 @@ async fn load_quote_lines(
                policy_version
         FROM commerce_membership_seat_refund_quote_line
         WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
           AND request_id = $2
         ORDER BY line_no ASC
         "#,
     )
     .bind(tenant_id)
     .bind(request_id)
+    .bind(organization_id)
     .fetch_all(pool)
     .await
     .map_err(|error| {
@@ -1317,7 +1340,7 @@ async fn load_frozen_quote(
                TO_CHAR(period_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                    AS period_ends_at,
                period_micros, remaining_micros, policy_version, quoted_refund_minor,
-               tenant_id
+               tenant_id, organization_id
         FROM commerce_membership_seat_refund_quote
         WHERE request_id = $1
         "#,
@@ -1335,7 +1358,8 @@ async fn load_frozen_quote(
         return Ok(None);
     };
     let tenant_id = text(&quote, "tenant_id");
-    let lines = load_quote_lines(pool, &tenant_id, request_id).await?;
+    let organization_id = text(&quote, "organization_id");
+    let lines = load_quote_lines(pool, &tenant_id, &organization_id, request_id).await?;
     Ok(Some(MembershipSeatRefundQuote {
         currency_code: text(&quote, "currency_code"),
         paid_amount_minor: integer(&quote, "paid_amount_minor"),
@@ -1549,6 +1573,7 @@ async fn ensure_membership_seat_shrink_refund_request(
         return Ok(Vec::new());
     };
     let tenant_id = text(&shrink, "tenant_id");
+    let organization_id = text(&shrink, "organization_id");
     let shrink_status = text(&shrink, "shrink_status");
     let membership_shrink_id = optional_text(&shrink, "membership_shrink_id").unwrap_or_default();
     if shrink_status != "refund_obligation_pending" || membership_shrink_id.trim().is_empty() {
@@ -1569,18 +1594,23 @@ async fn ensure_membership_seat_shrink_refund_request(
                (SELECT er.id
                   FROM commerce_order_refund_request er
                  WHERE er.tenant_id = o.tenant_id
+                   AND er.organization_id = o.organization_id
                    AND er.membership_seat_refund_obligation_id = o.id
                  LIMIT 1) AS existing_refund_request_id
         FROM commerce_membership_seat_refund_obligation o
         JOIN commerce_membership_seat_refund_quote_line l
-          ON l.tenant_id = o.tenant_id AND l.id = o.quote_line_id
+          ON l.tenant_id = o.tenant_id
+         AND l.organization_id = o.organization_id
+         AND l.id = o.quote_line_id
         WHERE o.tenant_id = CAST($1 AS TEXT)
+          AND o.organization_id = CAST($3 AS TEXT)
           AND o.request_id = $2
         ORDER BY l.line_no ASC
         "#,
     )
     .bind(&tenant_id)
     .bind(request_id)
+    .bind(&organization_id)
     .fetch_all(&mut *tx)
     .await
     .map_err(|error| {
@@ -1660,7 +1690,14 @@ async fn ensure_membership_seat_shrink_refund_request(
             ));
         }
         let prior_refunds =
-            load_prior_order_refunds(&mut tx, &tenant_id, &source_order_id, &obligation_id).await?;
+            load_prior_order_refunds(
+                &mut tx,
+                &tenant_id,
+                &organization_id,
+                &source_order_id,
+                &obligation_id,
+            )
+            .await?;
         if prior_refunds > captured_amount_minor
             || quoted_refund_minor > captured_amount_minor - prior_refunds
         {
@@ -1726,12 +1763,14 @@ async fn ensure_membership_seat_shrink_refund_request(
                 r#"
                 SELECT id FROM commerce_order_refund_request
                 WHERE tenant_id = CAST($1 AS TEXT)
+                  AND organization_id = CAST($3 AS TEXT)
                   AND membership_seat_refund_obligation_id = $2
                 LIMIT 1
                 "#,
             )
             .bind(&tenant_id)
             .bind(&obligation_id)
+            .bind(&organization_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(|error| {
@@ -1772,13 +1811,17 @@ pub(crate) async fn execute_membership_seat_shrink_refund_for_request(
         FROM commerce_membership_seat_shrink_request r
         JOIN commerce_order_refund_request er
           ON er.tenant_id = r.tenant_id
+         AND er.organization_id = r.organization_id
          AND er.membership_seat_shrink_request_id = r.id
          AND er.purpose = 'membership_seat_shrink'
         LEFT JOIN commerce_membership_seat_refund_obligation o
           ON o.tenant_id = er.tenant_id
+         AND o.organization_id = er.organization_id
          AND o.id = er.membership_seat_refund_obligation_id
         LEFT JOIN commerce_membership_seat_refund_quote_line l
-          ON l.tenant_id = o.tenant_id AND l.id = o.quote_line_id
+          ON l.tenant_id = o.tenant_id
+         AND l.organization_id = o.organization_id
+         AND l.id = o.quote_line_id
         WHERE r.id = CAST($1 AS TEXT)
         ORDER BY COALESCE(l.line_no, 0), er.id
         "#,
@@ -2092,6 +2135,8 @@ struct LockedSeatShrinkEvidence {
 
 async fn lock_seat_shrink_evidence(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: &str,
     shrink_request_id: &str,
     obligation_id: &str,
 ) -> Result<LockedSeatShrinkEvidence, CommerceServiceError> {
@@ -2101,11 +2146,15 @@ async fn lock_seat_shrink_evidence(
                membership_receipt_json IS NOT NULL AS has_membership_receipt
         FROM commerce_membership_seat_shrink_request
         WHERE id = $1
+          AND tenant_id = CAST($2 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
         LIMIT 1
         FOR UPDATE
         "#,
     )
     .bind(shrink_request_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to lock membership seat shrink request", error))?
@@ -2120,11 +2169,15 @@ async fn lock_seat_shrink_evidence(
                quote_line_id
         FROM commerce_membership_seat_refund_obligation
         WHERE id = $1
+          AND tenant_id = CAST($2 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
         LIMIT 1
         FOR UPDATE
         "#,
     )
     .bind(obligation_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to lock membership seat refund obligation", error))?
@@ -2138,12 +2191,18 @@ async fn lock_seat_shrink_evidence(
                l.captured_amount_minor, l.captured_currency_code
         FROM commerce_membership_seat_refund_obligation o
         JOIN commerce_membership_seat_refund_quote_line l
-          ON l.tenant_id = o.tenant_id AND l.id = o.quote_line_id
+          ON l.tenant_id = o.tenant_id
+         AND l.organization_id = o.organization_id
+         AND l.id = o.quote_line_id
         WHERE o.id = $1
+          AND o.tenant_id = CAST($2 AS TEXT)
+          AND o.organization_id = CAST($3 AS TEXT)
         LIMIT 1
         "#,
     )
     .bind(obligation_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to lock membership seat shrink refund quote", error))?
@@ -2186,6 +2245,7 @@ async fn lock_seat_shrink_evidence(
 async fn seat_shrink_refund_bound_holds(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: &str,
     source_order_id: &str,
     exclude_request_id: &str,
     exclude_obligation_id: &str,
@@ -2197,6 +2257,7 @@ async fn seat_shrink_refund_bound_holds(
         SELECT COALESCE(SUM(CAST(amount AS NUMERIC)), 0)::BIGINT
         FROM commerce_order_refund_request
         WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND original_order_id = $2
           AND id <> $3
           AND purpose <> 'membership_seat_shrink'
@@ -2206,6 +2267,7 @@ async fn seat_shrink_refund_bound_holds(
     .bind(tenant_id)
     .bind(source_order_id)
     .bind(exclude_request_id)
+    .bind(organization_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(|error| store_error("failed to sum prior order refunds", error))?;
@@ -2214,6 +2276,7 @@ async fn seat_shrink_refund_bound_holds(
         SELECT COALESCE(SUM(amount_minor), 0)::BIGINT
         FROM commerce_membership_seat_refund_obligation
         WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND source_order_id = $2
           AND id <> $3
           AND status <> 'failed'
@@ -2222,6 +2285,7 @@ async fn seat_shrink_refund_bound_holds(
     .bind(tenant_id)
     .bind(source_order_id)
     .bind(exclude_obligation_id)
+    .bind(organization_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(|error| store_error("failed to sum prior seat refund obligations", error))?;
@@ -2372,9 +2436,14 @@ pub(crate) async fn begin_membership_seat_shrink_refund_execution(
             locked.status
         )));
     }
-    let evidence =
-        lock_seat_shrink_evidence(&mut tx, &locked.shrink_request_id, &locked.obligation_id)
-            .await?;
+    let evidence = lock_seat_shrink_evidence(
+        &mut tx,
+        &locked.tenant_id,
+        &locked.organization_id,
+        &locked.shrink_request_id,
+        &locked.obligation_id,
+    )
+    .await?;
     if evidence.shrink_status != "refund_obligation_pending"
         || !evidence.has_membership_receipt
         || evidence
@@ -2438,6 +2507,7 @@ pub(crate) async fn begin_membership_seat_shrink_refund_execution(
     if !seat_shrink_refund_bound_holds(
         &mut tx,
         &locked.tenant_id,
+        &locked.organization_id,
         &evidence.source_order_id,
         &command.request_id,
         &locked.obligation_id,
@@ -2454,13 +2524,16 @@ pub(crate) async fn begin_membership_seat_shrink_refund_execution(
         r#"
         UPDATE commerce_order_refund_request
         SET status = 'provider_refund_processing', updated_at = NOW()
-        WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($2 AS TEXT)
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
+          AND id = CAST($2 AS TEXT)
           AND status = CAST($3 AS TEXT)
         "#,
     )
     .bind(&command.tenant_id)
     .bind(&command.request_id)
     .bind(&locked.status)
+    .bind(&locked.organization_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| {
@@ -2474,10 +2547,15 @@ pub(crate) async fn begin_membership_seat_shrink_refund_execution(
         UPDATE commerce_membership_seat_refund_obligation
         SET status = 'submitted', attempts = attempts + 1, last_error = NULL,
             updated_at = NOW()
-        WHERE id = $1 AND status <> 'completed'
+        WHERE id = $1
+          AND tenant_id = CAST($2 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND status <> 'completed'
         "#,
     )
     .bind(&locked.obligation_id)
+    .bind(&locked.tenant_id)
+    .bind(&locked.organization_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| {
@@ -2547,13 +2625,16 @@ pub(crate) async fn record_membership_seat_shrink_refund_outcome(
             SET status = 'provider_refund_processing',
                 provider_reference_id = COALESCE($2, provider_reference_id),
                 updated_at = NOW()
-            WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($3 AS TEXT)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
+              AND id = CAST($3 AS TEXT)
               AND status <> 'refunded'
             "#,
         )
         .bind(&command.tenant_id)
         .bind(command.provider_reference_id.as_deref())
         .bind(&command.request_id)
+        .bind(&locked.organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to record seat shrink refund processing", error))?;
@@ -2564,11 +2645,16 @@ pub(crate) async fn record_membership_seat_shrink_refund_outcome(
                 psp_request_id = COALESCE($2, psp_request_id),
                 last_error = NULL,
                 updated_at = NOW()
-            WHERE id = $1 AND status <> 'completed'
+            WHERE id = $1
+              AND tenant_id = CAST($3 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
+              AND status <> 'completed'
             "#,
         )
         .bind(&locked.obligation_id)
         .bind(command.provider_reference_id.as_deref())
+        .bind(&locked.tenant_id)
+        .bind(&locked.organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| {
@@ -2584,13 +2670,16 @@ pub(crate) async fn record_membership_seat_shrink_refund_outcome(
             SET status = 'provider_refund_failed',
                 provider_reference_id = COALESCE($2, provider_reference_id),
                 updated_at = NOW()
-            WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($3 AS TEXT)
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
+              AND id = CAST($3 AS TEXT)
               AND status <> 'refunded'
             "#,
         )
         .bind(&command.tenant_id)
         .bind(command.provider_reference_id.as_deref())
         .bind(&command.request_id)
+        .bind(&locked.organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| store_error("failed to record seat shrink refund failure", error))?;
@@ -2601,12 +2690,17 @@ pub(crate) async fn record_membership_seat_shrink_refund_outcome(
                 psp_request_id = COALESCE($2, psp_request_id),
                 last_error = COALESCE($3, last_error),
                 updated_at = NOW()
-            WHERE id = $1 AND status <> 'completed'
+            WHERE id = $1
+              AND tenant_id = CAST($4 AS TEXT)
+              AND organization_id = CAST($5 AS TEXT)
+              AND status <> 'completed'
             "#,
         )
         .bind(&locked.obligation_id)
         .bind(command.provider_reference_id.as_deref())
         .bind(&message)
+        .bind(&locked.tenant_id)
+        .bind(&locked.organization_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| {
@@ -2676,9 +2770,14 @@ pub(crate) async fn settle_membership_seat_shrink_refund(
             "membership seat shrink refund settlement identity differs from the request",
         ));
     }
-    let evidence =
-        lock_seat_shrink_evidence(&mut tx, &locked.shrink_request_id, &locked.obligation_id)
-            .await?;
+    let evidence = lock_seat_shrink_evidence(
+        &mut tx,
+        &locked.tenant_id,
+        &locked.organization_id,
+        &locked.shrink_request_id,
+        &locked.obligation_id,
+    )
+    .await?;
     if evidence.shrink_status != "refund_obligation_pending" || !evidence.has_membership_receipt {
         return Err(CommerceServiceError::invalid_state(
             "membership seat shrink refund settlement requires a pending shrink receipt link",
@@ -2695,13 +2794,16 @@ pub(crate) async fn settle_membership_seat_shrink_refund(
         SET status = 'refunded',
             provider_reference_id = $3,
             updated_at = NOW()
-        WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($2 AS TEXT)
+        WHERE tenant_id = CAST($1 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
+          AND id = CAST($2 AS TEXT)
           AND status = 'provider_refund_processing'
         "#,
     )
     .bind(&command.tenant_id)
     .bind(&command.request_id)
     .bind(&command.provider_reference_id)
+    .bind(&locked.organization_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| store_error("failed to settle seat shrink refund request", error))?;
@@ -2714,10 +2816,14 @@ pub(crate) async fn settle_membership_seat_shrink_refund(
             last_error = NULL,
             updated_at = NOW()
         WHERE id = $1
+          AND tenant_id = CAST($3 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
         "#,
     )
     .bind(&locked.obligation_id)
     .bind(&command.provider_reference_id)
+    .bind(&locked.tenant_id)
+    .bind(&locked.organization_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| store_error("failed to settle seat shrink refund obligation", error))?;
@@ -2725,16 +2831,22 @@ pub(crate) async fn settle_membership_seat_shrink_refund(
         r#"
         UPDATE commerce_membership_seat_shrink_request
         SET status = 'refunded', last_error = NULL, updated_at = NOW()
-        WHERE id = $1 AND status = 'refund_obligation_pending'
+        WHERE id = $1
+          AND tenant_id = CAST($2 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND status = 'refund_obligation_pending'
           AND NOT EXISTS (
               SELECT 1 FROM commerce_membership_seat_refund_obligation o
               WHERE o.tenant_id = commerce_membership_seat_shrink_request.tenant_id
+                AND o.organization_id = commerce_membership_seat_shrink_request.organization_id
                 AND o.request_id = commerce_membership_seat_shrink_request.id
                 AND o.status <> 'completed'
           )
         "#,
     )
     .bind(&locked.shrink_request_id)
+    .bind(&locked.tenant_id)
+    .bind(&locked.organization_id)
     .execute(&mut *tx)
     .await
     .map_err(|error| {

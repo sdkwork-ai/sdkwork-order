@@ -42,3 +42,4 @@ uuid = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
 sdkwork_order_repository_sqlx = { workspace = true, features = ["test-support"] }
+sdkwork_payment_providers = { workspace = true, features = ["test-support"] }

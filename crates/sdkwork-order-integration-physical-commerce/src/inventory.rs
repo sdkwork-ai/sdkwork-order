@@ -88,6 +88,16 @@ pub(crate) async fn consume_order_inventory(
     order_id: &str,
     idempotency_key: &str,
 ) -> Result<PhysicalInventoryMutationOutcome, CommerceServiceError> {
+    consume_order_inventory_scoped(pool, tenant_id, None, order_id, idempotency_key).await
+}
+
+pub(crate) async fn consume_order_inventory_scoped(
+    pool: &DatabasePool,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    order_id: &str,
+    idempotency_key: &str,
+) -> Result<PhysicalInventoryMutationOutcome, CommerceServiceError> {
     // 服务端权威持久化仅支持 PostgreSQL（DATABASE_SPEC：authoritative-server）
     #[allow(unreachable_patterns)]
     let pool = match pool {
@@ -99,9 +109,9 @@ pub(crate) async fn consume_order_inventory(
         .await
         .map_err(store_error("begin inventory consume"))?;
     let rows = sqlx::query(
-            "SELECT id, tenant_id, organization_id, sku_id, warehouse_id, fulfillment_node_id, quantity, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 ORDER BY id FOR UPDATE",
+            "SELECT id, tenant_id, organization_id, sku_id, warehouse_id, fulfillment_node_id, quantity, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL)) ORDER BY id FOR UPDATE",
         )
-        .bind(tenant_id).bind(order_id).fetch_all(&mut *tx).await
+        .bind(tenant_id).bind(order_id).bind(organization_id).fetch_all(&mut *tx).await
         .map_err(store_error("load inventory reservations for consume"))?;
     if rows.is_empty() {
         return Err(CommerceServiceError::invalid_state(
@@ -156,8 +166,8 @@ async fn reserve_postgres(
         .execute(&mut *tx)
         .await
         .map_err(store_error("lock physical inventory reservation"))?;
-    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2")
-        .bind(&request.tenant_id).bind(&request.order_id).fetch_one(&mut *tx).await
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 AND organization_id = $3")
+        .bind(&request.tenant_id).bind(&request.order_id).bind(&request.merchant_organization_id).fetch_one(&mut *tx).await
         .map_err(store_error("count inventory reservations"))?;
     if existing > 0 {
         validate_reservation_replay_postgres(&mut tx, request, existing).await?;
@@ -382,8 +392,8 @@ async fn validate_reservation_replay_postgres(
     request: &ReservePhysicalOrderInventoryRequest,
     existing: i64,
 ) -> Result<(), CommerceServiceError> {
-    let rows = sqlx::query("SELECT organization_id, sku_id, quantity, idempotency_key, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 ORDER BY sku_id FOR UPDATE")
-        .bind(&request.tenant_id).bind(&request.order_id).fetch_all(&mut **tx).await.map_err(store_error("validate inventory reservation replay"))?;
+    let rows = sqlx::query("SELECT organization_id, sku_id, quantity, idempotency_key, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 AND organization_id = $3 ORDER BY sku_id FOR UPDATE")
+        .bind(&request.tenant_id).bind(&request.order_id).bind(&request.merchant_organization_id).fetch_all(&mut **tx).await.map_err(store_error("validate inventory reservation replay"))?;
     if !reservation_replay_matches_postgres(&rows, request, existing) {
         return Err(CommerceServiceError::conflict(
             "inventory reservation replay does not match the original order",

@@ -354,6 +354,39 @@ async fn seed_dedicated_seat_shrink_refund(pool: &sqlx::PgPool) {
     .expect("seed dedicated seat shrink refund obligation");
     sqlx::query(
         r#"
+        INSERT INTO commerce_membership_seat_refund_quote_line
+            (id, request_id, line_no, tenant_id, organization_id, owner_user_id,
+             period_id, period_kind, period_starts_at, period_ends_at, source_order_id,
+             source_order_item_id, source_action, seats_basis, paid_amount_minor,
+             prior_refunds_minor, refundable_before_minor, removed_seats_applied,
+             coverage_starts_at, coverage_ends_at, coverage_micros, remaining_micros,
+             currency_code, payment_attempt_id, payment_method, provider_code,
+             captured_amount_minor, captured_currency_code, quoted_refund_minor,
+             policy_version, created_at)
+        VALUES
+            ('membership-seat-refund-line-shrink-seat-1-0', 'shrink-seat-1', 0,
+             'tenant-1', 'org-1', 'user-1', 'period-seat-1', 'current',
+             NOW() - INTERVAL '10 days', NOW() + INTERVAL '20 days', 'order-seat',
+             NULL, 'purchase', 10, 1000, 0, 1000, 4,
+             NOW() - INTERVAL '10 days', NOW() + INTERVAL '20 days',
+             2592000000000, 1728000000000, 'USD', 'payment-attempt-seat',
+             'sandbox', 'sandbox', 1000, 'USD', 600, 'seat-shrink-prorated-v1', NOW())
+        "#,
+    )
+    .execute(pool)
+    .await
+    .expect("seed dedicated seat shrink refund quote line");
+    sqlx::query(
+        "UPDATE commerce_membership_seat_refund_obligation \
+         SET quote_line_id = 'membership-seat-refund-line-shrink-seat-1-0', \
+             period_id = 'period-seat-1' \
+         WHERE id = 'membership-seat-refund-shrink-seat-1'",
+    )
+    .execute(pool)
+    .await
+    .expect("link dedicated seat shrink refund obligation to its quote line");
+    sqlx::query(
+        r#"
         INSERT INTO commerce_order_refund_request
             (id, tenant_id, organization_id, request_no, original_order_id, owner_user_id,
              target_asset, amount, currency_code, provider_amount, provider_currency_code,
@@ -584,6 +617,10 @@ async fn payment_refund_pool() -> Option<(sqlx::PgPool, String)> {
     .execute(&pool)
     .await
     .expect("apply seat shrink refund evidence schema");
+    sqlx::raw_sql(PAYMENT_REFUND_QUOTE_LINE_COMPAT)
+        .execute(&pool)
+        .await
+        .expect("apply seat shrink refund quote-line fixture");
     Some((pool, schema))
 }
 
@@ -753,6 +790,11 @@ CREATE TABLE commerce_payment_attempt (
     payment_method TEXT NOT NULL,
     provider_code TEXT NOT NULL,
     channel_id TEXT,
+    provider_account_id TEXT,
+    provider_app_id TEXT,
+    app_identity_id TEXT,
+    merchant_id TEXT,
+    payment_product TEXT,
     out_trade_no TEXT,
     amount TEXT NOT NULL,
     currency_code TEXT NOT NULL,
@@ -855,5 +897,47 @@ CREATE TABLE commerce_payment_event (
     actor_id TEXT,
     payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"#;
+
+/// Baseline-era seat-shrink quote-line columns expected by the current refund
+/// evidence guard. Migrations 0039/0040 predate the quote-line extraction.
+const PAYMENT_REFUND_QUOTE_LINE_COMPAT: &str = r#"
+ALTER TABLE commerce_membership_seat_refund_obligation
+    ADD COLUMN IF NOT EXISTS quote_line_id TEXT,
+    ADD COLUMN IF NOT EXISTS period_id TEXT;
+
+CREATE TABLE IF NOT EXISTS commerce_membership_seat_refund_quote_line (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    line_no INTEGER NOT NULL,
+    tenant_id TEXT NOT NULL,
+    organization_id TEXT NOT NULL DEFAULT '0',
+    owner_user_id TEXT NOT NULL,
+    period_id TEXT NOT NULL,
+    period_kind TEXT NOT NULL,
+    period_starts_at TIMESTAMPTZ NOT NULL,
+    period_ends_at TIMESTAMPTZ NOT NULL,
+    source_order_id TEXT NOT NULL,
+    source_order_item_id TEXT,
+    source_action TEXT NOT NULL,
+    seats_basis BIGINT NOT NULL,
+    paid_amount_minor BIGINT NOT NULL,
+    prior_refunds_minor BIGINT NOT NULL,
+    refundable_before_minor BIGINT NOT NULL,
+    removed_seats_applied BIGINT NOT NULL,
+    coverage_starts_at TIMESTAMPTZ NOT NULL,
+    coverage_ends_at TIMESTAMPTZ NOT NULL,
+    coverage_micros BIGINT NOT NULL,
+    remaining_micros BIGINT NOT NULL,
+    currency_code TEXT NOT NULL,
+    payment_attempt_id TEXT,
+    payment_method TEXT,
+    provider_code TEXT,
+    captured_amount_minor BIGINT,
+    captured_currency_code TEXT,
+    quoted_refund_minor BIGINT NOT NULL,
+    policy_version TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
 );
 "#;

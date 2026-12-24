@@ -85,10 +85,13 @@ async fn fulfill_postgres(
                 COALESCE(fulfillment_status, '') AS fulfillment_status
            FROM commerce_order
           WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($2 AS TEXT)
+            AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
           FOR UPDATE",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
+    .bind(request.organization_id.as_deref())
+    .bind(request.organization_id.as_deref())
     .fetch_optional(&mut *tx)
     .await
     .map_err(store_error("load app template order"))?
@@ -258,11 +261,14 @@ async fn load_order_template_uuid(
                 ) AS template_uuid
            FROM commerce_order_item
           WHERE tenant_id = CAST($1 AS TEXT) AND order_id = CAST($2 AS TEXT)
+            AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
           ORDER BY created_at ASC, id ASC
           LIMIT 1",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
+    .bind(request.organization_id.as_deref())
+    .bind(request.organization_id.as_deref())
     .fetch_optional(&mut **tx)
     .await
     .map_err(store_error("load app template order item"))?;

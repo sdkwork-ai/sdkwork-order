@@ -22,6 +22,10 @@ use sqlx::Row;
 
 const MIGRATION: &str =
     include_str!("../../../database/migrations/postgres/0023_commerce_cart.up.sql");
+const CART_ORG_SCOPE_MIGRATION: &str =
+    include_str!("../../../database/migrations/postgres/0042_commerce_cart_org_scope.up.sql");
+const IDEMPOTENCY_ORG_SCOPE_MIGRATION: &str =
+    include_str!("../../../database/migrations/postgres/0044_order_idempotency_org_scope.up.sql");
 
 /// Minimal projection of the merchandise SKU table the cart reads. A cart test
 /// must not depend on the whole merchandise baseline.
@@ -89,6 +93,8 @@ async fn init_pool() -> Option<PgPool> {
         .filter(|value| !value.is_empty())?;
     let pool = PgPool::connect(&url).await.ok()?;
     sqlx::raw_sql(MIGRATION).execute(&pool).await.ok()?;
+    sqlx::raw_sql(CART_ORG_SCOPE_MIGRATION).execute(&pool).await.ok()?;
+    sqlx::raw_sql(IDEMPOTENCY_ORG_SCOPE_MIGRATION).execute(&pool).await.ok()?;
     sqlx::raw_sql(SKU_FIXTURE).execute(&pool).await.ok()?;
     sqlx::raw_sql(STOCK_FIXTURE).execute(&pool).await.ok()?;
     sqlx::raw_sql("TRUNCATE commerce_cart CASCADE;")
@@ -521,4 +527,94 @@ async fn stock_shortage_is_reported_only_when_stock_is_known() {
         .expect("untracked line");
     assert_eq!(None, untracked.line.available_stock);
     assert!(!untracked.line.stock_shortage);
+}
+
+#[tokio::test]
+async fn same_buyer_keeps_one_cart_per_login_scope_and_scoped_idempotency() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let store = store(&pool);
+    let owner = "cart-login-scope-user";
+    let org_a = Some("org-a");
+    let org_b = Some("org-b");
+
+    let created_a = store
+        .create_cart_item(
+            CreateCartItemCommand::new(TENANT, org_a, owner, SKU_CNY, 1, Some("cart-scope-key"))
+                .expect("organization A command"),
+        )
+        .await
+        .expect("organization A add");
+    assert!(!created_a.replayed);
+
+    let created_tenant = store
+        .create_cart_item(
+            CreateCartItemCommand::new(
+                TENANT,
+                None,
+                owner,
+                SKU_CNY,
+                2,
+                Some("cart-scope-key"),
+            )
+            .expect("tenant command"),
+        )
+        .await
+        .expect("tenant add");
+    assert!(
+        !created_tenant.replayed,
+        "the same idempotency key in TENANT scope must not replay the organization response"
+    );
+    assert_ne!(
+        created_a.line.cart_item_id, created_tenant.line.cart_item_id,
+        "organization and tenant logins for one buyer must own distinct cart lines"
+    );
+
+    let created_b = store
+        .create_cart_item(
+            CreateCartItemCommand::new(TENANT, org_b, owner, SKU_CNY, 3, None)
+                .expect("organization B command"),
+        )
+        .await
+        .expect("organization B add");
+    assert_ne!(created_a.line.cart_item_id, created_b.line.cart_item_id);
+
+    let cart_a = store
+        .retrieve_current_cart(
+            CurrentCartQuery::new(TENANT, org_a, owner).expect("organization A query"),
+        )
+        .await
+        .expect("organization A cart");
+    let cart_tenant = store
+        .retrieve_current_cart(CurrentCartQuery::new(TENANT, None, owner).expect("tenant query"))
+        .await
+        .expect("tenant cart");
+    let cart_b = store
+        .retrieve_current_cart(
+            CurrentCartQuery::new(TENANT, org_b, owner).expect("organization B query"),
+        )
+        .await
+        .expect("organization B cart");
+    assert_eq!(1, cart_a.total_quantity());
+    assert_eq!(2, cart_tenant.total_quantity());
+    assert_eq!(3, cart_b.total_quantity());
+    assert_ne!(cart_a.cart_id, cart_tenant.cart_id);
+    assert_ne!(cart_a.cart_id, cart_b.cart_id);
+
+    let replay = store
+        .create_cart_item(
+            CreateCartItemCommand::new(TENANT, org_a, owner, SKU_CNY, 1, Some("cart-scope-key"))
+                .expect("replay command"),
+        )
+        .await
+        .expect("organization A replay");
+    assert!(replay.replayed);
+    let after_replay = store
+        .retrieve_current_cart(
+            CurrentCartQuery::new(TENANT, org_a, owner).expect("organization A query"),
+        )
+        .await
+        .expect("organization A cart after replay");
+    assert_eq!(1, after_replay.total_quantity());
 }

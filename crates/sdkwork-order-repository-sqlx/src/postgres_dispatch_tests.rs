@@ -2456,3 +2456,286 @@ async fn postgres_dispatch_restricted_candidate_pick_binds_org_exactly() {
         );
     }
 }
+
+#[tokio::test]
+async fn postgres_dispatch_scoped_reads_isolate_organizations() {
+    const ORG_A: &str = "dispatch-scope-org-a";
+    const ORG_B: &str = "dispatch-scope-org-b";
+    let pool = dispatch_pool().await;
+    let repo = PostgresDispatchRepository::new(pool.clone());
+    let snapshot = instant_snapshot("");
+    for (order_id, org) in [
+        ("dispatch-order-scope-a", ORG_A),
+        ("dispatch-order-scope-b", ORG_B),
+    ] {
+        seed_paid_order(
+            &pool,
+            order_id,
+            "dispatch-scope-owner",
+            "local_service",
+            "1200",
+            &snapshot,
+        )
+        .await;
+        sqlx::query(
+            "UPDATE commerce_order SET organization_id = $3 WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(TENANT)
+        .bind(order_id)
+        .bind(org)
+        .execute(&pool)
+        .await
+        .expect("assign order organization");
+        sqlx::query(
+            "DELETE FROM commerce_dispatch_task WHERE tenant_id = $1 AND order_id = $2",
+        )
+        .bind(TENANT)
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .expect("clear prior scoped task");
+    }
+    let task_a = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some(ORG_A.to_owned()),
+            order_id: "dispatch-order-scope-a".to_owned(),
+            owner_user_id: "dispatch-scope-owner".to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "dispatch-scope-req-a".to_owned(),
+            idempotency_key: "dispatch:create:dispatch-order-scope-a".to_owned(),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create org A task")
+        .task_id;
+    let task_b = repo
+        .create_task_for_paid_order(&DispatchCreateContext {
+            tenant_id: TENANT.to_owned(),
+            organization_id: Some(ORG_B.to_owned()),
+            order_id: "dispatch-order-scope-b".to_owned(),
+            owner_user_id: "dispatch-scope-owner".to_owned(),
+            paid_at: sdkwork_order_service::canonical_now_timestamp(),
+            request_no: "dispatch-scope-req-b".to_owned(),
+            idempotency_key: "dispatch:create:dispatch-order-scope-b".to_owned(),
+            profile: DispatchProfile::Instant,
+        })
+        .await
+        .expect("create org B task")
+        .task_id;
+
+    let (org_a_tasks, total_a) = repo
+        .list_tasks_scoped(
+            TENANT,
+            Some(ORG_A),
+            "dispatch-scope-owner",
+            sdkwork_order_service::DispatchViewerRole::Requester,
+            None,
+            None,
+            None,
+            None,
+            1,
+            50,
+        )
+        .await
+        .expect("list scoped tasks");
+    assert!(
+        org_a_tasks.iter().any(|task| task.id == task_a),
+        "org A must see its own task"
+    );
+    assert!(
+        org_a_tasks.iter().all(|task| task.id != task_b),
+        "org A must not see org B's task"
+    );
+    assert!(total_a >= 1);
+    let (tenant_tasks, _) = repo
+        .list_tasks_scoped(
+            TENANT,
+            None,
+            "dispatch-scope-owner",
+            sdkwork_order_service::DispatchViewerRole::Requester,
+            None,
+            None,
+            None,
+            None,
+            1,
+            50,
+        )
+        .await
+        .expect("list tenant-scope tasks");
+    assert!(tenant_tasks
+        .iter()
+        .all(|task| task.id != task_a && task.id != task_b));
+
+    let stats_a = repo
+        .task_statistics_scoped(
+            TENANT,
+            Some(ORG_A),
+            "dispatch-scope-owner",
+            sdkwork_order_service::DispatchViewerRole::Requester,
+        )
+        .await
+        .expect("scoped statistics");
+    assert!(stats_a.total >= 1);
+
+    assert!(repo
+        .find_task_any_scoped(TENANT, Some(ORG_A), &task_a)
+        .await
+        .expect("find own task")
+        .is_some());
+    assert!(repo
+        .find_task_any_scoped(TENANT, Some(ORG_A), &task_b)
+        .await
+        .expect("find hidden task")
+        .is_none());
+
+    let backend_a = repo
+        .list_tasks_backend_scoped(TENANT, Some(ORG_A), None, None, None, None, 1, 50)
+        .await
+        .expect("backend scoped tasks");
+    assert!(backend_a.0.iter().any(|task| task.id == task_a));
+    assert!(backend_a.0.iter().all(|task| task.id != task_b));
+
+    for org in [ORG_A, ORG_B] {
+        repo.upsert_policy(
+            TENANT,
+            &DispatchPolicyUpsertCommand {
+                organization_id: Some(org.to_owned()),
+                service_type: "scope-errand".to_owned(),
+                profile: "instant".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("upsert scoped policy");
+    }
+    let policies_a = repo
+        .list_policies_scoped(TENANT, Some(ORG_A), None, None)
+        .await
+        .expect("list scoped policies");
+    assert!(policies_a
+        .iter()
+        .all(|policy| policy.organization_id == ORG_A));
+
+    let worker_user_a = "dispatch-scope-worker-a";
+    let worker_a = repo
+        .apply_worker(
+            TENANT,
+            Some(ORG_A),
+            worker_user_a,
+            &DispatchWorkerApplyCommand {
+                service_types: vec!["errand".to_owned()],
+                service_area_codes: vec![],
+            },
+        )
+        .await
+        .expect("apply org A worker");
+    if worker_a.status == "pending" {
+        repo.review_worker(TENANT, &worker_a.id, true)
+            .await
+            .expect("approve org A worker");
+    }
+    repo.set_worker_online(TENANT, worker_user_a, true)
+        .await
+        .expect("online org A worker");
+    repo.update_worker_location(
+        TENANT,
+        worker_user_a,
+        &DispatchWorkerLocationCommand {
+            lat: 31.236,
+            lng: 121.476,
+        },
+    )
+    .await
+    .expect("org A worker location");
+    assert!(repo
+        .find_worker_view_scoped(TENANT, Some(ORG_A), worker_user_a)
+        .await
+        .expect("find scoped worker")
+        .is_some());
+    assert!(repo
+        .find_worker_view_scoped(TENANT, Some(ORG_B), worker_user_a)
+        .await
+        .expect("find foreign worker")
+        .is_none());
+
+    let (hall_a, hall_total) = repo
+        .list_hall_scoped(
+            TENANT,
+            Some(ORG_A),
+            worker_user_a,
+            Some("errand"),
+            None,
+            Some(31.236),
+            Some(121.476),
+            1,
+            20,
+        )
+        .await
+        .expect("scoped hall");
+    assert!(hall_total >= 1);
+    assert!(hall_a.iter().any(|item| item.id == task_a));
+    assert!(hall_a.iter().all(|item| item.id != task_b));
+    let hall_stats = repo
+        .hall_statistics_scoped(TENANT, Some(ORG_A), worker_user_a)
+        .await
+        .expect("scoped hall statistics");
+    assert!(hall_stats.available >= 1);
+
+    repo.list_my_offers_scoped(TENANT, Some(ORG_A), worker_user_a)
+        .await
+        .expect("scoped my offers");
+    repo.list_my_credentials_scoped(TENANT, Some(ORG_A), worker_user_a)
+        .await
+        .expect("scoped my credentials");
+    repo.list_my_earnings_scoped(TENANT, Some(ORG_A), worker_user_a, 1, 20)
+        .await
+        .expect("scoped my earnings");
+    repo.earning_summary_scoped(TENANT, Some(ORG_A), worker_user_a)
+        .await
+        .expect("scoped earning summary");
+    repo.list_credentials_review_scoped(TENANT, Some(ORG_A), 1, 20)
+        .await
+        .expect("scoped credential review");
+    let (workers_a, _) = repo
+        .list_workers_backend_scoped(TENANT, Some(ORG_A), None, 1, 50)
+        .await
+        .expect("scoped backend workers");
+    assert!(workers_a
+        .iter()
+        .all(|worker| worker.organization_id == ORG_A));
+
+    repo.create_stage_template(
+        TENANT,
+        Some(ORG_A),
+        "scope-operator",
+        &DispatchStageTemplateCreateCommand {
+            service_type: "scope_template".to_owned(),
+            items: vec![DispatchStageTemplateItemCommand {
+                stage_code: "deliver".to_owned(),
+                name: "Deliver".to_owned(),
+                seq: 1,
+                description: None,
+                default_duration_days: 1,
+                duration_is_business_days: false,
+                deliverable_required: true,
+                client_confirm_required: true,
+                auto_confirm_days: None,
+                earning_weight_bp: 10000,
+                required_material_codes: vec![],
+            }],
+        },
+    )
+    .await
+    .expect("create scoped template");
+    let templates_a = repo
+        .list_stage_templates_scoped(TENANT, Some(ORG_A), None)
+        .await
+        .expect("list scoped templates");
+    assert!(templates_a
+        .iter()
+        .all(|template| template.service_type != "scope_template" || template.id != "missing"));
+    assert!(templates_a
+        .iter()
+        .any(|template| template.service_type == "scope_template"));
+}

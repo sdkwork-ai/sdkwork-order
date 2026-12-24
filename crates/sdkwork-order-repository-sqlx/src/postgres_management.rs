@@ -604,8 +604,13 @@ impl PostgresCommerceOrderStore {
         };
 
         let summary = map_management_summary_row(&row)?;
-        let items =
-            load_management_order_items(self.pool(), &query.tenant_id, &query.order_id).await?;
+        let items = load_management_order_items(
+            self.pool(),
+            &query.tenant_id,
+            query.organization_id.as_deref(),
+            &query.order_id,
+        )
+        .await?;
         Ok(Some(OrderOwnerDetail {
             summary,
             payment_status: optional_string_cell(&row, "payment_status"),
@@ -922,12 +927,15 @@ impl PostgresCommerceOrderStore {
             FROM commerce_order_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND order_id = CAST($2 AS TEXT)
+              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
             ORDER BY created_at DESC, id DESC
-            LIMIT $3 OFFSET $4
+            LIMIT $5 OFFSET $6
             "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.order_id)
+        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_deref())
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -966,17 +974,23 @@ impl PostgresCommerceOrderStore {
     ) -> Result<OrderCancellationPage, CommerceServiceError> {
         let rows = sqlx::query(
             r#"
-            SELECT id, order_id, status, reason_code, reason_message, created_at,
+            SELECT c.id, c.order_id, c.status, c.reason_code, c.reason_message, c.created_at,
                    COUNT(*) OVER() AS total_count
-            FROM commerce_order_cancellation
-            WHERE tenant_id = CAST($1 AS TEXT)
-              AND ($2 IS NULL OR status = $2)
-            ORDER BY created_at DESC, id DESC
-            LIMIT $3 OFFSET $4
+            FROM commerce_order_cancellation c
+            JOIN commerce_order o
+              ON o.id = c.order_id
+             AND o.tenant_id = c.tenant_id
+            WHERE c.tenant_id = CAST($1 AS TEXT)
+              AND ($2 IS NULL OR c.status = $2)
+              AND ((o.organization_id = CAST($3 AS TEXT)) OR (o.organization_id = '0' AND $4 IS NULL))
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT $5 OFFSET $6
             "#,
         )
         .bind(&query.tenant_id)
         .bind(query.status.as_deref())
+        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_deref())
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -1011,6 +1025,7 @@ impl PostgresCommerceOrderStore {
 async fn load_management_order_items(
     pool: &PgPool,
     tenant_id: &str,
+    organization_id: Option<&str>,
     order_id: &str,
 ) -> Result<Vec<OrderOwnerItem>, CommerceServiceError> {
     let rows = sqlx::query(
@@ -1018,12 +1033,15 @@ async fn load_management_order_items(
         SELECT id, title AS product_name, quantity, CAST(unit_price_amount AS TEXT) AS unit_price_amount, CAST(total_amount AS TEXT) AS total_amount
         FROM commerce_order_item
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND order_id = CAST($2 AS TEXT)
+          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+          AND order_id = CAST($4 AS TEXT)
         ORDER BY created_at ASC, id ASC
-        LIMIT $3
+        LIMIT $5
         "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
+    .bind(organization_id)
     .bind(order_id)
     .bind(MAX_ORDER_LINE_ITEMS)
     .fetch_all(pool)

@@ -23,6 +23,47 @@
         "crates/sdkwork-order-repository-sqlx/src/postgres_dispatch.rs"
       ],
       "fallbackRule": "Read-only dispatch configuration/reference resolution only. For a policy, active stage template, or template item lookup, select the organization-owned configuration row first (organization_id = the resolved organization scope) and consult the tenant-global organization_id = 0 configuration row only when the organization tier has no applicable row; the tenant_id predicate always stays bound to the verified tenant; a single-row lookup returns one tier and orders the organization row first. This fallback covers only the configuration resources named above; dispatch tasks, offers, stages, materials, earnings, workers, credentials, orders and all other business records stay bound to the resolved organization scope exactly. Writes always target the caller's own organization row."
+    },
+    {
+      "domain": "base-data",
+      "readOnly": true,
+      "operations": [
+        "membership.orders.create",
+        "membership.renew",
+        "membership.upgrade",
+        "membership.add_seats",
+        "membership.recharge"
+      ],
+      "resources": [
+        "membership_package",
+        "membership_package_group"
+      ],
+      "sources": [
+        "crates/sdkwork-order-repository-sqlx/src/postgres_membership_order.rs"
+      ],
+      "fallbackRule": "Read-only membership package catalog resolution for order creation, renewal, upgrade and recharge. Inside the verified tenant, select the package/group row owned by the resolved organization scope first and consult the tenant-global organization_id = '0' configuration row only when the organization tier has no applicable active package; a single lookup returns one tier, ordered organization first. The separately declared platform-global catalog tier (tenant '__PLATFORM_TENANT__', organization_id = '0') is consulted only when the verified tenant has no applicable package for a public/empty-tenant catalog lookup. This fallback covers only membership_package and membership_package_group configuration; orders, items, payments, refunds, subscriptions, ledgers and all other business records bind the resolved organization scope exactly. Writes never use this fallback."
+    },
+    {
+      "domain": "payment",
+      "readOnly": true,
+      "operations": [
+        "recharges.packages.list",
+        "recharges.settings.retrieve",
+        "recharges.plans.list",
+        "recharges.orders.create"
+      ],
+      "resources": [
+        "commerce_recharge_package",
+        "commerce_exchange_rule",
+        "commerce_exchange_currency_rate",
+        "commerce_payment_method",
+        "commerce_product_sku",
+        "commerce_product_spu"
+      ],
+      "sources": [
+        "crates/sdkwork-order-repository-sqlx/src/postgres_recharge.rs"
+      ],
+      "fallbackRule": "Read-only recharge and fee configuration/catalog resolution. For a recharge package, exchange rule/rate, recharge payment method, or recharge product SKU lookup, select the configuration row owned by the resolved organization scope inside the verified tenant first and consult the verified tenant's tenant-global organization_id = '0' configuration row only when the organization tier has no applicable row; a single-row lookup returns one tier, ordered organization first. The verified tenant_id predicate always stays bound for tenant-owned rows; the separately declared platform-global catalog tier (tenant '__PLATFORM_TENANT__', organization_id = '0') is the final tier consulted only when the verified tenant has no applicable row. This fallback covers only the configuration/catalog resources named above; recharge orders, order items, refunds, payments, ledgers, wallets and all other business records bind both tenant_id and the resolved organization scope exactly. Writes always target the caller's own organization row."
     }
   ]
 }

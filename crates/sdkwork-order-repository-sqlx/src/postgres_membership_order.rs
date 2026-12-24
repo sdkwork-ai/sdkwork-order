@@ -415,6 +415,27 @@ impl PostgresCommerceMembershipOrderStore {
         } else {
             load_membership_package(&mut tx, &command).await?
         };
+        // The package is the sole authority for recharge price and granted
+        // quota: reject a client-supplied amount or grant before any replay
+        // lookup can treat a changed parameter as a reused idempotency key.
+        if command.action == "recharge" {
+            validate_membership_quota_recharge_package(&package, &command)?;
+        }
+        if matches!(command.action.as_str(), "renew" | "upgrade") && package.price_unit == "seat" {
+            // Team renewal/upgrade licenses are immutable. Read the
+            // membership-owned seat pool and either adopt it (quantity omitted)
+            // or require the explicit value to match it. Add_seats remains the
+            // only way to expand the pool. Resolve before the transport replay
+            // fingerprint so an omitted quantity and an explicit current-pool
+            // quantity name the same request identity.
+            let current_seats = load_current_team_subscription_seats(&mut tx, &command).await?;
+            command.quantity = resolve_locked_team_seat_quantity(
+                &command.action,
+                command.quantity,
+                command.quantity_explicit,
+                current_seats,
+            )?;
+        }
         // The H5 cashier can resolve its provider after the order is created.
         // Persist the requested method without requiring a pre-seeded method
         // row. This transport replay check intentionally precedes quote reads:
@@ -441,19 +462,6 @@ impl PostgresCommerceMembershipOrderStore {
         }
         let mut seat_expansion_quote = None;
         let mut team_term_capture = None;
-        if matches!(command.action.as_str(), "renew" | "upgrade") && package.price_unit == "seat" {
-            // Team renewal/upgrade licenses are immutable. Read the
-            // membership-owned seat pool and either adopt it (quantity omitted)
-            // or require the explicit value to match it. add_seats remains the
-            // only way to expand the pool.
-            let current_seats = load_current_team_subscription_seats(&mut tx, &command).await?;
-            command.quantity = resolve_locked_team_seat_quantity(
-                &command.action,
-                command.quantity,
-                command.quantity_explicit,
-                current_seats,
-            )?;
-        }
         if command.action == "add_seats" {
             let tenant_id = command.tenant_id.trim().parse::<i64>().map_err(|_| {
                 CommerceServiceError::validation("membership order tenant id is invalid")
@@ -558,7 +566,6 @@ impl PostgresCommerceMembershipOrderStore {
             }
         }
         if command.action == "recharge" {
-            validate_membership_quota_recharge_package(&package, &command)?;
             // Recharge grants quota to the current subscription period and does
             // not create or extend a membership package duration.
             package.duration_days = 0;

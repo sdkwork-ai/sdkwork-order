@@ -817,6 +817,21 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
     ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
         Box::pin(async move { self.mark_membership_order_fulfilled(attempt).await })
     }
+
+    fn mark_owner_order_payment_failed<'a>(
+        &'a self,
+        attempt: &'a OrderPaymentSettlementAttempt,
+        failure_status: &'a str,
+    ) -> OwnerOrderPaymentConfirmationFuture<'a, OwnerOrderPaymentStateOutcome> {
+        Box::pin(async move {
+            PostgresCommerceOrderStore::mark_owner_order_payment_failed(
+                self,
+                attempt,
+                failure_status,
+            )
+            .await
+        })
+    }
 }
 
 /// Advances `commerce_order.refund_status` from a refund notification. The

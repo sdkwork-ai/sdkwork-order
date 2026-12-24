@@ -189,6 +189,7 @@ pub trait RefundRequestSettlementPort: Send + Sync {
     fn mark_refund_request_settled<'a>(
         &'a self,
         tenant_id: &'a str,
+        organization_id: Option<&'a str>,
         request_id: &'a str,
         target_status: &'a str,
         provider_reference_id: Option<&'a str>,
@@ -293,6 +294,7 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
                 self.settlement
                     .mark_refund_request_settled(
                         &request.tenant_id,
+                        request.organization_id.as_deref(),
                         &request.request_id,
                         "refunded",
                         Some(&ctx.refund_no),
@@ -371,6 +373,7 @@ impl RefundNotifyHandler for AccountValueRefundNotifyHandler {
                 .settlement
                 .mark_refund_request_settled(
                     &request.tenant_id,
+                    request.organization_id.as_deref(),
                     &request.request_id,
                     terminal_status,
                     Some(&ctx.refund_no),
@@ -517,6 +520,7 @@ mod tests {
         fn mark_refund_request_settled<'a>(
             &'a self,
             _tenant_id: &'a str,
+            _organization_id: Option<&'a str>,
             _request_id: &'a str,
             _target_status: &'a str,
             _provider_reference_id: Option<&'a str>,

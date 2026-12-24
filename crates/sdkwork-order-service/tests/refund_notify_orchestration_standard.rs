@@ -554,6 +554,7 @@ impl RefundRequestSettlementPort for MockRefundSettlementPort {
     fn mark_refund_request_settled<'a>(
         &'a self,
         _tenant_id: &'a str,
+        _organization_id: Option<&'a str>,
         _request_id: &'a str,
         _target_status: &'a str,
         _provider_reference_id: Option<&'a str>,

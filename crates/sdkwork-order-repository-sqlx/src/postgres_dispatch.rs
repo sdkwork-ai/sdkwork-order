@@ -4006,6 +4006,16 @@ impl PostgresDispatchRepository {
         let worker = load_worker_for_update(&mut transaction, tenant_id, worker_user_id)
             .await?
             .ok_or_else(|| CommerceServiceError::not_found("worker not found"))?;
+        let task_organization = facts
+            .requester_org_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("0");
+        if worker.organization_id != task_organization {
+            let _ = transaction.rollback().await;
+            return Err(CommerceServiceError::not_found("worker not found"));
+        }
         if worker.user_id == facts.requester_user_id {
             let _ = transaction.rollback().await;
             return Err(CommerceServiceError::validation(
@@ -4704,6 +4714,7 @@ impl PostgresDispatchRepository {
         user_id: &str,
         command: &DispatchWorkerApplyCommand,
     ) -> Result<DispatchWorkerView, CommerceServiceError> {
+        let organization_scope = normalized_dispatch_organization(organization_id);
         let now = now_ts();
         let worker_id = sdkwork_utils_rust::uuid();
         let worker_no = format!(
@@ -4722,7 +4733,7 @@ impl PostgresDispatchRepository {
         .bind(&worker_id)
         .bind(tenant_id)
         .bind(user_id)
-        .bind(organization_id.unwrap_or("0"))
+        .bind(organization_scope)
         .bind(&worker_no)
         .bind(&command.service_types)
         .bind(&command.service_area_codes)
@@ -4730,9 +4741,20 @@ impl PostgresDispatchRepository {
         .execute(&self.pool)
         .await
         .map_err(|e| map_sqlx_store_error("apply dispatch worker", e))?;
-        self.find_worker_view(tenant_id, user_id)
+        if let Some(worker) = self
+            .find_worker_view_scoped(tenant_id, organization_id, user_id)
             .await?
-            .ok_or_else(|| CommerceServiceError::storage("worker disappeared after apply"))
+        {
+            return Ok(worker);
+        }
+        if self.find_worker_view(tenant_id, user_id).await?.is_some() {
+            return Err(CommerceServiceError::conflict(
+                "worker registration belongs to another organization",
+            ));
+        }
+        Err(CommerceServiceError::storage(
+            "worker disappeared after apply",
+        ))
     }
 
     pub async fn find_worker_view(
@@ -8287,6 +8309,1260 @@ impl PostgresDispatchRepository {
         .map_err(|e| map_sqlx_store_error("mark dispatch earning settled", e))?
         .rows_affected();
         Ok(updated > 0)
+    }
+}
+
+fn normalized_dispatch_organization(organization_id: Option<&str>) -> &str {
+    organization_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("0")
+}
+
+impl PostgresDispatchRepository {
+    /// True when the task belongs to the resolved login organization scope.
+    pub async fn task_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_dispatch_task WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(task_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch task organization scope", e))
+    }
+
+    pub async fn worker_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        worker_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_dispatch_worker WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(worker_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch worker organization scope", e))
+    }
+
+    pub async fn worker_user_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_dispatch_worker WHERE tenant_id = $1 AND user_id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch worker user organization scope", e))
+    }
+
+    pub async fn credential_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        credential_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT EXISTS(
+                SELECT 1
+                FROM commerce_dispatch_worker_credential c
+                JOIN commerce_dispatch_worker w
+                  ON w.tenant_id = c.tenant_id AND w.id = c.worker_id
+                WHERE c.tenant_id = $1 AND c.id = $2
+                  AND w.organization_id = CAST($3 AS TEXT)
+            )
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(credential_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch credential organization scope", e))
+    }
+
+    pub async fn earning_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        earning_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT EXISTS(
+                SELECT 1
+                FROM commerce_dispatch_earning e
+                JOIN commerce_dispatch_worker w
+                  ON w.tenant_id = e.tenant_id AND w.id = e.worker_id
+                JOIN commerce_dispatch_task t
+                  ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+                WHERE e.tenant_id = $1 AND e.id = $2
+                  AND w.organization_id = CAST($3 AS TEXT)
+                  AND t.organization_id = CAST($3 AS TEXT)
+            )
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(earning_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch earning organization scope", e))
+    }
+
+    pub async fn policy_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        policy_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_dispatch_policy WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(policy_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch policy organization scope", e))
+    }
+
+    pub async fn stage_template_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        template_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_dispatch_stage_template WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(template_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check dispatch template organization scope", e))
+    }
+
+    pub async fn order_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        order_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_order WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(order_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check order organization scope", e))
+    }
+
+    pub async fn demand_claim_in_organization(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        claim_id: &str,
+    ) -> Result<bool, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM commerce_demand_claim WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT))",
+        )
+        .bind(tenant_id)
+        .bind(claim_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("check demand claim organization scope", e))
+    }
+
+    pub async fn find_task_for_viewer_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+        viewer_user_id: &str,
+    ) -> Result<Option<DispatchTaskView>, CommerceServiceError> {
+        if !self
+            .task_in_organization(tenant_id, organization_id, task_id)
+            .await?
+        {
+            return Ok(None);
+        }
+        self.find_task_for_viewer(tenant_id, task_id, viewer_user_id)
+            .await
+    }
+
+    pub async fn find_task_any_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+    ) -> Result<Option<DispatchTaskView>, CommerceServiceError> {
+        if !self
+            .task_in_organization(tenant_id, organization_id, task_id)
+            .await?
+        {
+            return Ok(None);
+        }
+        self.find_task_any(tenant_id, task_id).await
+    }
+
+    pub async fn list_events_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+        limit: i64,
+    ) -> Result<Vec<DispatchEventView>, CommerceServiceError> {
+        if !self
+            .task_in_organization(tenant_id, organization_id, task_id)
+            .await?
+        {
+            return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        self.list_events(tenant_id, task_id, limit).await
+    }
+
+    pub async fn list_stages_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<DispatchStageView>, CommerceServiceError> {
+        if !self
+            .task_in_organization(tenant_id, organization_id, task_id)
+            .await?
+        {
+            return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        self.list_stages(tenant_id, task_id, user_id).await
+    }
+
+    pub async fn list_materials_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        task_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<DispatchMaterialView>, CommerceServiceError> {
+        if !self
+            .task_in_organization(tenant_id, organization_id, task_id)
+            .await?
+        {
+            return Err(CommerceServiceError::not_found("dispatch task not found"));
+        }
+        self.list_materials(tenant_id, task_id, user_id).await
+    }
+
+    async fn find_worker_id_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<Option<String>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let row = sqlx::query(
+            "SELECT id FROM commerce_dispatch_worker WHERE tenant_id = $1 AND user_id = $2 AND organization_id = CAST($3 AS TEXT)",
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(org)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("find scoped dispatch worker id", e))?;
+        Ok(row.and_then(|row| row.try_get::<String, _>("id").ok()))
+    }
+
+    async fn load_worker_any_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<Option<WorkerRowFull>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let row = sqlx::query(
+            r#"
+            SELECT id, user_id, organization_id, status, service_types, credit_score, capacity
+            FROM commerce_dispatch_worker
+            WHERE tenant_id = $1 AND user_id = $2 AND organization_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(org)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("load scoped dispatch worker", e))?;
+        Ok(row.map(|row| WorkerRowFull {
+            id: string_cell(&row, "id"),
+            user_id: string_cell(&row, "user_id"),
+            organization_id: string_cell(&row, "organization_id"),
+            status: string_cell(&row, "status"),
+            service_types: row
+                .try_get::<Vec<String>, _>("service_types")
+                .unwrap_or_default(),
+            credit_score: row.try_get::<i32, _>("credit_score").unwrap_or(100),
+            capacity: row.try_get::<i32, _>("capacity").unwrap_or(1),
+        }))
+    }
+
+    pub async fn find_worker_view_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<Option<DispatchWorkerView>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let row = sqlx::query(
+            r#"
+            SELECT id, user_id, organization_id, worker_no, status, service_types,
+                   service_area_codes, CAST(rating AS TEXT) AS rating, completed_count,
+                   cancel_count, decline_count, credit_score, capacity, online_status,
+                   CAST(last_lat AS TEXT) AS last_lat, CAST(last_lng AS TEXT) AS last_lng,
+                   TO_CHAR(last_heartbeat_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_heartbeat_at,
+                   TO_CHAR(verified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS verified_at,
+                   TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_worker
+            WHERE tenant_id = $1 AND user_id = $2 AND organization_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(org)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("find scoped dispatch worker view", e))?;
+        Ok(row.map(|row| map_worker_view(&row)))
+    }
+
+    pub async fn list_tasks_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        viewer_user_id: &str,
+        role: DispatchViewerRole,
+        status_filter: Option<&str>,
+        profile_filter: Option<&str>,
+        service_type_filter: Option<&str>,
+        order_id_filter: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchTaskView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        if role == DispatchViewerRole::Worker {
+            let Some(worker_id) = self
+                .find_worker_id_scoped(tenant_id, organization_id, viewer_user_id)
+                .await?
+            else {
+                return Ok((Vec::new(), 0));
+            };
+            let where_clause = r#"
+                t.tenant_id = $1 AND t.organization_id = CAST($7 AS TEXT)
+                AND t.assigned_worker_id = $2
+                AND ($3::text IS NULL OR t.status = ANY(string_to_array($3, ',')))
+                AND ($4::text IS NULL OR t.profile = $4)
+                AND ($5::text IS NULL OR t.service_type = $5)
+                AND ($6::text IS NULL OR t.order_id = $6)
+            "#;
+            let list_sql = format!(
+                "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $8 OFFSET $9"
+            );
+            let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
+                .bind(tenant_id)
+                .bind(&worker_id)
+                .bind(status_filter)
+                .bind(profile_filter)
+                .bind(service_type_filter)
+                .bind(order_id_filter)
+                .bind(org)
+                .bind(page_size)
+                .bind(offset)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| map_sqlx_store_error("list scoped dispatch tasks (worker)", e))?;
+            let count_sql = format!(
+                "SELECT COUNT(*) AS total_items FROM commerce_dispatch_task t WHERE {where_clause}"
+            );
+            let total = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
+                .bind(tenant_id)
+                .bind(&worker_id)
+                .bind(status_filter)
+                .bind(profile_filter)
+                .bind(service_type_filter)
+                .bind(order_id_filter)
+                .bind(org)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| map_sqlx_store_error("count scoped dispatch tasks (worker)", e))?
+                .try_get::<i64, _>("total_items")
+                .unwrap_or_default();
+            return Ok((
+                rows.iter()
+                    .map(|row| map_task_view(row, viewer_user_id))
+                    .collect(),
+                total,
+            ));
+        }
+        let where_clause = r#"
+            t.tenant_id = $1 AND t.organization_id = CAST($7 AS TEXT)
+            AND t.requester_user_id = $2
+            AND ($3::text IS NULL OR t.status = ANY(string_to_array($3, ',')))
+            AND ($4::text IS NULL OR t.profile = $4)
+            AND ($5::text IS NULL OR t.service_type = $5)
+            AND ($6::text IS NULL OR t.order_id = $6)
+        "#;
+        let list_sql = format!(
+            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $8 OFFSET $9"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
+            .bind(tenant_id)
+            .bind(viewer_user_id)
+            .bind(status_filter)
+            .bind(profile_filter)
+            .bind(service_type_filter)
+            .bind(order_id_filter)
+            .bind(org)
+            .bind(page_size)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list scoped dispatch tasks (requester)", e))?;
+        let count_sql = format!(
+            "SELECT COUNT(*) AS total_items FROM commerce_dispatch_task t WHERE {where_clause}"
+        );
+        let total = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
+            .bind(tenant_id)
+            .bind(viewer_user_id)
+            .bind(status_filter)
+            .bind(profile_filter)
+            .bind(service_type_filter)
+            .bind(order_id_filter)
+            .bind(org)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("count scoped dispatch tasks (requester)", e))?
+            .try_get::<i64, _>("total_items")
+            .unwrap_or_default();
+        Ok((
+            rows.iter()
+                .map(|row| map_task_view(row, viewer_user_id))
+                .collect(),
+            total,
+        ))
+    }
+
+    pub async fn task_statistics_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        viewer_user_id: &str,
+        role: DispatchViewerRole,
+    ) -> Result<DispatchTaskStatisticsView, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let (predicate, param2): (&str, String) = match role {
+            DispatchViewerRole::Worker => {
+                let Some(worker_id) = self
+                    .find_worker_id_scoped(tenant_id, organization_id, viewer_user_id)
+                    .await?
+                else {
+                    return Ok(DispatchTaskStatisticsView::default());
+                };
+                (
+                    "tenant_id = $1 AND organization_id = CAST($3 AS TEXT) AND assigned_worker_id = $2",
+                    worker_id,
+                )
+            }
+            _ => (
+                "tenant_id = $1 AND organization_id = CAST($3 AS TEXT) AND requester_user_id = $2",
+                viewer_user_id.to_owned(),
+            ),
+        };
+        let sql = format!(
+            "SELECT status, COUNT(*) AS total_items FROM commerce_dispatch_task WHERE {predicate} GROUP BY status"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(tenant_id)
+            .bind(&param2)
+            .bind(org)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("scoped dispatch task statistics", e))?;
+        let mut stats = DispatchTaskStatisticsView::default();
+        for row in &rows {
+            let status = string_cell(row, "status");
+            let count = row.try_get::<i64, _>("total_items").unwrap_or_default();
+            match status.as_str() {
+                "pending" => stats.pending += count,
+                "offering" | "reassigning" => stats.offering += count,
+                "assigned" | "arrived" => stats.assigned += count,
+                "in_service" => stats.in_service += count,
+                "delivered" => stats.delivered += count,
+                "completed" | "settled" => stats.completed += count,
+                "cancelled" | "expired" => stats.closed += count,
+                _ => {}
+            }
+            stats.total += count;
+        }
+        Ok(stats)
+    }
+
+    pub async fn list_my_offers_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<Vec<sdkwork_order_service::DispatchOfferView>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let now = now_ts();
+        let rows = sqlx::query(
+            r#"
+            SELECT o.id AS offer_id, o.task_id, o.round_no,
+                   TO_CHAR(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
+                   TO_CHAR(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   t.dispatch_no, t.order_id, t.profile, t.service_type,
+                   CAST(t.amount_minor AS TEXT) AS amount_minor,
+                   CAST(t.worker_earning_minor AS TEXT) AS worker_earning_minor,
+                   t.currency, t.pickup_address, t.service_region_code
+            FROM commerce_dispatch_offer o
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = o.tenant_id AND t.id = o.task_id
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = o.tenant_id AND w.id = o.worker_id
+            WHERE o.tenant_id = $1 AND w.user_id = $2 AND o.status = 'offered'
+              AND t.organization_id = CAST($4 AS TEXT)
+              AND w.organization_id = CAST($4 AS TEXT)
+              AND t.status = 'offering'
+              AND (o.expires_at IS NULL OR o.expires_at > CAST($3 AS TIMESTAMPTZ))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT 50
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(&now)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped my dispatch offers", e))?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let pickup_area = optional_cell(row, "pickup_address")
+                    .and_then(|address| rough_area_label(&address))
+                    .or_else(|| optional_cell(row, "service_region_code"));
+                sdkwork_order_service::DispatchOfferView {
+                    id: string_cell(row, "offer_id"),
+                    task_id: string_cell(row, "task_id"),
+                    dispatch_no: string_cell(row, "dispatch_no"),
+                    order_id: string_cell(row, "order_id"),
+                    profile: string_cell(row, "profile"),
+                    service_type: string_cell(row, "service_type"),
+                    amount: dispatch_minor_to_major(&string_cell(row, "amount_minor")),
+                    worker_earning: dispatch_minor_to_major(&string_cell(
+                        row,
+                        "worker_earning_minor",
+                    )),
+                    currency: string_cell(row, "currency"),
+                    pickup_area,
+                    service_region_code: optional_cell(row, "service_region_code"),
+                    round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
+                    expires_at: optional_cell(row, "expires_at"),
+                    created_at: string_cell(row, "created_at"),
+                }
+            })
+            .collect())
+    }
+
+    pub async fn list_my_credentials_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<Vec<DispatchCredentialView>, CommerceServiceError> {
+        let Some(worker) = self
+            .load_worker_any_scoped(tenant_id, organization_id, user_id)
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        let rows = sqlx::query(CREDENTIAL_SELECT_BY_WORKER)
+            .bind(tenant_id)
+            .bind(&worker.id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list scoped my dispatch credentials", e))?;
+        Ok(rows.iter().map(map_credential_view).collect())
+    }
+
+    pub async fn list_credentials_review_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchCredentialView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let rows = sqlx::query(
+            r#"
+            SELECT c.id, c.worker_id, c.credential_type, c.cert_no, c.issuing_authority,
+                   TO_CHAR(c.issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS issued_at,
+                   TO_CHAR(c.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
+                   c.status, c.attachment_urls, c.verified_by,
+                   TO_CHAR(c.verified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS verified_at,
+                   c.reject_reason,
+                   TO_CHAR(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_worker_credential c
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = c.tenant_id AND w.id = c.worker_id
+            WHERE c.tenant_id = $1 AND c.status = 'pending'
+              AND w.organization_id = CAST($4 AS TEXT)
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT $2 OFFSET $3
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(page_size)
+        .bind(offset)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped credential review queue", e))?;
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM commerce_dispatch_worker_credential c
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = c.tenant_id AND w.id = c.worker_id
+            WHERE c.tenant_id = $1 AND c.status = 'pending'
+              AND w.organization_id = CAST($2 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("count scoped credential review queue", e))?;
+        Ok((rows.iter().map(map_credential_view).collect(), total))
+    }
+
+    pub async fn list_my_earnings_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchEarningView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let Some(worker) = self
+            .load_worker_any_scoped(tenant_id, organization_id, user_id)
+            .await?
+        else {
+            return Ok((Vec::new(), 0));
+        };
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let rows = sqlx::query(
+            r#"
+            SELECT id, worker_id, task_id, stage_id, order_id, gross_amount_minor,
+                   platform_fee_minor, net_amount_minor, currency, status, available_at,
+                   dispute_deadline_at, settled_at, created_at, updated_at
+            FROM (
+                SELECT e.id, e.worker_id, e.task_id, e.stage_id, e.order_id,
+                       CAST(e.gross_amount_minor AS TEXT) AS gross_amount_minor,
+                       CAST(e.platform_fee_minor AS TEXT) AS platform_fee_minor,
+                       CAST(e.net_amount_minor AS TEXT) AS net_amount_minor,
+                       e.currency, e.status,
+                       TO_CHAR(e.available_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS available_at,
+                       TO_CHAR(e.dispute_deadline_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS dispute_deadline_at,
+                       TO_CHAR(e.settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS settled_at,
+                       TO_CHAR(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                       TO_CHAR(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+                FROM commerce_dispatch_earning e
+                JOIN commerce_dispatch_task t
+                  ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+                WHERE e.tenant_id = $1 AND e.worker_id = $2
+                  AND t.organization_id = CAST($5 AS TEXT)
+            ) scoped
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(&worker.id)
+        .bind(page_size)
+        .bind(offset)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped dispatch earnings", e))?;
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM commerce_dispatch_earning e
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+            WHERE e.tenant_id = $1 AND e.worker_id = $2
+              AND t.organization_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(&worker.id)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("count scoped dispatch earnings", e))?;
+        Ok((rows.iter().map(map_earning_view).collect(), total))
+    }
+
+    pub async fn earning_summary_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<sdkwork_order_service::DispatchEarningSummaryView, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let mut summary = sdkwork_order_service::DispatchEarningSummaryView {
+            pending_amount: "0.00".to_owned(),
+            available_amount: "0.00".to_owned(),
+            frozen_amount: "0.00".to_owned(),
+            settled_amount: "0.00".to_owned(),
+            reversed_amount: "0.00".to_owned(),
+            pending_count: 0,
+            available_count: 0,
+            settled_count: 0,
+        };
+        let Some(worker) = self
+            .load_worker_any_scoped(tenant_id, organization_id, user_id)
+            .await?
+        else {
+            return Ok(summary);
+        };
+        let rows = sqlx::query(
+            r#"
+            SELECT e.status, CAST(COALESCE(SUM(e.net_amount_minor), 0) AS TEXT) AS total_minor,
+                   COUNT(*) AS cnt
+            FROM commerce_dispatch_earning e
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+            WHERE e.tenant_id = $1 AND e.worker_id = $2
+              AND t.organization_id = CAST($3 AS TEXT)
+            GROUP BY e.status
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(&worker.id)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("scoped dispatch earning summary", e))?;
+        for row in &rows {
+            let total = dispatch_minor_to_major(&string_cell(row, "total_minor"));
+            let count = row.try_get::<i64, _>("cnt").unwrap_or_default();
+            match string_cell(row, "status").as_str() {
+                "pending" => {
+                    summary.pending_amount = total;
+                    summary.pending_count = count;
+                }
+                "available" => {
+                    summary.available_amount = total;
+                    summary.available_count = count;
+                }
+                "frozen" => summary.frozen_amount = total,
+                "settled" => {
+                    summary.settled_amount = total;
+                    summary.settled_count = count;
+                }
+                "reversed" => summary.reversed_amount = total,
+                _ => {}
+            }
+        }
+        Ok(summary)
+    }
+
+    pub async fn list_hall_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+        service_type_filter: Option<&str>,
+        profile_filter: Option<&str>,
+        lat: Option<f64>,
+        lng: Option<f64>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchHallItemView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let worker = self
+            .load_worker_any_scoped(tenant_id, organization_id, user_id)
+            .await?;
+        let Some(worker) = worker else {
+            return Ok((Vec::new(), 0));
+        };
+        if worker.status != "active" {
+            return Ok((Vec::new(), 0));
+        }
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let has_geo = lat.is_some() && lng.is_some();
+        let (delta_lat, delta_lng) = match (lat, lng) {
+            (Some(lat), Some(_lng)) => {
+                let radius_m = 10_000.0_f64;
+                let dlat = radius_m / 111_320.0;
+                let dlng = radius_m / (111_320.0 * lat.to_radians().cos().max(0.2));
+                (dlat, dlng)
+            }
+            _ => (0.0, 0.0),
+        };
+        let distance_expr = if has_geo {
+            "6371000 * acos(LEAST(1.0, GREATEST(-1.0, cos(radians($7)) * cos(radians(t.pickup_lat)) * cos(radians(t.pickup_lng) - radians($8)) + sin(radians($7)) * sin(radians(t.pickup_lat)))))"
+        } else {
+            "NULL::double precision"
+        };
+        let geo_filter = if has_geo {
+            "AND t.pickup_lat IS NOT NULL AND t.pickup_lng IS NOT NULL \
+             AND t.pickup_lat BETWEEN $7 - $9 AND $7 + $9 \
+             AND t.pickup_lng BETWEEN $8 - $10 AND $8 + $10"
+        } else {
+            ""
+        };
+        let (limit_param, offset_param) = if has_geo { ("$11", "$12") } else { ("$7", "$8") };
+        let list_sql = format!(
+            r#"
+            SELECT t.id, t.dispatch_no, t.profile, t.service_type, t.mode,
+                   t.pickup_address, t.service_region_code,
+                   CAST(t.amount_minor AS TEXT) AS amount_minor,
+                   CAST(t.worker_earning_minor AS TEXT) AS worker_earning_minor,
+                   t.currency, t.round_no,
+                   TO_CHAR(t.offer_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS offer_expires_at,
+                   TO_CHAR(t.scheduled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS scheduled_at,
+                   TO_CHAR(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   t.pickup_lat, t.pickup_lng,
+                   {distance_expr} AS distance_m
+            FROM commerce_dispatch_task t
+            WHERE t.tenant_id = $1 AND t.organization_id = CAST($6 AS TEXT)
+              AND t.status = 'offering' AND t.mode = 'grab'
+              AND t.requester_user_id <> $2
+              AND t.service_type = ANY($3::text[])
+              AND ($4::text IS NULL OR t.service_type = $4)
+              AND ($5::text IS NULL OR t.profile = $5)
+              {geo_filter}
+            ORDER BY {order_expr} t.created_at DESC, t.id DESC
+            LIMIT {limit_param} OFFSET {offset_param}
+            "#,
+            order_expr = if has_geo { "distance_m ASC NULLS LAST," } else { "" },
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(&worker.service_types)
+            .bind(service_type_filter)
+            .bind(profile_filter)
+            .bind(org);
+        if has_geo {
+            query = query
+                .bind(lat.unwrap_or_default())
+                .bind(lng.unwrap_or_default())
+                .bind(delta_lat)
+                .bind(delta_lng)
+                .bind(page_size)
+                .bind(offset);
+        } else {
+            query = query.bind(page_size).bind(offset);
+        }
+        let rows = query
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list scoped dispatch hall", e))?;
+        let count_geo_filter = if has_geo {
+            "AND t.pickup_lat IS NOT NULL AND t.pickup_lat BETWEEN $7 - $9 AND $7 + $9 AND t.pickup_lng BETWEEN $8 - $10 AND $8 + $10"
+        } else {
+            ""
+        };
+        let count_sql = format!(
+            r#"
+            SELECT COUNT(*) AS total_items
+            FROM commerce_dispatch_task t
+            WHERE t.tenant_id = $1 AND t.organization_id = CAST($6 AS TEXT)
+              AND t.status = 'offering' AND t.mode = 'grab'
+              AND t.requester_user_id <> $2
+              AND t.service_type = ANY($3::text[])
+              AND ($4::text IS NULL OR t.service_type = $4)
+              AND ($5::text IS NULL OR t.profile = $5)
+              {count_geo_filter}
+            "#
+        );
+        let mut count_query = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(&worker.service_types)
+            .bind(service_type_filter)
+            .bind(profile_filter)
+            .bind(org);
+        if has_geo {
+            count_query = count_query
+                .bind(lat.unwrap_or_default())
+                .bind(lng.unwrap_or_default())
+                .bind(delta_lat)
+                .bind(delta_lng);
+        }
+        let total = count_query
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("count scoped dispatch hall", e))?
+            .try_get::<i64, _>("total_items")
+            .unwrap_or_default();
+        let mut items = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let distance_m = row.try_get::<Option<f64>, _>("distance_m").ok().flatten();
+            let pickup_address = optional_cell(row, "pickup_address");
+            let area = pickup_address
+                .as_deref()
+                .and_then(rough_area_label)
+                .or_else(|| optional_cell(row, "service_region_code"));
+            items.push(DispatchHallItemView {
+                id: string_cell(row, "id"),
+                dispatch_no: string_cell(row, "dispatch_no"),
+                profile: string_cell(row, "profile"),
+                service_type: string_cell(row, "service_type"),
+                mode: string_cell(row, "mode"),
+                pickup_area: area,
+                distance_meters: distance_m.map(|value| value.round() as i64),
+                amount: dispatch_minor_to_major(&string_cell(row, "amount_minor")),
+                worker_earning: dispatch_minor_to_major(&string_cell(row, "worker_earning_minor")),
+                currency: string_cell(row, "currency"),
+                round_no: row.try_get::<i32, _>("round_no").unwrap_or(1),
+                offer_expires_at: optional_cell(row, "offer_expires_at"),
+                scheduled_at: optional_cell(row, "scheduled_at"),
+                created_at: string_cell(row, "created_at"),
+            });
+        }
+        Ok((items, total))
+    }
+
+    pub async fn hall_statistics_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Result<DispatchHallStatisticsView, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let worker = self
+            .load_worker_any_scoped(tenant_id, organization_id, user_id)
+            .await?;
+        let Some(worker) = worker else {
+            return Ok(DispatchHallStatisticsView::default());
+        };
+        if worker.status != "active" {
+            return Ok(DispatchHallStatisticsView::default());
+        }
+        let now = now_ts();
+        let row = sqlx::query(
+            r#"
+            SELECT COUNT(*) AS available,
+                   COUNT(*) FILTER (WHERE offer_expires_at IS NOT NULL AND offer_expires_at <= CAST($3 AS TIMESTAMPTZ) + INTERVAL '60 seconds') AS urgent
+            FROM commerce_dispatch_task
+            WHERE tenant_id = $1 AND organization_id = CAST($5 AS TEXT)
+              AND status = 'offering' AND mode = 'grab'
+              AND requester_user_id <> $2
+              AND service_type = ANY($4::text[])
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(&now)
+        .bind(&worker.service_types)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("scoped dispatch hall statistics", e))?;
+        Ok(DispatchHallStatisticsView {
+            available: row.try_get::<i64, _>("available").unwrap_or_default(),
+            urgent: row.try_get::<i64, _>("urgent").unwrap_or_default(),
+        })
+    }
+
+    pub async fn list_tasks_backend_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        status_filter: Option<&str>,
+        profile_filter: Option<&str>,
+        service_type_filter: Option<&str>,
+        order_id_filter: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchTaskView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let where_clause = r#"
+            t.tenant_id = $1 AND t.organization_id = CAST($6 AS TEXT)
+            AND ($2::text IS NULL OR t.status = ANY(string_to_array($2, ',')))
+            AND ($3::text IS NULL OR t.profile = $3)
+            AND ($4::text IS NULL OR t.service_type = $4)
+            AND ($5::text IS NULL OR t.order_id = $5)
+        "#;
+        let list_sql = format!(
+            "{TASK_SELECT} WHERE {where_clause} ORDER BY t.created_at DESC, t.id DESC LIMIT $7 OFFSET $8"
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
+            .bind(tenant_id)
+            .bind(status_filter)
+            .bind(profile_filter)
+            .bind(service_type_filter)
+            .bind(order_id_filter)
+            .bind(org)
+            .bind(page_size)
+            .bind(offset)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("list scoped dispatch tasks (backend)", e))?;
+        let count_sql = format!(
+            "SELECT COUNT(*) AS total_items FROM commerce_dispatch_task t WHERE {where_clause}"
+        );
+        let total = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
+            .bind(tenant_id)
+            .bind(status_filter)
+            .bind(profile_filter)
+            .bind(service_type_filter)
+            .bind(order_id_filter)
+            .bind(org)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| map_sqlx_store_error("count scoped dispatch tasks (backend)", e))?
+            .try_get::<i64, _>("total_items")
+            .unwrap_or_default();
+        Ok((
+            rows.iter().map(|row| map_task_view(row, "")).collect(),
+            total,
+        ))
+    }
+
+    pub async fn list_workers_backend_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        status_filter: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchWorkerView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let rows = sqlx::query(
+            r#"
+            SELECT id, user_id, organization_id, worker_no, status, service_types,
+                   service_area_codes, CAST(rating AS TEXT) AS rating, completed_count,
+                   cancel_count, decline_count, credit_score, capacity, online_status,
+                   CAST(last_lat AS TEXT) AS last_lat, CAST(last_lng AS TEXT) AS last_lng,
+                   TO_CHAR(last_heartbeat_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_heartbeat_at,
+                   TO_CHAR(verified_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS verified_at,
+                   TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_worker
+            WHERE tenant_id = $1 AND ($2::text IS NULL OR status = $2)
+              AND organization_id = CAST($5 AS TEXT)
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(status_filter)
+        .bind(page_size)
+        .bind(offset)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped dispatch workers (backend)", e))?;
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*) FROM commerce_dispatch_worker
+            WHERE tenant_id = $1 AND ($2::text IS NULL OR status = $2)
+              AND organization_id = CAST($3 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(status_filter)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("count scoped dispatch workers", e))?;
+        Ok((rows.iter().map(map_worker_view).collect(), total))
+    }
+
+    pub async fn list_policies_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        profile_filter: Option<&str>,
+        service_type_filter: Option<&str>,
+    ) -> Result<Vec<DispatchPolicyView>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let rows = sqlx::query(
+            r#"
+            SELECT id, organization_id, service_type, profile, default_mode, radius_meters,
+                   max_rounds, offer_ttl_seconds, assign_ttl_seconds, commission_rate_bp,
+                   min_credit_score, max_concurrent_tasks, allow_grab, required_credential_types,
+                   restrict_to_merchant_org, stage_overdue_warn_hours, status, version,
+                   TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_policy
+            WHERE tenant_id = $1 AND organization_id = CAST($4 AS TEXT)
+              AND ($2::text IS NULL OR profile = $2)
+              AND ($3::text IS NULL OR service_type = $3)
+            ORDER BY service_type ASC, organization_id ASC, id ASC
+            LIMIT 200
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(profile_filter)
+        .bind(service_type_filter)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped dispatch policies", e))?;
+        Ok(rows.iter().map(map_policy_view).collect())
+    }
+
+    pub async fn list_stage_templates_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        service_type_filter: Option<&str>,
+    ) -> Result<Vec<DispatchStageTemplateView>, CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let rows = sqlx::query(
+            r#"
+            SELECT id FROM commerce_dispatch_stage_template
+            WHERE tenant_id = $1 AND organization_id = CAST($3 AS TEXT)
+              AND ($2::text IS NULL OR service_type = $2)
+            ORDER BY service_type ASC, version DESC, id ASC
+            LIMIT 200
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(service_type_filter)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped stage templates", e))?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let id = string_cell(row, "id");
+            if let Some(view) = self.find_template_view(tenant_id, &id).await? {
+                out.push(view);
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn list_earnings_backend_scoped(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        status_filter: Option<&str>,
+        worker_id_filter: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<DispatchEarningView>, i64), CommerceServiceError> {
+        let org = normalized_dispatch_organization(organization_id);
+        let page_size = page_size.clamp(1, 200);
+        let offset = (page.max(1) - 1) * page_size;
+        let rows = sqlx::query(
+            r#"
+            SELECT e.id, e.task_id, e.stage_id, e.order_id, e.worker_id,
+                   CAST(e.gross_amount_minor AS TEXT) AS gross_amount_minor,
+                   CAST(e.platform_fee_minor AS TEXT) AS platform_fee_minor,
+                   CAST(e.net_amount_minor AS TEXT) AS net_amount_minor,
+                   e.currency, e.status,
+                   TO_CHAR(e.available_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS available_at,
+                   TO_CHAR(e.dispute_deadline_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS dispute_deadline_at,
+                   TO_CHAR(e.settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS settled_at,
+                   TO_CHAR(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
+                   TO_CHAR(e.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
+            FROM commerce_dispatch_earning e
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = e.tenant_id AND w.id = e.worker_id
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+            WHERE e.tenant_id = $1
+              AND ($2::text IS NULL OR e.status = $2)
+              AND ($3::text IS NULL OR e.worker_id = $3)
+              AND w.organization_id = CAST($6 AS TEXT)
+              AND t.organization_id = CAST($6 AS TEXT)
+            ORDER BY e.created_at DESC, e.id DESC
+            LIMIT $4 OFFSET $5
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(status_filter)
+        .bind(worker_id_filter)
+        .bind(page_size)
+        .bind(offset)
+        .bind(org)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("list scoped dispatch earnings (backend)", e))?;
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM commerce_dispatch_earning e
+            JOIN commerce_dispatch_worker w
+              ON w.tenant_id = e.tenant_id AND w.id = e.worker_id
+            JOIN commerce_dispatch_task t
+              ON t.tenant_id = e.tenant_id AND t.id = e.task_id
+            WHERE e.tenant_id = $1
+              AND ($2::text IS NULL OR e.status = $2)
+              AND ($3::text IS NULL OR e.worker_id = $3)
+              AND w.organization_id = CAST($4 AS TEXT)
+              AND t.organization_id = CAST($4 AS TEXT)
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(status_filter)
+        .bind(worker_id_filter)
+        .bind(org)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| map_sqlx_store_error("count scoped dispatch earnings (backend)", e))?;
+        Ok((rows.iter().map(map_earning_view).collect(), total))
     }
 }
 

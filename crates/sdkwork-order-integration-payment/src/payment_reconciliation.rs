@@ -104,7 +104,14 @@ async fn reconcile_postgres(
     ensure_candidate_context(&candidate, &context, &request)?;
     let registry = reconciliation_registry_postgres(pool, credentials, &request, &context).await?;
     let provider = query_and_validate_provider(&registry, &candidate, &context).await?;
-    persist_provider_query_postgres(pool, &request.tenant_id, &candidate, &provider).await?;
+    persist_provider_query_postgres(
+        pool,
+        &request.tenant_id,
+        request.organization_id.as_deref(),
+        &candidate,
+        &provider,
+    )
+    .await?;
     Ok(reconciliation_outcome(
         request,
         candidate,
@@ -137,6 +144,12 @@ async fn load_candidate_postgres(
     pool: &PgPool,
     request: &ReconcileOwnerOrderPaymentRequest,
 ) -> Result<ReconciliationCandidate, CommerceServiceError> {
+    let organization_scope = request
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "0")
+        .unwrap_or("0");
     let payment_attempt_id = request
         .payment_attempt_id
         .as_deref()
@@ -148,7 +161,7 @@ async fn load_candidate_postgres(
                currency_code, status
         FROM commerce_payment_attempt
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+          AND COALESCE(NULLIF(TRIM(organization_id), ''), '0') = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND order_id = CAST($4 AS TEXT)
           AND deleted_at IS NULL
@@ -158,7 +171,7 @@ async fn load_candidate_postgres(
         "#,
     )
     .bind(&request.tenant_id)
-    .bind(request.organization_id.as_deref())
+    .bind(organization_scope)
     .bind(&request.owner_user_id)
     .bind(&request.order_id)
     .bind(payment_attempt_id)
@@ -479,11 +492,19 @@ fn decimal_major_to_minor(value: &str) -> Option<i64> {
 async fn persist_provider_query_postgres(
     pool: &PgPool,
     tenant_id: &str,
+    organization_id: Option<&str>,
     candidate: &ReconciliationCandidate,
     provider: &VerifiedProviderPayment,
 ) -> Result<(), CommerceServiceError> {
     let enrichment = provider_enrichment(provider);
-    persist_attempt_enrichment_postgres(pool, tenant_id, &candidate.attempt_id, &enrichment).await
+    persist_attempt_enrichment_postgres(
+        pool,
+        tenant_id,
+        organization_id,
+        &candidate.attempt_id,
+        &enrichment,
+    )
+    .await
 }
 
 fn provider_enrichment(provider: &VerifiedProviderPayment) -> BTreeMap<String, String> {
@@ -635,7 +656,7 @@ mod tests {
             "CREATE TABLE commerce_order (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL)",
             "CREATE TABLE commerce_payment_channel (id TEXT PRIMARY KEY, provider_account_id TEXT)",
             "CREATE TABLE commerce_payment_intent (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, status TEXT NOT NULL, updated_at TIMESTAMPTZ, deleted_at TEXT)",
-            "CREATE TABLE commerce_payment_attempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, payment_intent_id TEXT NOT NULL, provider_code TEXT NOT NULL, channel_id TEXT, out_trade_no TEXT NOT NULL, amount TEXT NOT NULL, currency_code TEXT NOT NULL, status TEXT NOT NULL, callback_payload JSONB NOT NULL DEFAULT '{}'::jsonb, idempotency_key TEXT NOT NULL, paid_at TIMESTAMPTZ, updated_at TIMESTAMPTZ, deleted_at TEXT, provider_transaction_id TEXT)",
+            "CREATE TABLE commerce_payment_attempt (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT, owner_user_id TEXT NOT NULL, order_id TEXT NOT NULL, payment_intent_id TEXT NOT NULL, provider_code TEXT NOT NULL, channel_id TEXT, out_trade_no TEXT NOT NULL, amount TEXT NOT NULL, currency_code TEXT NOT NULL, status TEXT NOT NULL, callback_payload JSONB NOT NULL DEFAULT '{}'::jsonb, idempotency_key TEXT NOT NULL, paid_at TIMESTAMPTZ, updated_at TIMESTAMPTZ, deleted_at TEXT, provider_transaction_id TEXT, app_identity_id TEXT, provider_app_id TEXT, merchant_id TEXT, payment_product TEXT, provider_account_id TEXT)",
             "CREATE TABLE commerce_payment_event (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, organization_id TEXT NOT NULL DEFAULT '0', payment_intent_id TEXT NOT NULL, payment_attempt_id TEXT, refund_id TEXT, event_type TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, provider_code TEXT, provider_transaction_id TEXT, out_trade_no TEXT, amount NUMERIC(18,2) NOT NULL, currency_code TEXT NOT NULL, source TEXT NOT NULL, actor_id TEXT, payload_json JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
         ] {
             sqlx::query(sqlx::AssertSqlSafe(statement))
@@ -676,7 +697,9 @@ mod tests {
                 alipay: None,
                 wechat_pay: None,
                 paypal: None,
+                adyen: None,
                 webhook_base_url: None,
+                test_support_registry: None,
             },
         );
         let request = ReconcileOwnerOrderPaymentRequest {

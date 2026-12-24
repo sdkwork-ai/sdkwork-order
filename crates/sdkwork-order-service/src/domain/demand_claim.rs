@@ -399,6 +399,7 @@ pub struct DemandClaimInsert {
 #[derive(Clone, Debug)]
 pub struct DemandClaimTransitionPatch {
     pub tenant_id: String,
+    pub organization_id: Option<String>,
     pub claim_id: String,
     pub demand_id: String,
     pub expected_status: String,
@@ -513,6 +514,7 @@ pub struct DemandClaimListPage {
 #[derive(Clone, Debug)]
 pub struct DemandClaimListQuery {
     pub tenant_id: String,
+    pub organization_id: Option<String>,
     pub viewer_user_id: String,
     pub role: DemandClaimViewerRole,
     pub status: Option<DemandClaimStatus>,
