@@ -25,6 +25,8 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
+
 /// Production adapter over the membership owner. Its app service authorization
 /// requires the caller to hold full-organization `TEAM_SEAT_MANAGE`.
 pub struct RepositoryMembershipSeatShrinkPort {
@@ -241,7 +243,9 @@ async fn load_quote_payment_snapshot(
         LEFT JOIN LATERAL (
             SELECT b.payable_amount, b.currency_code
             FROM commerce_order_amount_breakdown b
-            WHERE b.tenant_id = o.tenant_id AND b.order_id = o.id
+            WHERE b.tenant_id = o.tenant_id
+              AND b.organization_id = o.organization_id
+              AND b.order_id = o.id
               AND b.allocation_type = 'order_total'
             ORDER BY b.created_at DESC, b.id DESC LIMIT 1
         ) ab ON TRUE
@@ -288,7 +292,7 @@ async fn load_quote_payment_snapshot(
                CAST(amount AS BIGINT) AS amount, currency_code
         FROM commerce_payment_attempt
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND order_id = $4
           AND deleted_at IS NULL
@@ -549,6 +553,7 @@ async fn prepare_quote(
         FROM membership_subscription ms
         JOIN membership_period mp
           ON mp.tenant_id = ms.tenant_id
+         AND mp.organization_id = ms.organization_id
          AND mp.id = ms.current_period_id
          AND mp.subscription_id = ms.id
         WHERE ms.tenant_id = CAST($1 AS TEXT)
@@ -620,6 +625,7 @@ async fn prepare_quote(
         FROM membership_period p
         LEFT JOIN membership_team_term t
           ON t.tenant_id = p.tenant_id
+         AND t.organization_id = p.organization_id
          AND t.period_id = p.id
          AND t.subscription_id = p.subscription_id
         WHERE p.tenant_id = CAST($1 AS TEXT)
@@ -1497,7 +1503,10 @@ async fn record_membership_shrink_receipt(
                    l.id, l.period_id
             FROM commerce_membership_seat_shrink_request r
             JOIN commerce_membership_seat_refund_quote_line l
-              ON l.tenant_id = r.tenant_id AND l.request_id = r.id AND l.id = $5
+              ON l.tenant_id = r.tenant_id
+             AND l.organization_id = r.organization_id
+             AND l.request_id = r.id
+             AND l.id = $5
             WHERE r.id = $3
             ON CONFLICT (tenant_id, quote_line_id) WHERE quote_line_id IS NOT NULL DO NOTHING
             "#,
@@ -1935,16 +1944,17 @@ pub(crate) async fn load_membership_seat_shrink_refund_basis(
          AND o.id = req.membership_seat_refund_obligation_id
         JOIN commerce_membership_seat_refund_quote_line l
           ON l.tenant_id = o.tenant_id
+         AND l.organization_id = o.organization_id
          AND l.id = o.quote_line_id
         WHERE req.tenant_id = CAST($1 AS TEXT)
-          AND ((req.organization_id = CAST($2 AS TEXT)) OR (req.organization_id = '0' AND $2 IS NULL))
+          AND req.organization_id = CAST($2 AS TEXT)
           AND req.id = CAST($3 AS TEXT)
           AND req.purpose = 'membership_seat_shrink'
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(request_id)
     .fetch_optional(pool)
     .await
@@ -2064,7 +2074,7 @@ async fn lock_seat_shrink_refund_request(
                membership_seat_shrink_request_id, membership_seat_refund_obligation_id
         FROM commerce_order_refund_request
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND id = CAST($3 AS TEXT)
           AND purpose = 'membership_seat_shrink'
         LIMIT 1
@@ -2072,7 +2082,7 @@ async fn lock_seat_shrink_refund_request(
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(request_id)
     .fetch_optional(&mut **tx)
     .await
@@ -2311,7 +2321,7 @@ async fn captured_payment_attempt_is_live(
             SELECT 1
             FROM commerce_payment_attempt
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND order_id = $4
               AND id = $5

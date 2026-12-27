@@ -10,6 +10,7 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Row};
 
+use crate::concrete_organization_scope;
 use crate::money_amount::commerce_money_stored;
 use crate::order_limits::MAX_ORDER_LINE_ITEMS;
 use crate::postgres_order::PostgresCommerceOrderStore;
@@ -46,6 +47,7 @@ SELECT
             SELECT CAST(b.payable_amount AS TEXT)
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
+              AND b.organization_id = o.organization_id
               AND b.order_id = o.id
             AND b.allocation_type = 'order_total'
             LIMIT 1
@@ -57,6 +59,7 @@ SELECT
             SELECT CAST(b.discount_amount AS TEXT)
             FROM commerce_order_amount_breakdown b
             WHERE b.tenant_id = o.tenant_id
+              AND b.organization_id = o.organization_id
               AND b.order_id = o.id
             AND b.allocation_type = 'order_total'
             LIMIT 1
@@ -68,6 +71,7 @@ SELECT
             SELECT CAST(SUM(oi.quantity) AS BIGINT)
             FROM commerce_order_item oi
             WHERE oi.tenant_id = o.tenant_id
+              AND oi.organization_id = o.organization_id
               AND oi.order_id = o.id
         ),
         1
@@ -103,7 +107,7 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) pa ON TRUE
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND ($3 IS NULL OR o.status = $3)
   AND (
         $4 IS NULL
@@ -126,7 +130,7 @@ const COUNT_MANAGEMENT_ORDERS: &str = r#"
 SELECT COUNT(*) AS total_count
 FROM commerce_order o
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND ($3 IS NULL OR o.status = $3)
   AND (
         $4 IS NULL
@@ -151,7 +155,7 @@ const FACET_MANAGEMENT_ORDER_SCENES: &str = r#"
 SELECT o.scene_code, COUNT(*) AS bucket_count
 FROM commerce_order o
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND ($3 IS NULL OR o.status = $3)
   AND (
         $4 IS NULL
@@ -172,7 +176,7 @@ SELECT tag.value AS tag, COUNT(*) AS bucket_count
 FROM commerce_order o
 CROSS JOIN LATERAL jsonb_array_elements_text(o.tags) AS tag(value)
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND ($3 IS NULL OR o.status = $3)
   AND (
         $4 IS NULL
@@ -273,9 +277,10 @@ impl PostgresCommerceOrderStore {
             &format!("LIMIT ${} OFFSET ${}", 7 + facet_count, 8 + facet_count),
         );
 
+        let organization_scope = concrete_organization_scope(query.organization_id.as_deref());
         let mut list_statement = sqlx::query(sqlx::AssertSqlSafe(list_sql.as_str()))
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(organization_scope)
             .bind(query.status.as_deref())
             .bind(search.as_deref())
             .bind(query.created_from.as_deref())
@@ -302,7 +307,7 @@ impl PostgresCommerceOrderStore {
             let mut count_statement =
                 sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()))
                     .bind(&query.tenant_id)
-                    .bind(query.organization_id.as_deref())
+                    .bind(organization_scope)
                     .bind(query.status.as_deref())
                     .bind(search.as_deref())
                     .bind(query.created_from.as_deref())
@@ -349,9 +354,10 @@ impl PostgresCommerceOrderStore {
             .as_deref()
             .map(|value| format!("%{}%", escape_ilike_pattern(value.trim())));
 
+        let organization_scope = concrete_organization_scope(query.organization_id.as_deref());
         let scene_rows = sqlx::query(FACET_MANAGEMENT_ORDER_SCENES)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(organization_scope)
             .bind(query.status.as_deref())
             .bind(search.as_deref())
             .bind(query.created_from.as_deref())
@@ -378,7 +384,7 @@ impl PostgresCommerceOrderStore {
 
         let tag_rows = sqlx::query(FACET_MANAGEMENT_ORDER_TAGS)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(organization_scope)
             .bind(query.status.as_deref())
             .bind(search.as_deref())
             .bind(query.created_from.as_deref())
@@ -432,10 +438,10 @@ impl PostgresCommerceOrderStore {
                 updated_at = CAST($5 AS TIMESTAMPTZ)
             FROM commerce_order o
             WHERE commerce_order.tenant_id = CAST($1 AS TEXT)
-              AND ((commerce_order.organization_id = CAST($2 AS TEXT))
-                   OR (commerce_order.organization_id = '0' AND $2 IS NULL))
+              AND commerce_order.organization_id = CAST($2 AS TEXT)
               AND commerce_order.id = CAST($6 AS TEXT)
               AND o.tenant_id = commerce_order.tenant_id
+              AND o.organization_id = commerce_order.organization_id
               AND o.id = commerce_order.id
               AND jsonb_array_length(commerce_order.tags || CAST($3 AS jsonb))
                   <= CAST($7 AS INTEGER)
@@ -449,7 +455,9 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(serde_json::to_string(&added).unwrap_or_else(|_| "[]".to_owned()))
         .bind(command.remark.as_deref())
         .bind(crate::store_clock::now_canonical())
@@ -485,8 +493,7 @@ impl PostgresCommerceOrderStore {
                 remark = COALESCE(CAST($5 AS TEXT), remark),
                 updated_at = CAST($6 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT))
-                   OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($7 AS TEXT)
             RETURNING
                 id AS order_id,
@@ -498,7 +505,9 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(
             serde_json::to_string(&tags)
                 .map_err(|error| store_error("failed to encode order tags", error))?,
@@ -538,6 +547,7 @@ impl PostgresCommerceOrderStore {
                         SELECT CAST(b.payable_amount AS TEXT)
                         FROM commerce_order_amount_breakdown b
                         WHERE b.tenant_id = o.tenant_id
+                          AND b.organization_id = o.organization_id
                           AND b.order_id = o.id
                         AND b.allocation_type = 'order_total'
                         LIMIT 1
@@ -549,6 +559,7 @@ impl PostgresCommerceOrderStore {
                         SELECT CAST(b.discount_amount AS TEXT)
                         FROM commerce_order_amount_breakdown b
                         WHERE b.tenant_id = o.tenant_id
+                          AND b.organization_id = o.organization_id
                           AND b.order_id = o.id
                         AND b.allocation_type = 'order_total'
                         LIMIT 1
@@ -560,6 +571,7 @@ impl PostgresCommerceOrderStore {
                         SELECT CAST(SUM(oi.quantity) AS BIGINT)
                         FROM commerce_order_item oi
                         WHERE oi.tenant_id = o.tenant_id
+                          AND oi.organization_id = o.organization_id
                           AND oi.order_id = o.id
                     ),
                     1
@@ -588,12 +600,14 @@ impl PostgresCommerceOrderStore {
                AND pa.owner_user_id = o.owner_user_id
                AND pa.order_id = o.id
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.id = CAST($3 AS TEXT)
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(&query.order_id)
         .fetch_optional(self.pool())
         .await
@@ -632,12 +646,12 @@ impl PostgresCommerceOrderStore {
             SELECT owner_user_id
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             "#,
         )
         .bind(tenant_id)
-        .bind(organization_id)
+        .bind(concrete_organization_scope(organization_id))
         .bind(order_id)
         .fetch_optional(self.pool())
         .await
@@ -656,6 +670,7 @@ impl PostgresCommerceOrderStore {
         let now = current_command_timestamp();
         let idempotency_key = order_cancel_idempotency_key(&command.order_id);
         let request_no = format!("admin-cancel-{}", command.order_id);
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
 
         let mut tx = self.pool().begin().await.map_err(|error| {
             store_error("failed to begin cancel management order transaction", error)
@@ -666,12 +681,12 @@ impl PostgresCommerceOrderStore {
             SELECT status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.order_id)
         .fetch_optional(&mut *tx)
         .await
@@ -705,7 +720,7 @@ impl PostgresCommerceOrderStore {
                 cancelled_at = CAST($1 AS TIMESTAMPTZ),
                 updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid')
             "#,
@@ -713,7 +728,7 @@ impl PostgresCommerceOrderStore {
         .bind(&now)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.order_id)
         .execute(&mut *tx)
         .await
@@ -725,12 +740,12 @@ impl PostgresCommerceOrderStore {
                 SELECT status
                 FROM commerce_order
                 WHERE tenant_id = CAST($1 AS TEXT)
-                  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+                  AND organization_id = CAST($2 AS TEXT)
                   AND id = CAST($3 AS TEXT)
                 "#,
             )
             .bind(&command.tenant_id)
-            .bind(command.organization_id.as_deref())
+            .bind(organization_id)
             .bind(&command.order_id)
             .fetch_optional(&mut *tx)
             .await
@@ -756,7 +771,7 @@ impl PostgresCommerceOrderStore {
 
         let audit = OrderLifecycleAuditInput {
             tenant_id: command.tenant_id.clone(),
-            organization_id: command.organization_id.clone(),
+            organization_id: Some(organization_id.to_owned()),
             order_id: command.order_id.clone(),
             event_type: "cancelled",
             from_status,
@@ -795,6 +810,7 @@ impl PostgresCommerceOrderStore {
         let now = current_command_timestamp();
         let idempotency_key = order_close_idempotency_key(&command.order_id);
         let request_no = format!("admin-close-{}", command.order_id);
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
 
         let mut tx = self.pool().begin().await.map_err(|error| {
             store_error("failed to begin close management order transaction", error)
@@ -805,12 +821,12 @@ impl PostgresCommerceOrderStore {
             SELECT status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.order_id)
         .fetch_optional(&mut *tx)
         .await
@@ -842,14 +858,14 @@ impl PostgresCommerceOrderStore {
             SET status = 'closed',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
               AND LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'closed')
             "#,
         )
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.order_id)
         .execute(&mut *tx)
         .await
@@ -861,12 +877,12 @@ impl PostgresCommerceOrderStore {
                 SELECT status
                 FROM commerce_order
                 WHERE tenant_id = CAST($1 AS TEXT)
-                  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+                  AND organization_id = CAST($2 AS TEXT)
                   AND id = CAST($3 AS TEXT)
                 "#,
             )
             .bind(&command.tenant_id)
-            .bind(command.organization_id.as_deref())
+            .bind(organization_id)
             .bind(&command.order_id)
             .fetch_optional(&mut *tx)
             .await
@@ -892,7 +908,7 @@ impl PostgresCommerceOrderStore {
 
         let audit = OrderLifecycleAuditInput {
             tenant_id: command.tenant_id.clone(),
-            organization_id: command.organization_id.clone(),
+            organization_id: Some(organization_id.to_owned()),
             order_id: command.order_id.clone(),
             event_type: "closed",
             from_status,
@@ -927,15 +943,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_order_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND order_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             ORDER BY created_at DESC, id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
             "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.order_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -982,15 +999,16 @@ impl PostgresCommerceOrderStore {
              AND o.tenant_id = c.tenant_id
             WHERE c.tenant_id = CAST($1 AS TEXT)
               AND ($2 IS NULL OR c.status = $2)
-              AND ((o.organization_id = CAST($3 AS TEXT)) OR (o.organization_id = '0' AND $4 IS NULL))
+              AND o.organization_id = CAST($3 AS TEXT)
             ORDER BY c.created_at DESC, c.id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
             "#,
         )
         .bind(&query.tenant_id)
         .bind(query.status.as_deref())
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -1033,15 +1051,14 @@ async fn load_management_order_items(
         SELECT id, title AS product_name, quantity, CAST(unit_price_amount AS TEXT) AS unit_price_amount, CAST(total_amount AS TEXT) AS total_amount
         FROM commerce_order_item
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-          AND order_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND order_id = CAST($3 AS TEXT)
         ORDER BY created_at ASC, id ASC
-        LIMIT $5
+        LIMIT $4
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(order_id)
     .bind(MAX_ORDER_LINE_ITEMS)
     .fetch_all(pool)

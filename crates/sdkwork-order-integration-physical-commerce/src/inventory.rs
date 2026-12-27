@@ -8,6 +8,8 @@ use sdkwork_order_service::{
 };
 use sqlx::{Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
+
 #[derive(Clone)]
 pub struct PhysicalInventoryAdapter {
     pool: DatabasePool,
@@ -108,8 +110,9 @@ pub(crate) async fn consume_order_inventory_scoped(
         .begin()
         .await
         .map_err(store_error("begin inventory consume"))?;
+    let organization_id = concrete_organization_scope(organization_id);
     let rows = sqlx::query(
-            "SELECT id, tenant_id, organization_id, sku_id, warehouse_id, fulfillment_node_id, quantity, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL)) ORDER BY id FOR UPDATE",
+            "SELECT id, tenant_id, organization_id, sku_id, warehouse_id, fulfillment_node_id, quantity, status FROM commerce_inventory_reservation WHERE tenant_id = $1 AND order_id = $2 AND organization_id = CAST($3 AS TEXT) ORDER BY id FOR UPDATE",
         )
         .bind(tenant_id).bind(order_id).bind(organization_id).fetch_all(&mut *tx).await
         .map_err(store_error("load inventory reservations for consume"))?;

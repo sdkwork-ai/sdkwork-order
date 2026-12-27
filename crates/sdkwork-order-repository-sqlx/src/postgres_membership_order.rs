@@ -814,13 +814,15 @@ impl PostgresCommerceMembershipOrderStore {
             FROM commerce_order o
             LEFT JOIN commerce_order_item oi
                 ON oi.tenant_id = o.tenant_id
+               AND oi.organization_id = o.organization_id
                AND oi.order_id = o.id
             LEFT JOIN commerce_order_amount_breakdown ab
                 ON ab.tenant_id = o.tenant_id
+               AND ab.organization_id = o.organization_id
                AND ab.order_id = o.id
                AND ab.allocation_type = 'order_total'
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.owner_user_id = CAST($3 AS TEXT)
               AND o.subject = 'membership'
               AND o.order_no = CAST($4 AS TEXT)
@@ -922,9 +924,11 @@ async fn load_membership_order_in_tx(
             FROM commerce_order o
             LEFT JOIN commerce_order_item oi
                 ON oi.tenant_id = o.tenant_id
+               AND oi.organization_id = o.organization_id
                AND oi.order_id = o.id
             LEFT JOIN commerce_order_amount_breakdown ab
                 ON ab.tenant_id = o.tenant_id
+               AND ab.organization_id = o.organization_id
                AND ab.order_id = o.id
             LEFT JOIN LATERAL (
                 SELECT mp.external_id, mp.name, mp.duration_days
@@ -942,7 +946,7 @@ async fn load_membership_order_in_tx(
                 LIMIT 1
             ) mp ON TRUE
             WHERE o.tenant_id = CAST($4 AS TEXT)
-              AND ((o.organization_id = CAST($5 AS TEXT)) OR (o.organization_id = '0' AND $5 IS NULL))
+              AND o.organization_id = CAST($5 AS TEXT)
               AND o.owner_user_id = CAST($6 AS TEXT)
               AND o.subject = 'membership'
               AND (

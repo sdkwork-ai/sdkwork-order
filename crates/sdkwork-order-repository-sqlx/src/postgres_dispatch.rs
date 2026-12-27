@@ -28,6 +28,7 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
 use crate::postgres_recharge::PostgresCommerceRechargeStore;
 use crate::sql_store_error::map_sqlx_store_error;
 use crate::store_clock::now_canonical;
@@ -592,25 +593,30 @@ async fn load_paid_order_facts(
                COALESCE(
                    (SELECT CAST(b.payable_amount AS TEXT) FROM commerce_order_amount_breakdown b
                      WHERE b.tenant_id = o.tenant_id
+                       AND b.organization_id = o.organization_id
                        AND b.order_id = o.id
                        AND b.allocation_type = 'order_total' LIMIT 1),
                    (SELECT CAST(COALESCE(SUM(CAST(i.total_amount AS NUMERIC)), 0) AS TEXT)
                       FROM commerce_order_item i
                      WHERE i.tenant_id = o.tenant_id
+                       AND i.organization_id = o.organization_id
                        AND i.order_id = o.id)
                ) AS amount_minor_text,
                (SELECT i.sku_snapshot_json FROM commerce_order_item i
                  WHERE i.tenant_id = o.tenant_id
+                   AND i.organization_id = o.organization_id
                    AND i.order_id = o.id
                  ORDER BY i.created_at ASC, i.id ASC LIMIT 1) AS sku_snapshot_json
         FROM commerce_order o
         WHERE o.tenant_id = $1
-          AND ((o.organization_id = $2) OR (o.organization_id = '0' AND $2 IS NULL))
+          AND o.organization_id = CAST($2 AS TEXT)
           AND o.id = $3
         "#,
     )
     .bind(&context.tenant_id)
-    .bind(context.organization_id.as_deref())
+    .bind(concrete_organization_scope(
+        context.organization_id.as_deref(),
+    ))
     .bind(&context.order_id)
     .fetch_optional(pool)
     .await

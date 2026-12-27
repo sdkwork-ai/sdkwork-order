@@ -6,6 +6,8 @@ use sdkwork_order_service::{
 };
 use sqlx::Row;
 
+use crate::concrete_organization_scope;
+
 /// Virtual-goods fulfillment: payment success IS delivery.
 ///
 /// The adapter performs one idempotent transaction per order:
@@ -64,13 +66,14 @@ async fn fulfill_postgres(
         .await
         .map_err(store_error("begin virtual fulfillment"))?;
     let fulfillment_id = fulfillment_id(&request.order_id);
+    let organization_id = concrete_organization_scope(request.organization_id.as_deref());
     let existing = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM commerce_fulfillment_order WHERE tenant_id = $1 AND id = $2 \
-         AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))",
+         AND organization_id = CAST($3 AS TEXT)",
     )
     .bind(&request.tenant_id)
     .bind(&fulfillment_id)
-    .bind(request.organization_id.as_deref())
+    .bind(organization_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(store_error("load virtual fulfillment replay"))?;
@@ -83,12 +86,12 @@ async fn fulfill_postgres(
     let order = sqlx::query(
         "SELECT organization_id, owner_user_id, payment_status, status \
          FROM commerce_order WHERE tenant_id = $1 AND id = $2 \
-           AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL)) \
+           AND organization_id = CAST($3 AS TEXT) \
            FOR UPDATE",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
-    .bind(request.organization_id.as_deref())
+    .bind(organization_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(store_error("load paid virtual order"))?
@@ -128,7 +131,7 @@ async fn fulfill_postgres(
         .try_get::<Option<String>, _>("organization_id")
         .ok()
         .flatten()
-        .unwrap_or_else(|| "0".to_string());
+        .unwrap_or_else(|| organization_id.to_owned());
     let now = sdkwork_order_service::canonical_now_timestamp();
     sqlx::query(
         "INSERT INTO commerce_fulfillment_order \

@@ -6,6 +6,7 @@ use sdkwork_order_service::{
 };
 use sqlx::Row;
 
+use crate::concrete_organization_scope;
 use crate::inventory::consume_order_inventory_scoped;
 
 pub struct PhysicalFulfillmentAdapter {
@@ -67,13 +68,14 @@ async fn fulfill_postgres(
         .await
         .map_err(store_error("begin physical fulfillment"))?;
     let fulfillment_id = fulfillment_id(&request.order_id);
+    let organization_id = concrete_organization_scope(request.organization_id.as_deref());
     let existing = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM commerce_fulfillment_order WHERE tenant_id = $1 AND id = $2 \
-         AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))",
+         AND organization_id = CAST($3 AS TEXT)",
     )
     .bind(&request.tenant_id)
     .bind(&fulfillment_id)
-    .bind(request.organization_id.as_deref())
+    .bind(organization_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(store_error("load physical fulfillment replay"))?;
@@ -83,8 +85,8 @@ async fn fulfill_postgres(
             .map_err(store_error("commit physical fulfillment replay"))?;
         return Ok(true);
     }
-    let order = sqlx::query("SELECT organization_id, owner_user_id, payment_status, shipping_address_snapshot_json FROM commerce_order WHERE tenant_id = $1 AND id = $2 AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL)) FOR UPDATE")
-        .bind(&request.tenant_id).bind(&request.order_id).bind(request.organization_id.as_deref()).fetch_optional(&mut *tx).await
+    let order = sqlx::query("SELECT organization_id, owner_user_id, payment_status, shipping_address_snapshot_json FROM commerce_order WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT) FOR UPDATE")
+        .bind(&request.tenant_id).bind(&request.order_id).bind(organization_id).fetch_optional(&mut *tx).await
         .map_err(store_error("load paid physical order"))?
         .ok_or_else(|| CommerceServiceError::not_found("physical order was not found"))?;
     validate_paid_order(
@@ -105,7 +107,7 @@ async fn fulfill_postgres(
         .try_get::<Option<String>, _>("organization_id")
         .ok()
         .flatten()
-        .unwrap_or_else(|| "0".to_string());
+        .unwrap_or_else(|| organization_id.to_owned());
     sqlx::query("INSERT INTO commerce_fulfillment_order (id, tenant_id, organization_id, fulfillment_no, order_id, fulfillment_type, status, address_snapshot_id, provider_code, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 'physical_shipment', 'awaiting_shipment', $6, 'merchant', $7, $7)")
         .bind(&fulfillment_id).bind(&request.tenant_id).bind(&order_organization_id)
         .bind(&fulfillment_id).bind(&request.order_id).bind(format!("address-{}", request.order_id)).bind(&now)

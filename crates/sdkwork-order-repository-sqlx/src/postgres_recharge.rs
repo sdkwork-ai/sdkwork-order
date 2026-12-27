@@ -18,6 +18,7 @@ use sdkwork_utils_rust::decimal_math::{decimal_add, DecimalRounding};
 use sdkwork_utils_rust::{build_commerce_cashier_url_with_base, commerce_cashier_scene};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
 use crate::order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput};
 use crate::recharge_order_identity::{
     ensure_optional_request_fingerprint_matches, points_recharge_request_fingerprint,
@@ -365,7 +366,7 @@ LEFT JOIN commerce_payment_attempt pa
    AND (pa.organization_id = o.organization_id)
    AND pa.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND (
         o.id = $4
@@ -399,6 +400,7 @@ SELECT
 FROM commerce_order o
 LEFT JOIN commerce_order_item oi
     ON oi.tenant_id = o.tenant_id
+   AND oi.organization_id = o.organization_id
    AND oi.order_id = o.id
 LEFT JOIN commerce_payment_intent pi
     ON pi.tenant_id = o.tenant_id
@@ -409,7 +411,7 @@ LEFT JOIN commerce_payment_attempt pa
    AND (pa.organization_id = o.organization_id)
    AND pa.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND o.id = CAST($4 AS TEXT)
   AND o.subject = 'points_recharge'
@@ -477,6 +479,7 @@ SELECT
 FROM commerce_order o
 LEFT JOIN commerce_order_item oi
     ON oi.tenant_id = o.tenant_id
+   AND oi.organization_id = o.organization_id
    AND oi.order_id = o.id
 LEFT JOIN commerce_payment_intent pi
     ON pi.tenant_id = o.tenant_id
@@ -487,7 +490,7 @@ LEFT JOIN commerce_payment_attempt pa
    AND (pa.organization_id = o.organization_id)
    AND pa.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND o.id = CAST($4 AS TEXT)
   AND o.subject IN (
@@ -510,7 +513,7 @@ SET fulfillment_status = 'credit_started',
     fulfillment_recovery_fencing_key = $9,
     updated_at = CAST($1 AS TIMESTAMPTZ)
 WHERE tenant_id = CAST($2 AS TEXT)
-  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+  AND organization_id = CAST($3 AS TEXT)
   AND owner_user_id = CAST($4 AS TEXT)
   AND id = CAST($5 AS TEXT)
   AND LOWER(COALESCE(fulfillment_status, '')) = 'processing'
@@ -534,7 +537,7 @@ SET fulfillment_status = 'failed',
     fulfillment_failed_at = CAST($2 AS TIMESTAMPTZ),
     updated_at = CAST($2 AS TIMESTAMPTZ)
 WHERE tenant_id = CAST($3 AS TEXT)
-  AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+  AND organization_id = CAST($4 AS TEXT)
   AND owner_user_id = CAST($5 AS TEXT)
   AND id = CAST($6 AS TEXT)
   AND subject = 'coupon_recharge'
@@ -579,7 +582,7 @@ JOIN commerce_payment_attempt pa
    AND (pa.organization_id = o.organization_id)
    AND pa.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND o.subject = 'points_recharge'
   AND CAST(COALESCE(NULLIF(CAST(pa.amount AS TEXT), ''), NULLIF(CAST(pi.amount AS TEXT), ''), '0') AS BIGINT)::TEXT IN ($4, $5, $6)
@@ -1072,7 +1075,7 @@ impl PostgresCommerceRechargeStore {
             SELECT id
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND idempotency_key = CAST($4 AS TEXT)
               AND subject = 'points_recharge'
@@ -1113,7 +1116,7 @@ impl PostgresCommerceRechargeStore {
             SELECT request_fingerprint
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND idempotency_key = CAST($4 AS TEXT)
               AND subject = 'points_recharge'
@@ -1184,7 +1187,7 @@ impl PostgresCommerceRechargeStore {
             SELECT owner_user_id
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
               AND subject = 'points_recharge'
             LIMIT 1
@@ -1215,7 +1218,7 @@ impl PostgresCommerceRechargeStore {
             SET fulfillment_status = 'processing',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'points_recharge'
@@ -1267,7 +1270,7 @@ impl PostgresCommerceRechargeStore {
             SET fulfillment_status = 'processing',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject IN (
@@ -1354,7 +1357,7 @@ impl PostgresCommerceRechargeStore {
             SET fulfillment_status = 'unfulfilled',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'points_recharge'
@@ -1480,7 +1483,7 @@ impl PostgresCommerceRechargeStore {
                     fulfillment_recovery_fencing_key = $7,
                     updated_at = CAST($1 AS TIMESTAMPTZ)
                 WHERE tenant_id = CAST($2 AS TEXT)
-                  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+                  AND organization_id = CAST($3 AS TEXT)
                   AND owner_user_id = CAST($4 AS TEXT)
                   AND id = CAST($5 AS TEXT)
                   AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
@@ -1503,7 +1506,7 @@ impl PostgresCommerceRechargeStore {
                 UPDATE commerce_order
                 SET fulfillment_status = 'compensating', updated_at = CAST($1 AS TIMESTAMPTZ)
                 WHERE tenant_id = CAST($2 AS TEXT)
-                  AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+                  AND organization_id = CAST($3 AS TEXT)
                   AND owner_user_id = CAST($4 AS TEXT)
                   AND id = CAST($5 AS TEXT)
                   AND LOWER(COALESCE(fulfillment_status, '')) IN ('credit_started', 'compensating')
@@ -1569,7 +1572,7 @@ impl PostgresCommerceRechargeStore {
                 fulfillment_recovery_fencing_key = $6,
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND LOWER(COALESCE(fulfillment_status, '')) = 'compensating'
@@ -1616,7 +1619,7 @@ impl PostgresCommerceRechargeStore {
             SET fulfillment_status = 'processing_membership_granted',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND organization_id IS NOT DISTINCT FROM CAST($3 AS TEXT)
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'coupon_recharge'
@@ -1627,7 +1630,9 @@ impl PostgresCommerceRechargeStore {
         )
         .bind(current_query_timestamp())
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
         .execute(&self.pool)
@@ -1654,7 +1659,7 @@ impl PostgresCommerceRechargeStore {
             SET fulfillment_status = 'unfulfilled',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject IN (
@@ -1713,7 +1718,7 @@ impl PostgresCommerceRechargeStore {
                 paid_at = COALESCE(paid_at, CAST($1 AS TIMESTAMPTZ)),
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'points_recharge'
@@ -1821,7 +1826,7 @@ impl PostgresCommerceRechargeStore {
                 paid_at = COALESCE(paid_at, CAST($1 AS TIMESTAMPTZ)),
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject IN (
@@ -1961,7 +1966,7 @@ impl PostgresCommerceRechargeStore {
                 fulfillment_status = 'unfulfilled',
                 updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
               AND id = CAST($6 AS TEXT)
               AND subject = 'points_recharge'
@@ -1996,7 +2001,7 @@ impl PostgresCommerceRechargeStore {
             UPDATE commerce_payment_intent
             SET status = $1, updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
               AND order_id = CAST($6 AS TEXT)
               AND LOWER(COALESCE(status, '')) IN ('created', 'pending', 'processing')
@@ -2005,7 +2010,9 @@ impl PostgresCommerceRechargeStore {
         .bind(CommercePaymentStatus::Succeeded.as_str())
         .bind(&command.paid_at)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
         .execute(&mut *tx)
@@ -2019,7 +2026,7 @@ impl PostgresCommerceRechargeStore {
                 paid_at = CAST($2 AS TIMESTAMPTZ),
                 updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
               AND order_id = CAST($6 AS TEXT)
               AND LOWER(COALESCE(status, '')) IN ('created', 'pending', 'processing')
@@ -2028,7 +2035,9 @@ impl PostgresCommerceRechargeStore {
         .bind(CommercePaymentStatus::Succeeded.as_str())
         .bind(&command.paid_at)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
         .execute(&mut *tx)
@@ -2041,7 +2050,7 @@ impl PostgresCommerceRechargeStore {
             SET payment_status = 'success',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'points_recharge'
@@ -2049,7 +2058,9 @@ impl PostgresCommerceRechargeStore {
         )
         .bind(&command.paid_at)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.order_id)
         .execute(&mut *tx)
@@ -2572,7 +2583,9 @@ async fn load_reusable_recharge_checkout_status(
     let amount_match = decimal_sql_match_keys(command.amount.as_str());
     let row = sqlx::query(LOAD_REUSABLE_RECHARGE_CHECKOUT)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(command.amount.as_str())
         .bind(&amount_match.compact)
@@ -2600,7 +2613,7 @@ async fn expire_stale_recharge_orders(
         UPDATE commerce_order
         SET status = 'expired', updated_at = CAST($4 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND subject = 'points_recharge'
           AND LOWER(COALESCE(NULLIF(status, ''), 'pending_payment')) IN ('draft', 'pending', 'pending_payment')
@@ -4412,7 +4425,7 @@ mod tests {
         assert!(statement.contains("updated_at = CAST($2 AS TIMESTAMPTZ)"));
         for scope in [
             "tenant_id = CAST($3 AS TEXT)",
-            "((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))",
+            "organization_id = CAST($4 AS TEXT)",
             "owner_user_id = CAST($5 AS TEXT)",
             "id = CAST($6 AS TEXT)",
             "subject = 'coupon_recharge'",

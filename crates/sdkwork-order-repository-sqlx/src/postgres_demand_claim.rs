@@ -14,6 +14,7 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
 use crate::sql_store_error::map_sqlx_store_error;
 
 const CLAIM_SELECT_WITH_TIMESTAMPS: &str = r#"
@@ -61,7 +62,7 @@ FROM commerce_demand_claim
 /// Role filter shared by the list and statistics queries.
 const VIEWER_PREDICATE: &str = r#"
     tenant_id = $1
-    AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+    AND organization_id = CAST($4 AS TEXT)
     AND (
         ($2::text = 'operator')
         OR ($2::text = 'publisher' AND publisher_user_id = $3)
@@ -125,14 +126,14 @@ impl PostgresDemandClaimRepository {
             SELECT COUNT(*) AS total_items
             FROM commerce_demand_claim
             WHERE tenant_id = $1
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND demand_id = $2
               AND status IN ('accepted', 'in_delivery', 'delivered', 'completed')
             "#,
         )
         .bind(&insert.tenant_id)
         .bind(&insert.demand_id)
-        .bind(insert.organization_id.as_deref())
+        .bind(&organization_scope)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| map_sqlx_store_error("count awarded demand claims", error))?
@@ -264,12 +265,12 @@ impl PostgresDemandClaimRepository {
         viewer_user_id: &str,
     ) -> Result<Option<DemandClaimView>, CommerceServiceError> {
         let sql = format!(
-            "{CLAIM_SELECT_WITH_TIMESTAMPS} WHERE tenant_id = $1 AND id = $2              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))"
+            "{CLAIM_SELECT_WITH_TIMESTAMPS} WHERE tenant_id = $1 AND id = $2 AND organization_id = CAST($3 AS TEXT)"
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(tenant_id)
             .bind(claim_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .fetch_optional(&self.pool)
             .await
             .map_err(|error| map_sqlx_store_error("find demand claim", error))?;
@@ -284,13 +285,13 @@ impl PostgresDemandClaimRepository {
         bidder_user_id: &str,
     ) -> Result<Option<DemandClaimView>, CommerceServiceError> {
         let sql = format!(
-            "{CLAIM_SELECT_WITH_TIMESTAMPS} WHERE tenant_id = $1 AND demand_id = $2 AND bidder_user_id = $3              AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))"
+            "{CLAIM_SELECT_WITH_TIMESTAMPS} WHERE tenant_id = $1 AND demand_id = $2 AND bidder_user_id = $3 AND organization_id = CAST($4 AS TEXT)"
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(tenant_id)
             .bind(demand_id)
             .bind(bidder_user_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .fetch_optional(&self.pool)
             .await
             .map_err(|error| map_sqlx_store_error("find bidder demand claim", error))?;
@@ -321,7 +322,9 @@ impl PostgresDemandClaimRepository {
             .bind(&query.tenant_id)
             .bind(role)
             .bind(&query.viewer_user_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+                query.organization_id.as_deref(),
+            ))
             .bind(statuses.as_deref())
             .bind(query.demand_id.as_deref())
             .bind(page_size)
@@ -342,7 +345,9 @@ impl PostgresDemandClaimRepository {
             .bind(&query.tenant_id)
             .bind(role)
             .bind(&query.viewer_user_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+                query.organization_id.as_deref(),
+            ))
             .bind(statuses.as_deref())
             .bind(query.demand_id.as_deref())
             .fetch_one(&self.pool)
@@ -378,7 +383,7 @@ impl PostgresDemandClaimRepository {
             .bind(tenant_id)
             .bind(role_binding(role))
             .bind(viewer_user_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .fetch_all(&self.pool)
             .await
             .map_err(|error| map_sqlx_store_error("demand claim statistics", error))?;
@@ -414,7 +419,7 @@ impl PostgresDemandClaimRepository {
               ON c.tenant_id = e.tenant_id
              AND c.id = e.claim_id
             WHERE e.tenant_id = $1
-              AND ((c.organization_id = CAST($3 AS TEXT)) OR (c.organization_id = '0' AND $3 IS NULL))
+              AND c.organization_id = CAST($3 AS TEXT)
               AND e.claim_id = $2
             ORDER BY e.created_at DESC, e.id DESC
             LIMIT $4
@@ -422,7 +427,7 @@ impl PostgresDemandClaimRepository {
         )
         .bind(tenant_id)
         .bind(claim_id)
-        .bind(organization_id)
+        .bind(concrete_organization_scope(organization_id))
         .bind(limit.clamp(1, 200))
         .fetch_all(&self.pool)
         .await
@@ -468,7 +473,7 @@ impl PostgresDemandClaimRepository {
                 closed_at = CASE WHEN $9 = 'closed' THEN $10::timestamptz ELSE closed_at END,
                 updated_at = $10::timestamptz
             WHERE tenant_id = $1 AND id = $2 AND status = $11
-              AND ((organization_id = CAST($12 AS TEXT)) OR (organization_id = '0' AND $12 IS NULL))
+              AND organization_id = CAST($12 AS TEXT)
             "#,
         )
         .bind(&patch.tenant_id)
@@ -482,7 +487,9 @@ impl PostgresDemandClaimRepository {
         .bind(milestone)
         .bind(&patch.now)
         .bind(&patch.expected_status)
-        .bind(patch.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            patch.organization_id.as_deref(),
+        ))
         .execute(&mut *transaction)
         .await
         .map_err(|error| map_sqlx_store_error("update demand claim status", error))?;
@@ -636,7 +643,7 @@ async fn close_competing_claims(
         SELECT id, status
         FROM commerce_demand_claim
         WHERE tenant_id = $1
-          AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND organization_id = CAST($4 AS TEXT)
           AND demand_id = $2
           AND id <> $3
           AND status IN ('submitted', 'shortlisted')
@@ -646,7 +653,9 @@ async fn close_competing_claims(
     .bind(&patch.tenant_id)
     .bind(&patch.demand_id)
     .bind(&patch.claim_id)
-    .bind(patch.organization_id.as_deref())
+    .bind(concrete_organization_scope(
+        patch.organization_id.as_deref(),
+    ))
     .fetch_all(&mut **transaction)
     .await
     .map_err(|error| map_sqlx_store_error("list competing demand claims", error))?;
@@ -666,14 +675,16 @@ async fn close_competing_claims(
                 closed_at = $4::timestamptz,
                 updated_at = $4::timestamptz
             WHERE tenant_id = $1 AND id = $2 AND status = $3
-              AND ((organization_id = CAST($5 AS TEXT)) OR (organization_id = '0' AND $5 IS NULL))
+              AND organization_id = CAST($5 AS TEXT)
             "#,
         )
         .bind(&patch.tenant_id)
         .bind(&competing_id)
         .bind(&from_status)
         .bind(&patch.now)
-        .bind(patch.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            patch.organization_id.as_deref(),
+        ))
         .execute(&mut **transaction)
         .await
         .map_err(|error| map_sqlx_store_error("reject competing demand claim", error))?;

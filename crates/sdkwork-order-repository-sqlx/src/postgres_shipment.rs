@@ -12,6 +12,7 @@ use sdkwork_order_service::{
 };
 use sqlx::Row;
 
+use crate::concrete_organization_scope;
 use crate::postgres_order::PostgresCommerceOrderStore;
 
 impl PostgresCommerceOrderStore {
@@ -25,20 +26,23 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment s
             INNER JOIN commerce_fulfillment_order f
                 ON f.tenant_id = s.tenant_id
+               AND f.organization_id = s.organization_id
                AND f.id = s.fulfillment_id
             INNER JOIN commerce_order o
                 ON o.tenant_id = f.tenant_id
+               AND o.organization_id = f.organization_id
                AND o.id = f.order_id
             WHERE s.tenant_id = CAST($1 AS TEXT)
-              AND ((s.organization_id = CAST($2 AS TEXT)) OR (s.organization_id = '0' AND $3 IS NULL))
-              AND o.owner_user_id = CAST($4 AS TEXT)
-              AND s.id = CAST($5 AS TEXT)
+              AND s.organization_id = CAST($2 AS TEXT)
+              AND o.owner_user_id = CAST($3 AS TEXT)
+              AND s.id = CAST($4 AS TEXT)
             LIMIT 1
            "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(&query.owner_user_id)
         .bind(&query.shipment_id)
         .fetch_optional(self.pool())
@@ -82,15 +86,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_package
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             ORDER BY created_at DESC, id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
            "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.shipment_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -157,15 +162,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_tracking_event
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             ORDER BY event_time DESC, id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
            "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.shipment_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -209,19 +215,21 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment s
             LEFT JOIN commerce_fulfillment_order f
                 ON f.tenant_id = s.tenant_id
+               AND f.organization_id = s.organization_id
                AND f.id = s.fulfillment_id
             WHERE s.tenant_id = CAST($1 AS TEXT)
-              AND ((s.organization_id = CAST($2 AS TEXT)) OR (s.organization_id = '0' AND $3 IS NULL))
-              AND ($4 IS NULL OR f.order_id = CAST($5 AS TEXT))
-              AND ($6 IS NULL OR s.fulfillment_id = CAST($7 AS TEXT))
-              AND ($8 IS NULL OR s.status = CAST($9 AS TEXT))
+              AND s.organization_id = CAST($2 AS TEXT)
+              AND ($3 IS NULL OR f.order_id = CAST($4 AS TEXT))
+              AND ($5 IS NULL OR s.fulfillment_id = CAST($6 AS TEXT))
+              AND ($7 IS NULL OR s.status = CAST($8 AS TEXT))
             ORDER BY s.created_at DESC, s.id DESC
-            LIMIT $10 OFFSET $11
+            LIMIT $9 OFFSET $10
            "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.order_id.as_deref())
         .bind(query.order_id.as_deref())
         .bind(query.fulfillment_id.as_deref())
@@ -260,14 +268,15 @@ impl PostgresCommerceOrderStore {
             SELECT s.id, s.shipment_no, s.fulfillment_id, s.carrier_code, s.tracking_no, s.status
             FROM commerce_shipment s
             WHERE s.tenant_id = CAST($1 AS TEXT)
-              AND ((s.organization_id = CAST($2 AS TEXT)) OR (s.organization_id = '0' AND $3 IS NULL))
-              AND s.id = CAST($4 AS TEXT)
+              AND s.organization_id = CAST($2 AS TEXT)
+              AND s.id = CAST($3 AS TEXT)
             LIMIT 1
            "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(&query.shipment_id)
         .fetch_optional(self.pool())
         .await
@@ -305,15 +314,16 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment_package
             WHERE tenant_id = CAST($1 AS TEXT)
               AND shipment_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             ORDER BY created_at DESC, id DESC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
            "#,
         )
         .bind(&query.tenant_id)
         .bind(&query.shipment_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -365,13 +375,7 @@ impl PostgresCommerceOrderStore {
             return Err(CommerceServiceError::not_found("shipment was not found"));
         }
 
-        let organization_id = query
-            .organization_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("0")
-            .to_owned();
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let rows = sqlx::query(
             r#"
             SELECT
@@ -393,7 +397,7 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&query.tenant_id)
         .bind(&query.shipment_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(query.limit())
         .bind(query.offset())
         .fetch_all(self.pool())
@@ -453,10 +457,7 @@ impl PostgresCommerceOrderStore {
         let now = current_timestamp_string();
         let event_time = command.event_time.clone().unwrap_or_else(|| now.clone());
         let tracking_event_no = format!("TE-{}", command.request_no);
-        let organization_id = command
-            .organization_id
-            .clone()
-            .unwrap_or_else(|| "0".to_owned());
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
 
         sqlx::query(
             r#"
@@ -470,7 +471,7 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&event_id)
         .bind(&command.tenant_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(&command.shipment_id)
         .bind(&tracking_event_no)
         .bind(&command.event_type)
@@ -494,7 +495,7 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(&event_id)
         .fetch_optional(self.pool())
         .await
@@ -542,13 +543,7 @@ impl PostgresCommerceOrderStore {
         }
 
         let now = current_timestamp_string();
-        let organization_id = command
-            .organization_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("0")
-            .to_owned();
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
         let package_no = command
             .package_no
             .clone()
@@ -569,7 +564,7 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&package_id)
         .bind(&command.tenant_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(&command.shipment_id)
         .bind(&package_no)
         .bind(&command.package_type)
@@ -616,17 +611,18 @@ impl PostgresCommerceOrderStore {
                 tracking_no = COALESCE($2, tracking_no),
                 status = COALESCE($3, status)
             WHERE tenant_id = CAST($4 AS TEXT)
-              AND ((organization_id = CAST($5 AS TEXT)) OR (organization_id = '0' AND $6 IS NULL))
-              AND shipment_id = CAST($7 AS TEXT)
-              AND id = CAST($8 AS TEXT)
+              AND organization_id = CAST($5 AS TEXT)
+              AND shipment_id = CAST($6 AS TEXT)
+              AND id = CAST($7 AS TEXT)
             "#,
         )
         .bind(command.package_type.as_deref())
         .bind(command.tracking_no.as_deref())
         .bind(command.status.as_deref())
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.shipment_id)
         .bind(&command.package_id)
         .execute(self.pool())
@@ -671,15 +667,14 @@ impl PostgresCommerceOrderStore {
             SELECT id, shipment_id, package_no, package_type, tracking_no, status
             FROM commerce_shipment_package
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-              AND shipment_id = CAST($4 AS TEXT)
-              AND id = CAST($5 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND shipment_id = CAST($3 AS TEXT)
+              AND id = CAST($4 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
-        .bind(organization_id)
-        .bind(organization_id)
+        .bind(concrete_organization_scope(organization_id))
         .bind(shipment_id)
         .bind(package_id)
         .fetch_optional(self.pool())
@@ -725,6 +720,7 @@ async fn advance_owner_order_to_shipped(
     use crate::order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput};
 
     let now = current_timestamp_string();
+    let organization_id = concrete_organization_scope(organization_id);
     let mut tx = pool
         .begin()
         .await
@@ -736,7 +732,7 @@ async fn advance_owner_order_to_shipped(
         SET status = 'shipped', shipped_at = COALESCE(shipped_at, CAST($1 AS TIMESTAMPTZ)),
             updated_at = CAST($1 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND organization_id = CAST($4 AS TEXT)
           AND id = CAST($3 AS TEXT)
           AND LOWER(COALESCE(status, '')) NOT IN ('shipped', 'delivered')
         "#,
@@ -755,7 +751,7 @@ async fn advance_owner_order_to_shipped(
         SET status = 'shipped', updated_at = CAST($1 AS TIMESTAMPTZ)
         FROM commerce_shipment s
         WHERE s.tenant_id = CAST($2 AS TEXT)
-          AND ((s.organization_id = CAST($4 AS TEXT)) OR (s.organization_id = '0' AND $4 IS NULL))
+          AND s.organization_id = CAST($4 AS TEXT)
           AND s.id = CAST($3 AS TEXT)
           AND fo.tenant_id = s.tenant_id
           AND fo.organization_id = s.organization_id
@@ -784,7 +780,7 @@ async fn advance_owner_order_to_shipped(
          AND s.organization_id = fo.organization_id
          AND s.fulfillment_id = fo.id
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND ((s.organization_id = CAST($3 AS TEXT)) OR (s.organization_id = '0' AND $3 IS NULL))
+          AND s.organization_id = CAST($3 AS TEXT)
           AND s.id = CAST($2 AS TEXT)
         LIMIT 1
         "#,
@@ -810,7 +806,7 @@ async fn advance_owner_order_to_shipped(
         UPDATE commerce_order
         SET status = 'shipped', fulfillment_status = 'shipped', updated_at = CAST($1 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND ((organization_id = CAST($4 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND organization_id = CAST($4 AS TEXT)
           AND id = CAST($3 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('paid', 'fulfilled')
           AND LOWER(COALESCE(fulfillment_status, '')) IN ('inventory_reserved', 'awaiting_shipment')
@@ -827,7 +823,7 @@ async fn advance_owner_order_to_shipped(
     if updated.rows_affected() > 0 {
         let audit = OrderLifecycleAuditInput {
             tenant_id: tenant_id.to_owned(),
-            organization_id: organization_id.map(str::to_owned),
+            organization_id: Some(organization_id.to_owned()),
             order_id: order_id.clone(),
             event_type: "shipped",
             from_status,
@@ -862,14 +858,15 @@ impl PostgresCommerceOrderStore {
             SELECT id FROM commerce_fulfillment_order
             WHERE tenant_id = CAST($1 AS TEXT)
               AND id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
         .bind(&command.fulfillment_id)
-        .bind(command.organization_id.as_deref())
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .fetch_optional(self.pool())
         .await
         .map_err(|error| store_error("failed to load fulfillment for shipment creation", error))?;
@@ -890,10 +887,7 @@ impl PostgresCommerceOrderStore {
         }
 
         let now = current_timestamp_string();
-        let organization_id = command
-            .organization_id
-            .clone()
-            .unwrap_or_else(|| "0".to_owned());
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
         let shipment_no = format!("SHP-{}", command.request_no);
 
         sqlx::query(
@@ -907,7 +901,7 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&shipment_id)
         .bind(&command.tenant_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(&shipment_no)
         .bind(&command.fulfillment_id)
         .bind(&command.carrier_code)
@@ -938,14 +932,13 @@ impl PostgresCommerceOrderStore {
             FROM commerce_shipment
             WHERE tenant_id = CAST($1 AS TEXT)
               AND id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
         .bind(shipment_id)
-        .bind(organization_id)
-        .bind(organization_id)
+        .bind(concrete_organization_scope(organization_id))
         .fetch_optional(self.pool())
         .await
         .map_err(|error| store_error("failed to load shipment", error))?;

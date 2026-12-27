@@ -41,8 +41,7 @@ impl RefundRequestSettlementPort for PostgresRefundRequestSettlementStore {
                 FROM commerce_order_refund_request r
                 JOIN commerce_refund c
                   ON c.tenant_id = r.tenant_id
-                 AND COALESCE(NULLIF(TRIM(c.organization_id), ''), '0')
-                   = COALESCE(NULLIF(TRIM(r.organization_id), ''), '0')
+                 AND c.organization_id = r.organization_id
                  AND c.idempotency_key = 'refund-request:payment-refund:' || r.id
                 WHERE c.tenant_id = CAST($1 AS TEXT)
                   AND c.refund_no = CAST($2 AS TEXT)

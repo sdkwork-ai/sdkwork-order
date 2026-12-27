@@ -21,6 +21,7 @@ use sdkwork_order_service::{
 use sqlx::{Postgres, Row, Transaction};
 
 use crate::{
+    concrete_organization_scope,
     money_amount::{commerce_money, multiply_money_amount, sum_money_amounts},
     postgres_order::PostgresCommerceOrderStore,
 };
@@ -287,16 +288,17 @@ impl PostgresCommerceOrderStore {
              AND q.checkout_session_id = s.id
              AND LOWER(COALESCE(q.quote_status, '')) IN ('active', 'quoted', 'ready')
             WHERE s.tenant_id = CAST($1 AS TEXT)
-              AND ((s.organization_id = CAST($2 AS TEXT)) OR (s.organization_id = '0' AND $3 IS NULL))
-              AND s.owner_user_id = CAST($4 AS TEXT)
-              AND s.id = CAST($5 AS TEXT)
+              AND s.organization_id = CAST($2 AS TEXT)
+              AND s.owner_user_id = CAST($3 AS TEXT)
+              AND s.id = CAST($4 AS TEXT)
             ORDER BY q.created_at DESC, q.id DESC
             LIMIT 1
            "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
         .bind(&query.owner_user_id)
         .bind(&query.checkout_session_id)
         .fetch_optional(self.pool())
@@ -530,11 +532,10 @@ async fn resolve_checkout_lines(
     }
     let mut resolved = Vec::with_capacity(command.lines.len());
     let tenant_id = parse_catalog_id("tenant_id", &command.tenant_id)?;
-    let organization_id = command
-        .organization_id
-        .as_deref()
-        .map(|value| parse_catalog_id("organization_id", value))
-        .transpose()?;
+    let organization_id = parse_catalog_id(
+        "organization_id",
+        concrete_organization_scope(command.organization_id.as_deref()),
+    )?;
     for line in &command.lines {
         let sku_id = parse_catalog_id("sku_id", &line.sku_id)?;
         let row = sqlx::query(
@@ -546,16 +547,15 @@ async fn resolve_checkout_lines(
                    currency_code, fulfillment_type
             FROM commerce_product_sku
             WHERE tenant_id = $1
-              AND organization_id = COALESCE($2::BIGINT, 0)
+              AND organization_id = $2
               AND id = $3
               AND status = 'active'
             LIMIT 1
             "#,
         )
         .bind(tenant_id)
-        // `COALESCE(..., 0)` restates what the pre-v2 query said in three clauses: a caller that
-        // named no organization reads the platform scope. `organization_id` is `NOT NULL` in the
-        // catalog now, so the `IS NULL` branch of that disjunction has no rows left to match.
+        // The verified tenant scope resolves to the concrete `"0"` sentinel when no organization
+        // was supplied, so the SKU lookup binds the exact NOT NULL owner partition.
         .bind(organization_id)
         .bind(sku_id)
         .fetch_optional(&mut **tx)
@@ -763,15 +763,16 @@ async fn load_checkout_session_for_quote(
         FROM commerce_checkout_session
         WHERE id = CAST($1 AS TEXT)
           AND tenant_id = CAST($2 AS TEXT)
-          AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
-          AND owner_user_id = CAST($5 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND owner_user_id = CAST($4 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('active', 'quoted', 'open')
        "#,
     )
     .bind(&command.checkout_session_id)
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
+    .bind(concrete_organization_scope(
+        command.organization_id.as_deref(),
+    ))
     .bind(&command.owner_user_id)
     .fetch_optional(&mut **tx)
     .await
@@ -789,15 +790,16 @@ async fn load_checkout_lines_for_quote(
         FROM commerce_checkout_line
         WHERE tenant_id = CAST($1 AS TEXT)
           AND checkout_session_id = CAST($2 AS TEXT)
-          AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+          AND organization_id = CAST($3 AS TEXT)
           AND selected = 1
         ORDER BY created_at ASC, id ASC
        "#,
     )
     .bind(&command.tenant_id)
     .bind(&command.checkout_session_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
+    .bind(concrete_organization_scope(
+        command.organization_id.as_deref(),
+    ))
     .fetch_all(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load checkout lines for quote", error))?;

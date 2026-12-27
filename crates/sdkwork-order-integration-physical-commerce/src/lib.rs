@@ -3,6 +3,16 @@ mod fulfillment;
 mod inventory;
 mod virtual_fulfillment;
 
+/// Resolves the concrete non-null organization scope compared by SQL
+/// predicates; a missing/blank scope maps to the tenant-global sentinel `"0"`
+/// only after the verified login scope was resolved at the boundary.
+pub(crate) fn concrete_organization_scope<'a>(organization_id: Option<&'a str>) -> &'a str {
+    organization_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("0")
+}
+
 pub use checkout_resolver::PhysicalCheckoutAdapter;
 pub use fulfillment::PhysicalFulfillmentAdapter;
 pub use inventory::PhysicalInventoryAdapter;

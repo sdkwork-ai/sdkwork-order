@@ -30,6 +30,16 @@ const APP_TEMPLATE_SUBJECT: &str = "app_template";
 /// Lifecycle value this adapter writes on both the order and its item.
 const FULFILLED: &str = "fulfilled";
 
+/// Resolves the concrete non-null organization scope compared by SQL
+/// predicates; a missing/blank scope maps to the tenant-global sentinel `"0"`
+/// only after the verified login scope was resolved at the boundary.
+fn concrete_organization_scope(organization_id: Option<&str>) -> &str {
+    organization_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("0")
+}
+
 pub struct StoreAppTemplateFulfillmentAdapter {
     pool: DatabasePool,
 }
@@ -79,19 +89,19 @@ async fn fulfill_postgres(
         .await
         .map_err(store_error("begin app template fulfillment"))?;
 
+    let organization_id = concrete_organization_scope(request.organization_id.as_deref());
     let order = sqlx::query(
         "SELECT owner_user_id, organization_id, COALESCE(subject, '') AS subject,
                 COALESCE(payment_status, '') AS payment_status,
                 COALESCE(fulfillment_status, '') AS fulfillment_status
            FROM commerce_order
           WHERE tenant_id = CAST($1 AS TEXT) AND id = CAST($2 AS TEXT)
-            AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+            AND organization_id = CAST($3 AS TEXT)
           FOR UPDATE",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
-    .bind(request.organization_id.as_deref())
-    .bind(request.organization_id.as_deref())
+    .bind(organization_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(store_error("load app template order"))?
@@ -162,7 +172,7 @@ async fn fulfill_postgres(
         .try_get::<Option<String>, _>("organization_id")
         .ok()
         .flatten()
-        .unwrap_or_else(|| "0".to_string());
+        .unwrap_or_else(|| organization_id.to_owned());
     let transitioned = sqlx::query(
         "UPDATE commerce_order
             SET fulfillment_status = $1, updated_at = CAST($2 AS TIMESTAMPTZ)
@@ -261,14 +271,13 @@ async fn load_order_template_uuid(
                 ) AS template_uuid
            FROM commerce_order_item
           WHERE tenant_id = CAST($1 AS TEXT) AND order_id = CAST($2 AS TEXT)
-            AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+            AND organization_id = CAST($3 AS TEXT)
           ORDER BY created_at ASC, id ASC
           LIMIT 1",
     )
     .bind(&request.tenant_id)
     .bind(&request.order_id)
-    .bind(request.organization_id.as_deref())
-    .bind(request.organization_id.as_deref())
+    .bind(concrete_organization_scope(request.organization_id.as_deref()))
     .fetch_optional(&mut **tx)
     .await
     .map_err(store_error("load app template order item"))?;

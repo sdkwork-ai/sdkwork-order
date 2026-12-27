@@ -6,6 +6,7 @@ use sdkwork_order_service::{
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
+use crate::concrete_organization_scope;
 use crate::order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput};
 use crate::sql_store_error::map_sqlx_store_error;
 use crate::PostgresCommerceOrderStore;
@@ -22,6 +23,7 @@ impl PostgresCommerceOrderStore {
         paid_at: &str,
     ) -> Result<OwnerOrderPaymentStateOutcome, CommerceServiceError> {
         let paid_at = required_paid_at(paid_at)?;
+        let organization_id = concrete_organization_scope(attempt.organization_id.as_deref());
         let mut tx = self.pool().begin().await.map_err(|error| {
             map_sqlx_store_error(
                 "failed to begin owner order payment-state transaction",
@@ -34,7 +36,7 @@ impl PostgresCommerceOrderStore {
             SELECT status, payment_status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
@@ -42,7 +44,7 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&attempt.tenant_id)
-        .bind(attempt.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&attempt.owner_user_id)
         .bind(&attempt.order_id)
         .fetch_optional(&mut *tx)
@@ -82,14 +84,14 @@ impl PostgresCommerceOrderStore {
                 paid_at = COALESCE(paid_at, CAST($1 AS TIMESTAMPTZ)),
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND organization_id IS NOT DISTINCT FROM CAST($3 AS TEXT)
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
             "#,
         )
         .bind(paid_at)
         .bind(&attempt.tenant_id)
-        .bind(attempt.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&attempt.owner_user_id)
         .bind(&attempt.order_id)
         .execute(&mut *tx)
@@ -108,7 +110,7 @@ impl PostgresCommerceOrderStore {
                 &mut tx,
                 &OrderLifecycleAuditInput {
                     tenant_id: attempt.tenant_id.clone(),
-                    organization_id: attempt.organization_id.clone(),
+                    organization_id: Some(organization_id.to_owned()),
                     order_id: attempt.order_id.clone(),
                     event_type: ORDER_PAID_EVENT_TYPE,
                     from_status: order_status.clone(),
@@ -194,8 +196,7 @@ impl PostgresCommerceOrderStore {
             SET fulfillment_status = 'fulfilled',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND (organization_id = CAST($3 AS TEXT)
-                   OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
               AND subject = 'membership'
@@ -206,7 +207,9 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&now)
         .bind(&attempt.tenant_id)
-        .bind(attempt.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            attempt.organization_id.as_deref(),
+        ))
         .bind(&attempt.owner_user_id)
         .bind(&attempt.order_id)
         .execute(self.pool())
@@ -233,8 +236,7 @@ impl PostgresCommerceOrderStore {
             SET fulfillment_credit_attempt = COALESCE(fulfillment_credit_attempt, 0) + 1,
                 updated_at = NOW()
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND (organization_id = CAST($2 AS TEXT)
-                   OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
               AND subject = 'membership'
               AND LOWER(COALESCE(status, '')) = 'paid'
@@ -242,7 +244,7 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(tenant_id)
-        .bind(organization_id)
+        .bind(concrete_organization_scope(organization_id))
         .bind(order_id)
         .execute(self.pool())
         .await
@@ -265,6 +267,7 @@ impl PostgresCommerceOrderStore {
         attempt: &OrderPaymentSettlementAttempt,
         failure_status: &str,
     ) -> Result<OwnerOrderPaymentStateOutcome, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(attempt.organization_id.as_deref());
         let mut tx = self.pool().begin().await.map_err(|error| {
             map_sqlx_store_error(
                 "failed to begin owner order payment-failure transaction",
@@ -277,7 +280,7 @@ impl PostgresCommerceOrderStore {
             SELECT status, payment_status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
@@ -285,7 +288,7 @@ impl PostgresCommerceOrderStore {
             "#,
         )
         .bind(&attempt.tenant_id)
-        .bind(attempt.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&attempt.owner_user_id)
         .bind(&attempt.order_id)
         .fetch_optional(&mut *tx)
@@ -326,7 +329,7 @@ impl PostgresCommerceOrderStore {
                 cancelled_at = COALESCE(cancelled_at, CAST($2 AS TIMESTAMPTZ)),
                 updated_at = CAST($2 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($3 AS TEXT)
-              AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
               AND owner_user_id = CAST($5 AS TEXT)
               AND id = CAST($6 AS TEXT)
               AND LOWER(COALESCE(status, '')) NOT IN (
@@ -337,7 +340,7 @@ impl PostgresCommerceOrderStore {
         .bind(failure_status)
         .bind(paid_at_now())
         .bind(&attempt.tenant_id)
-        .bind(attempt.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&attempt.owner_user_id)
         .bind(&attempt.order_id)
         .execute(&mut *tx)
@@ -617,10 +620,8 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
         error: &'a str,
     ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
         Box::pin(async move {
-            let organization_id = attempt
-                .organization_id
-                .clone()
-                .unwrap_or_else(|| "0".to_owned());
+            let organization_id =
+                concrete_organization_scope(attempt.organization_id.as_deref()).to_owned();
             sqlx::query(
                 r#"
                 INSERT INTO commerce_order_promotion_settlement_retry
@@ -727,7 +728,7 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
         error: Option<&'a str>,
     ) -> OwnerOrderPaymentConfirmationFuture<'a, ()> {
         Box::pin(async move {
-            let organization_id = organization_id.unwrap_or("0");
+            let organization_id = concrete_organization_scope(organization_id);
             if let Some(next_attempt_at) = next_attempt_at {
                 sqlx::query(
                     r#"
@@ -784,7 +785,7 @@ impl OwnerOrderPaymentStatePort for PostgresCommerceOrderStore {
                 "#,
             )
             .bind(tenant_id)
-            .bind(organization_id.unwrap_or("0"))
+            .bind(concrete_organization_scope(organization_id))
             .bind(order_id)
             .bind(claim_lease_until)
             .bind(error)
@@ -857,7 +858,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
         SELECT refund_status
         FROM commerce_order
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND id = CAST($4 AS TEXT)
         LIMIT 1
@@ -865,7 +866,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(owner_user_id)
     .bind(order_id)
     .fetch_optional(&mut *tx)
@@ -901,7 +902,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
         SET refund_status = $1,
             updated_at = CAST($2 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND owner_user_id = CAST($5 AS TEXT)
           AND id = CAST($6 AS TEXT)
         "#,
@@ -909,7 +910,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
     .bind(refund_status)
     .bind(&now)
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(owner_user_id)
     .bind(order_id)
     .execute(&mut *tx)
@@ -921,7 +922,7 @@ pub(crate) async fn mark_owner_order_refund_status_postgres(
             &mut tx,
             &OrderLifecycleAuditInput {
                 tenant_id: tenant_id.to_owned(),
-                organization_id: organization_id.map(str::to_owned),
+                organization_id: Some(concrete_organization_scope(organization_id).to_owned()),
                 order_id: order_id.to_owned(),
                 event_type: ORDER_REFUND_SUCCEEDED_EVENT_TYPE,
                 from_status: current_status.clone(),
@@ -972,7 +973,7 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
         SELECT refund_status
         FROM commerce_order
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND organization_id IS NOT DISTINCT FROM CAST($2 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND id = CAST($4 AS TEXT)
         LIMIT 1
@@ -980,7 +981,7 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(owner_user_id)
     .bind(order_id)
     .fetch_optional(&mut *tx)
@@ -1014,7 +1015,7 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
         SET refund_status = $1,
             updated_at = CAST($2 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND organization_id IS NOT DISTINCT FROM CAST($4 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND owner_user_id = CAST($5 AS TEXT)
           AND id = CAST($6 AS TEXT)
         "#,
@@ -1022,7 +1023,7 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
     .bind(ORDER_REFUND_STATUS_RECONCILIATION_REQUIRED)
     .bind(&now)
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(owner_user_id)
     .bind(order_id)
     .execute(&mut *tx)
@@ -1045,7 +1046,7 @@ pub(crate) async fn mark_owner_order_refund_reconciliation_required_postgres(
         &mut tx,
         &OrderLifecycleAuditInput {
             tenant_id: tenant_id.to_owned(),
-            organization_id: organization_id.map(str::to_owned),
+            organization_id: Some(concrete_organization_scope(organization_id).to_owned()),
             order_id: order_id.to_owned(),
             event_type: REFUND_RECONCILIATION_EVENT_TYPE,
             from_status: current_status,
@@ -1148,13 +1149,13 @@ pub(crate) async fn load_order_entitlement_refund_facts(
             ) AS payment_targets_subscription
         FROM commerce_order o
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+          AND o.organization_id = CAST($2 AS TEXT)
           AND o.id = CAST($3 AS TEXT)
         LIMIT 1
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(order_id)
     .fetch_optional(&mut **tx)
     .await
@@ -1412,10 +1413,7 @@ async fn enqueue_late_payment_disposition(
     order_status: &str,
     paid_at: &str,
 ) -> Result<(), CommerceServiceError> {
-    let organization_id = attempt
-        .organization_id
-        .clone()
-        .unwrap_or_else(|| "0".to_owned());
+    let organization_id = concrete_organization_scope(attempt.organization_id.as_deref()).to_owned();
     sqlx::query(
         r#"
         INSERT INTO commerce_order_late_payment
@@ -1435,6 +1433,7 @@ async fn enqueue_late_payment_disposition(
                    COALESCE(NULLIF(amount.currency_code, ''), 'CNY') AS currency_code
             FROM commerce_order_amount_breakdown amount
             WHERE amount.tenant_id = CAST($1 AS TEXT)
+              AND amount.organization_id = CAST($2 AS TEXT)
               AND amount.order_id = CAST($3 AS TEXT)
               AND amount.allocation_type = 'order_total'
             ORDER BY amount.id
@@ -1469,7 +1468,9 @@ fn late_payment_audit_input(
     })?;
     Ok(OrderLifecycleAuditInput {
         tenant_id: attempt.tenant_id.clone(),
-        organization_id: attempt.organization_id.clone(),
+        organization_id: Some(
+            concrete_organization_scope(attempt.organization_id.as_deref()).to_owned(),
+        ),
         order_id: attempt.order_id.clone(),
         event_type: LATE_PAYMENT_EVENT_TYPE,
         from_status: order_status.to_owned(),

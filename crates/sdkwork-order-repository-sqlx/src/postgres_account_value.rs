@@ -18,6 +18,7 @@ use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    concrete_organization_scope,
     order_lifecycle::{
         insert_order_event_postgres, insert_order_event_with_payload_postgres,
         OrderLifecycleAuditInput,
@@ -47,7 +48,7 @@ SELECT
     COUNT(*) OVER() AS total_count
 FROM commerce_account_value_package
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR target_asset = CAST($3 AS TEXT))
   AND (CAST($4 AS TEXT) IS NULL OR status = CAST($4 AS TEXT))
 ORDER BY sort_weight ASC, id ASC
@@ -67,7 +68,7 @@ SELECT
     status
 FROM commerce_account_value_package
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND idempotency_key = CAST($3 AS TEXT)
 LIMIT 1
 "#;
@@ -85,7 +86,7 @@ SELECT
     status
 FROM commerce_account_value_package
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (id = CAST($3 AS TEXT) OR package_code = CAST($4 AS TEXT))
 ORDER BY CASE WHEN id = CAST($3 AS TEXT) THEN 0 ELSE 1 END ASC
 LIMIT 1
@@ -105,7 +106,7 @@ SELECT
     COUNT(*) OVER() AS total_count
 FROM commerce_token_bank_plan
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR status = CAST($3 AS TEXT))
 ORDER BY sort_weight ASC, plan_code ASC
 LIMIT $4 OFFSET $5
@@ -124,7 +125,7 @@ SELECT
     status
 FROM commerce_token_bank_plan
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND idempotency_key = CAST($3 AS TEXT)
 LIMIT 1
 "#;
@@ -142,7 +143,7 @@ SELECT
     status
 FROM commerce_token_bank_plan
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND plan_code = CAST($3 AS TEXT)
 LIMIT 1
 "#;
@@ -165,7 +166,7 @@ SELECT
     TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at
 FROM commerce_order_refund_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND owner_user_id = CAST($3 AS TEXT)
   AND idempotency_key = CAST($4 AS TEXT)
 LIMIT 1
@@ -188,7 +189,7 @@ SELECT
     TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at
 FROM commerce_order_withdrawal_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND owner_user_id = CAST($3 AS TEXT)
   AND idempotency_key = CAST($4 AS TEXT)
 LIMIT 1
@@ -213,7 +214,7 @@ SELECT
     COUNT(*) OVER() AS total_count
 FROM commerce_order_refund_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR owner_user_id = CAST($3 AS TEXT))
   AND (CAST($4 AS TEXT) IS NULL OR status = CAST($4 AS TEXT))
 ORDER BY created_at DESC, id DESC
@@ -238,7 +239,7 @@ SELECT
     COUNT(*) OVER() AS total_count
 FROM commerce_order_withdrawal_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR owner_user_id = CAST($3 AS TEXT))
   AND (CAST($4 AS TEXT) IS NULL OR status = CAST($4 AS TEXT))
 ORDER BY created_at DESC, id DESC
@@ -263,7 +264,7 @@ SELECT
     TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at
 FROM commerce_order_refund_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR owner_user_id = CAST($3 AS TEXT))
   AND id = CAST($4 AS TEXT)
 LIMIT 1
@@ -286,7 +287,7 @@ SELECT
     TO_CHAR(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at
 FROM commerce_order_withdrawal_request
 WHERE tenant_id = CAST($1 AS TEXT)
-  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+  AND organization_id = CAST($2 AS TEXT)
   AND (CAST($3 AS TEXT) IS NULL OR owner_user_id = CAST($3 AS TEXT))
   AND id = CAST($4 AS TEXT)
 LIMIT 1
@@ -300,7 +301,9 @@ impl PostgresCommerceRechargeStore {
         let target_asset = query.target_asset.map(|value| value.as_str().to_string());
         let rows = sqlx::query(LIST_ACCOUNT_VALUE_PACKAGES)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(target_asset.as_deref())
             .bind(query.status.as_deref())
             .bind(query.limit())
@@ -363,7 +366,7 @@ impl PostgresCommerceRechargeStore {
                 updated_at = CAST($13 AS TIMESTAMPTZ),
                 retired_at = CASE WHEN $14 = 'retired' THEN COALESCE(retired_at, CAST($15 AS TIMESTAMPTZ)) ELSE NULL END
             WHERE tenant_id = CAST($16 AS TEXT)
-              AND ((organization_id = CAST($17 AS TEXT)) OR (organization_id = '0' AND $17 IS NULL))
+              AND organization_id = CAST($17 AS TEXT)
               AND (id = CAST($18 AS TEXT) OR package_code = CAST($19 AS TEXT))
             "#,
         )
@@ -383,7 +386,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&command.status)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&package_id)
         .bind(&command.package_code)
         .execute(&mut *tx)
@@ -407,7 +412,9 @@ impl PostgresCommerceRechargeStore {
             )
             .bind(&package_id)
             .bind(&command.tenant_id)
-            .bind(command.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
             .bind(&command.package_code)
             .bind(&command.display_name)
             .bind(command.target_asset.as_str())
@@ -468,7 +475,7 @@ impl PostgresCommerceRechargeStore {
                 retired_at = COALESCE(retired_at, CAST($3 AS TIMESTAMPTZ)),
                 updated_at = CAST($4 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($5 AS TEXT)
-              AND ((organization_id = CAST($6 AS TEXT)) OR (organization_id = '0' AND $6 IS NULL))
+              AND organization_id = CAST($6 AS TEXT)
               AND id = CAST($7 AS TEXT)
             "#,
         )
@@ -477,7 +484,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&now)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.package_id)
         .execute(self.pool())
         .await
@@ -498,7 +507,9 @@ impl PostgresCommerceRechargeStore {
         let status = query.status.as_deref().or(Some("active"));
         let rows = sqlx::query(LIST_TOKEN_BANK_PLANS)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(status)
             .bind(query.limit())
             .bind(query.offset())
@@ -555,7 +566,7 @@ impl PostgresCommerceRechargeStore {
                 updated_at = CAST($12 AS TIMESTAMPTZ),
                 retired_at = CASE WHEN $13 = 'retired' THEN COALESCE(retired_at, CAST($14 AS TIMESTAMPTZ)) ELSE NULL END
             WHERE tenant_id = CAST($15 AS TEXT)
-              AND ((organization_id = CAST($16 AS TEXT)) OR (organization_id = '0' AND $16 IS NULL))
+              AND organization_id = CAST($16 AS TEXT)
               AND plan_code = CAST($17 AS TEXT)
             "#,
         )
@@ -574,7 +585,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&command.status)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.plan_code)
         .execute(&mut *tx)
         .await
@@ -596,7 +609,9 @@ impl PostgresCommerceRechargeStore {
             )
             .bind(crate::entity_identity::next_snowflake_id())
             .bind(&command.tenant_id)
-            .bind(command.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
             .bind(&command.plan_code)
             .bind(&command.display_name)
             .bind(command.plan_period.as_str())
@@ -655,7 +670,7 @@ impl PostgresCommerceRechargeStore {
                 retired_at = COALESCE(retired_at, CAST($3 AS TIMESTAMPTZ)),
                 updated_at = CAST($4 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($5 AS TEXT)
-              AND ((organization_id = CAST($6 AS TEXT)) OR (organization_id = '0' AND $6 IS NULL))
+              AND organization_id = CAST($6 AS TEXT)
               AND plan_code = CAST($7 AS TEXT)
             "#,
         )
@@ -664,7 +679,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&now)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.plan_code)
         .execute(self.pool())
         .await
@@ -754,21 +771,23 @@ impl PostgresCommerceRechargeStore {
                 NULL, NULL, NULL, CAST($14 AS TEXT), CAST($15 AS TIMESTAMPTZ), CAST($16 AS TIMESTAMPTZ)
             FROM commerce_order o
             WHERE o.tenant_id = CAST($2 AS TEXT)
-              AND ((o.organization_id = CAST($3 AS TEXT))
-                   OR (o.organization_id = '0' AND $3 IS NULL))
+              AND o.organization_id = CAST($3 AS TEXT)
               AND o.owner_user_id = CAST($6 AS TEXT)
               AND o.id = CAST($5 AS TEXT)
               AND LOWER(COALESCE(o.payment_status, '')) IN ('success', 'succeeded', 'paid')
               AND COALESCE((
                     SELECT b.payable_amount FROM commerce_order_amount_breakdown b
                     WHERE b.tenant_id = o.tenant_id
+                      AND b.organization_id = o.organization_id
                       AND b.order_id = o.id
                       AND b.allocation_type = 'order_total'
                     LIMIT 1
                   ), '0')::NUMERIC
                   >= COALESCE((
                     SELECT SUM(CAST(r.amount AS NUMERIC)) FROM commerce_order_refund_request r
-                    WHERE r.tenant_id = o.tenant_id AND r.original_order_id = o.id
+                    WHERE r.tenant_id = o.tenant_id
+                      AND r.organization_id = o.organization_id
+                      AND r.original_order_id = o.id
                       AND r.status NOT IN ('rejected', 'provider_refund_failed')
                   ), 0) + CAST($8 AS NUMERIC)
             ON CONFLICT DO NOTHING
@@ -776,7 +795,9 @@ impl PostgresCommerceRechargeStore {
         )
         .bind(&command.refund_request_id)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_no)
         .bind(&command.original_order_id)
         .bind(&command.owner_user_id)
@@ -842,25 +863,29 @@ impl PostgresCommerceRechargeStore {
                 COALESCE((
                     SELECT b.payable_amount FROM commerce_order_amount_breakdown b
                     WHERE b.tenant_id = o.tenant_id
+                      AND b.organization_id = o.organization_id
                       AND b.order_id = o.id
                       AND b.allocation_type = 'order_total'
                     LIMIT 1
                 ), '0')::NUMERIC
                 >= COALESCE((
                     SELECT SUM(CAST(r.amount AS NUMERIC)) FROM commerce_order_refund_request r
-                    WHERE r.tenant_id = o.tenant_id AND r.original_order_id = o.id
+                    WHERE r.tenant_id = o.tenant_id
+                      AND r.organization_id = o.organization_id
+                      AND r.original_order_id = o.id
                       AND r.status NOT IN ('rejected', 'provider_refund_failed')
                 ), 0) + CAST($4 AS NUMERIC) AS within_refund_bounds
             FROM commerce_order o
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND ((o.organization_id = CAST($2 AS TEXT))
-                   OR (o.organization_id = '0' AND $2 IS NULL))
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.id = CAST($3 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.original_order_id)
         .bind(command.amount.as_str())
         .fetch_optional(self.pool())
@@ -913,7 +938,9 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<AccountValueRequestListPage, CommerceServiceError> {
         let rows = sqlx::query(LIST_REFUND_REQUESTS)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(query.owner_user_id.as_deref())
             .bind(query.status.as_deref())
             .bind(query.limit())
@@ -940,7 +967,9 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValueRequestView>, CommerceServiceError> {
         let row = sqlx::query(LOAD_REFUND_REQUEST_BY_ID)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(query.owner_user_id.as_deref())
             .bind(&query.request_id)
             .fetch_optional(self.pool())
@@ -984,7 +1013,9 @@ impl PostgresCommerceRechargeStore {
         )
         .bind(&command.withdrawal_request_id)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_no)
         .bind(&command.owner_user_id)
         .bind(command.asset.as_str())
@@ -1037,7 +1068,9 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<AccountValueRequestListPage, CommerceServiceError> {
         let rows = sqlx::query(LIST_WITHDRAWAL_REQUESTS)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(query.owner_user_id.as_deref())
             .bind(query.status.as_deref())
             .bind(query.limit())
@@ -1064,7 +1097,9 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValueRequestView>, CommerceServiceError> {
         let row = sqlx::query(LOAD_WITHDRAWAL_REQUEST_BY_ID)
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+            query.organization_id.as_deref(),
+        ))
             .bind(query.owner_user_id.as_deref())
             .bind(&query.request_id)
             .fetch_optional(self.pool())
@@ -1267,7 +1302,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValuePackageItem>, CommerceServiceError> {
         let row = sqlx::query(LOAD_ACCOUNT_VALUE_PACKAGE_BY_IDEMPOTENCY)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(idempotency_key)
             .fetch_optional(self.pool())
             .await
@@ -1286,7 +1321,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValuePackageItem>, CommerceServiceError> {
         let row = sqlx::query(LOAD_ACCOUNT_VALUE_PACKAGE_BY_ID_OR_CODE)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(package_id)
             .bind(package_code)
             .fetch_optional(self.pool())
@@ -1303,7 +1338,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<TokenBankPlanItem>, CommerceServiceError> {
         let row = sqlx::query(LOAD_TOKEN_BANK_PLAN_BY_IDEMPOTENCY)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(idempotency_key)
             .fetch_optional(self.pool())
             .await
@@ -1319,7 +1354,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<TokenBankPlanItem>, CommerceServiceError> {
         let row = sqlx::query(LOAD_TOKEN_BANK_PLAN_BY_CODE)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(plan_code)
             .fetch_optional(self.pool())
             .await
@@ -1336,7 +1371,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValueRequestView>, CommerceServiceError> {
         let row = sqlx::query(LOAD_REFUND_REQUEST_BY_IDEMPOTENCY)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(owner_user_id)
             .bind(idempotency_key)
             .fetch_optional(self.pool())
@@ -1355,14 +1390,16 @@ impl PostgresCommerceRechargeStore {
             SELECT reason_code, reason_detail
             FROM commerce_order_refund_request
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&view.request_id)
         .fetch_optional(self.pool())
@@ -1422,7 +1459,7 @@ impl PostgresCommerceRechargeStore {
     ) -> Result<Option<AccountValueRequestView>, CommerceServiceError> {
         let row = sqlx::query(LOAD_WITHDRAWAL_REQUEST_BY_IDEMPOTENCY)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(owner_user_id)
             .bind(idempotency_key)
             .fetch_optional(self.pool())
@@ -1441,14 +1478,16 @@ impl PostgresCommerceRechargeStore {
             SELECT payout_method, payout_account_ref, reason_code
             FROM commerce_order_withdrawal_request
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&view.request_id)
         .fetch_optional(self.pool())
@@ -1509,7 +1548,7 @@ impl PostgresCommerceRechargeStore {
                 idempotency_key = $7,
                 updated_at = CAST($8 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($9 AS TEXT)
-              AND ((organization_id = CAST($10 AS TEXT)) OR (organization_id = '0' AND $10 IS NULL))
+              AND organization_id = CAST($10 AS TEXT)
               AND id = CAST($11 AS TEXT)
               AND status <> ALL($12)
             "#,
@@ -1523,7 +1562,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&command.idempotency_key)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .bind(
             Self::REFUND_REQUEST_TERMINAL_STATUSES
@@ -1563,13 +1604,15 @@ impl PostgresCommerceRechargeStore {
             SELECT COALESCE(status, '')
             FROM commerce_order_refund_request
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .fetch_optional(self.pool())
         .await
@@ -1609,7 +1652,7 @@ impl PostgresCommerceRechargeStore {
                 idempotency_key = $7,
                 updated_at = CAST($8 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($9 AS TEXT)
-              AND ((organization_id = CAST($10 AS TEXT)) OR (organization_id = '0' AND $10 IS NULL))
+              AND organization_id = CAST($10 AS TEXT)
               AND id = CAST($11 AS TEXT)
               AND status <> ALL($12)
             "#,
@@ -1623,7 +1666,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&command.idempotency_key)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .bind(
             Self::WITHDRAWAL_REQUEST_TERMINAL_STATUSES
@@ -1662,13 +1707,15 @@ impl PostgresCommerceRechargeStore {
             SELECT COALESCE(status, '')
             FROM commerce_order_withdrawal_request
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .fetch_optional(self.pool())
         .await
@@ -1713,13 +1760,15 @@ impl PostgresCommerceRechargeStore {
             FROM commerce_order o
             LEFT JOIN commerce_order_item oi
                 ON oi.tenant_id = o.tenant_id
+               AND oi.organization_id = o.organization_id
                AND oi.order_id = o.id
             LEFT JOIN commerce_order_amount_breakdown b
                 ON b.tenant_id = o.tenant_id
+               AND b.organization_id = o.organization_id
                AND b.order_id = o.id
                AND b.allocation_type = 'order_total'
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.owner_user_id = CAST($3 AS TEXT)
               AND o.idempotency_key = CAST($4 AS TEXT)
               AND o.subject IN ('token_bank_recharge', 'token_bank_plan_purchase', 'token_bank_plan_renewal', 'account_recharge_package', 'coupon_recharge')
@@ -1755,7 +1804,7 @@ impl PostgresCommerceRechargeStore {
             SELECT request_fingerprint
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND idempotency_key = CAST($4 AS TEXT)
               AND subject IN ('token_bank_recharge', 'token_bank_plan_purchase', 'token_bank_plan_renewal', 'account_recharge_package', 'coupon_recharge')
@@ -1815,7 +1864,7 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
                 SELECT c.refund_no
                 FROM commerce_refund c
                 WHERE c.tenant_id = CAST($1 AS TEXT)
-                  AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $2 IS NULL))
+                  AND c.organization_id = CAST($2 AS TEXT)
                   AND c.idempotency_key = 'refund-request:payment-refund:' || CAST($3 AS TEXT)
                   AND c.deleted_at IS NULL
                 ORDER BY c.created_at DESC, c.id DESC
@@ -1823,7 +1872,7 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
                 "#,
             )
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(request_id)
             .fetch_optional(&pool)
             .await
@@ -1849,13 +1898,13 @@ impl AccountValueRequestExecutionStore for PostgresCommerceRechargeStore {
                 SELECT request_no
                 FROM commerce_order
                 WHERE tenant_id = CAST($1 AS TEXT)
-                  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+                  AND organization_id = CAST($2 AS TEXT)
                   AND id = CAST($3 AS TEXT)
                 LIMIT 1
                 "#,
             )
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(order_id)
             .fetch_optional(&pool)
             .await
@@ -2026,14 +2075,16 @@ impl PostgresCommerceRechargeStore {
             SELECT status
             FROM commerce_order_refund_request
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND id = CAST($3 AS TEXT)
             LIMIT 1
             FOR UPDATE
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .fetch_optional(&mut *tx)
         .await
@@ -2071,7 +2122,7 @@ impl PostgresCommerceRechargeStore {
             SELECT refund_status
             FROM commerce_order
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND id = CAST($4 AS TEXT)
             LIMIT 1
@@ -2079,7 +2130,9 @@ impl PostgresCommerceRechargeStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.original_order_id)
         .fetch_optional(&mut *tx)
@@ -2106,7 +2159,7 @@ impl PostgresCommerceRechargeStore {
                 idempotency_key = $4,
                 updated_at = CAST($5 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($6 AS TEXT)
-              AND ((organization_id = CAST($7 AS TEXT)) OR (organization_id = '0' AND $7 IS NULL))
+              AND organization_id = CAST($7 AS TEXT)
               AND id = CAST($8 AS TEXT)
               AND status = 'provider_refund_processing'
             "#,
@@ -2117,7 +2170,9 @@ impl PostgresCommerceRechargeStore {
         .bind(&command.idempotency_key)
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.request_id)
         .execute(&mut *tx)
         .await
@@ -2134,14 +2189,16 @@ impl PostgresCommerceRechargeStore {
             SET refund_status = 'refunded',
                 updated_at = CAST($1 AS TIMESTAMPTZ)
             WHERE tenant_id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
               AND owner_user_id = CAST($4 AS TEXT)
               AND id = CAST($5 AS TEXT)
             "#,
         )
         .bind(&now)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&command.owner_user_id)
         .bind(&command.original_order_id)
         .execute(&mut *tx)
@@ -2160,7 +2217,9 @@ impl PostgresCommerceRechargeStore {
             &mut tx,
             &OrderLifecycleAuditInput {
                 tenant_id: command.tenant_id.clone(),
-                organization_id: command.organization_id.clone(),
+                organization_id: Some(
+                    concrete_organization_scope(command.organization_id.as_deref()).to_owned(),
+                ),
                 order_id: command.original_order_id.clone(),
                 event_type: ORDER_REFUND_SUCCEEDED_EVENT_TYPE,
                 from_status: current_order_refund_status.clone(),
@@ -2181,7 +2240,9 @@ impl PostgresCommerceRechargeStore {
             &mut tx,
             &OrderLifecycleAuditInput {
                 tenant_id: command.tenant_id.clone(),
-                organization_id: command.organization_id.clone(),
+                organization_id: Some(
+                    concrete_organization_scope(command.organization_id.as_deref()).to_owned(),
+                ),
                 order_id: command.original_order_id.clone(),
                 event_type: ENTITLEMENT_REFUND_SUCCEEDED_EVENT_TYPE,
                 from_status: current_order_refund_status,
@@ -2675,7 +2736,7 @@ async fn insert_account_value_amount_breakdown(
     )
     .bind(format!("{order_id}-amount"))
     .bind(tenant_id)
-    .bind(organization_id)
+    .bind(concrete_organization_scope(organization_id))
     .bind(order_id)
     .bind(amount)
     .bind(amount)
