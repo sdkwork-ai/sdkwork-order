@@ -131,9 +131,10 @@ pub async fn insert_order_cancellation_postgres(
     sqlx::query(
         r#"
         INSERT INTO commerce_order_cancellation
-            (id, tenant_id, order_id, status, reason_code, reason_message, created_at)
+            (id, tenant_id, order_id, status, reason_code, reason_message, created_at,
+             organization_id)
         VALUES
-            ($1, $2, $3, 'completed', $4, $5, CAST($6 AS TIMESTAMPTZ))
+            ($1, $2, $3, 'completed', $4, $5, CAST($6 AS TIMESTAMPTZ), $7)
         ON CONFLICT (id) DO NOTHING
         "#,
     )
@@ -143,6 +144,7 @@ pub async fn insert_order_cancellation_postgres(
     .bind(input.reason_code.as_deref().unwrap_or("user_cancel"))
     .bind(input.reason_message.as_deref())
     .bind(&input.now)
+    .bind(normalize_organization_scope(input.organization_id.as_deref()))
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to insert order cancellation", error))?;

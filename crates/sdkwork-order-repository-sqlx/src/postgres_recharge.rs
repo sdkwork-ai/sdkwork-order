@@ -131,6 +131,8 @@ SELECT
 FROM commerce_exchange_rule rule
 LEFT JOIN commerce_exchange_currency_rate rate_row
     ON rate_row.rule_id = rule.id
+   AND rate_row.tenant_id = rule.tenant_id
+   AND rate_row.organization_id = rule.organization_id
 WHERE (
         (rule.tenant_id = CAST($1 AS TEXT) AND rule.organization_id = CAST($2 AS TEXT))
         OR (
@@ -177,6 +179,8 @@ SELECT
 FROM commerce_exchange_rule rule
 LEFT JOIN commerce_exchange_currency_rate rate_row
     ON rate_row.rule_id = rule.id
+   AND rate_row.tenant_id = rule.tenant_id
+   AND rate_row.organization_id = rule.organization_id
 WHERE LOWER(rule.source_asset_type) = 'cash'
   AND rule.tenant_id = '__PLATFORM_TENANT__'
   AND (rule.organization_id = '0' OR rule.organization_id = '0')

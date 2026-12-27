@@ -418,6 +418,7 @@ pub struct DemandClaimTransitionPatch {
 pub struct DemandClaimEventInsert {
     pub id: String,
     pub tenant_id: String,
+    pub organization_id: String,
     pub claim_id: String,
     pub event_no: String,
     pub event_type: String,

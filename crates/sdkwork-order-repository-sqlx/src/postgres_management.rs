@@ -997,9 +997,10 @@ impl PostgresCommerceOrderStore {
             JOIN commerce_order o
               ON o.id = c.order_id
              AND o.tenant_id = c.tenant_id
+             AND o.organization_id = c.organization_id
             WHERE c.tenant_id = CAST($1 AS TEXT)
+              AND c.organization_id = CAST($3 AS TEXT)
               AND ($2 IS NULL OR c.status = $2)
-              AND o.organization_id = CAST($3 AS TEXT)
             ORDER BY c.created_at DESC, c.id DESC
             LIMIT $4 OFFSET $5
             "#,

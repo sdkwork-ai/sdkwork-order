@@ -224,6 +224,7 @@ impl PostgresDemandClaimRepository {
 
         let event = build_event(
             &insert.tenant_id,
+            &organization_scope,
             &insert.id,
             "claim.submitted",
             None,
@@ -417,8 +418,10 @@ impl PostgresDemandClaimRepository {
             FROM commerce_demand_claim_event e
             JOIN commerce_demand_claim c
               ON c.tenant_id = e.tenant_id
+             AND c.organization_id = e.organization_id
              AND c.id = e.claim_id
             WHERE e.tenant_id = $1
+              AND e.organization_id = CAST($3 AS TEXT)
               AND c.organization_id = CAST($3 AS TEXT)
               AND e.claim_id = $2
             ORDER BY e.created_at DESC, e.id DESC
@@ -501,6 +504,7 @@ impl PostgresDemandClaimRepository {
 
         let event = build_event(
             &patch.tenant_id,
+            &concrete_organization_scope(patch.organization_id.as_deref()),
             &patch.claim_id,
             event_type,
             Some(&patch.expected_status),
@@ -559,6 +563,7 @@ fn milestone_binding(milestone: DemandClaimMilestone) -> &'static str {
 
 fn build_event(
     tenant_id: &str,
+    organization_id: &str,
     claim_id: &str,
     event_type: &str,
     from_status: Option<&str>,
@@ -583,6 +588,7 @@ fn build_event(
         ),
         id,
         tenant_id: tenant_id.to_owned(),
+        organization_id: organization_id.to_owned(),
         claim_id: claim_id.to_owned(),
         event_type: event_type.to_owned(),
         from_status: from_status.map(ToOwned::to_owned),
@@ -605,9 +611,10 @@ async fn insert_event(
         r#"
         INSERT INTO commerce_demand_claim_event (
             id, tenant_id, claim_id, event_no, event_type, from_status, to_status,
-            actor_type, actor_id, message, payload_json, request_id, idempotency_key, created_at
+            actor_type, actor_id, message, payload_json, request_id, idempotency_key, created_at,
+            organization_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz, $15)
         "#,
     )
     .bind(&event.id)
@@ -624,6 +631,7 @@ async fn insert_event(
     .bind(event.request_id.as_deref())
     .bind(&event.idempotency_key)
     .bind(&event.now)
+    .bind(&event.organization_id)
     .execute(&mut **transaction)
     .await
     .map_err(|error| map_sqlx_store_error("insert demand claim event", error))?;
@@ -691,6 +699,7 @@ async fn close_competing_claims(
 
         let event = build_event(
             &patch.tenant_id,
+            &concrete_organization_scope(patch.organization_id.as_deref()),
             &competing_id,
             "claim.rejected",
             Some(&from_status),
