@@ -49,7 +49,7 @@ use sdkwork_payment_repository_sqlx::{
     claim_paid_unfulfilled_membership_attempts_postgres,
     claim_succeeded_unsettled_payment_attempts_postgres,
     claim_succeeded_unsettled_refunds_postgres, ensure_provider_account_matches,
-    list_due_compensation_tenants_postgres, load_active_provider_account_postgres,
+    list_due_compensation_partitions_postgres, load_active_provider_account_postgres,
     load_claim_attempt_provider_context_postgres,
     load_provider_account_for_existing_payment_postgres, provider_account_binding,
     ClaimedPaymentAttempt, ClaimedRefund,
@@ -165,25 +165,34 @@ pub async fn run_payment_compensation_pass_with_registries(
         skipped_unrepresentable: 0,
         errors: 0,
     };
-    let organization_id = config.organization_id.as_deref();
-    // `tenant_id = None` means "every tenant with due work" (the documented
-    // default). The claim queries are tenant-scoped, so enumerate the due
-    // tenants from the index. Running the scans with the sentinel tenant `0`
-    // matched no real tenant and turned the whole worker into a silent no-op.
-    let tenants = match config
-        .tenant_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(tenant_id) => vec![tenant_id.to_owned()],
-        None => {
-            list_due_compensation_tenants_postgres(
+    let partitions: Vec<(String, String)> = match (
+        config
+            .tenant_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+        config
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+    ) {
+        (Some(tenant_id), Some(organization_id)) => {
+            vec![(tenant_id.to_owned(), organization_id.to_owned())]
+        }
+        (tenant_id, None) => {
+            list_due_compensation_partitions_postgres(
                 pool,
+                tenant_id,
                 config.min_age_seconds,
                 config.batch_size.clamp(1, 1_000),
             )
             .await?
+        }
+        (None, Some(_)) => {
+            return Err(CommerceServiceError::validation(
+                "payment compensation organization scope requires a tenant scope",
+            ));
         }
     };
     let ports = StorePaymentNotifyPorts::postgres(
@@ -197,8 +206,9 @@ pub async fn run_payment_compensation_pass_with_registries(
     );
     let refund_state_store = PostgresCommerceOrderStore::new(pool.clone());
 
-    for tenant_id in tenants {
+    for (tenant_id, organization_id) in partitions {
         let tenant_id = tenant_id.as_str();
+        let organization_id = organization_id.as_str();
         let attempts = claim_due_payment_attempts_postgres(
             pool,
             tenant_id,
@@ -720,8 +730,22 @@ async fn converge_settled_refund(
     refund_registry: &dyn RefundNotifyHandlerRegistry,
     refund: &ClaimedRefund,
 ) -> Result<ConvergedRefund, CommerceServiceError> {
-    let Some(context) =
-        load_claim_attempt_provider_context_postgres(pool, &refund.payment_attempt_id).await?
+    let Some(context) = load_claim_attempt_provider_context_postgres(
+        pool,
+        &refund.tenant_id,
+        refund
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                CommerceServiceError::conflict(
+                    "claimed refund is missing its organization scope",
+                )
+            })?,
+        &refund.payment_attempt_id,
+    )
+    .await?
     else {
         return Ok(ConvergedRefund::Unrepresentable);
     };
@@ -793,8 +817,22 @@ async fn compensate_refund(
     refund_registry: &dyn RefundNotifyHandlerRegistry,
     refund: &ClaimedRefund,
 ) -> Result<AppliedCompensation, CommerceServiceError> {
-    let Some(context) =
-        load_claim_attempt_provider_context_postgres(pool, &refund.payment_attempt_id).await?
+    let Some(context) = load_claim_attempt_provider_context_postgres(
+        pool,
+        &refund.tenant_id,
+        refund
+            .organization_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                CommerceServiceError::conflict(
+                    "claimed refund is missing its organization scope",
+                )
+            })?,
+        &refund.payment_attempt_id,
+    )
+    .await?
     else {
         tracing::warn!(
             target = "order.payment_compensation",

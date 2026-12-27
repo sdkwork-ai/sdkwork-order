@@ -227,7 +227,7 @@ async fn payment_repository_rejects_subscription_item_despite_non_subscription_p
         .fetch_one(&pool)
         .await
         .expect("database timestamp");
-    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", Some("org-1"), 10, now_seconds, 0)
+    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", "org-1", 10, now_seconds, 0)
         .await
         .expect("claim due refunds");
     assert!(claimed.is_empty());
@@ -244,7 +244,7 @@ async fn payment_repository_rejects_subscription_item_despite_non_subscription_p
         .execute(&pool)
         .await
         .expect("mark prior provider submission");
-    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", Some("org-1"), 10, now_seconds, 0)
+    let claimed = claim_due_refunds_postgres(&pool, "tenant-1", "org-1", 10, now_seconds, 0)
         .await
         .expect("reconcile prior provider submission");
     assert_eq!(claimed.len(), 1);
