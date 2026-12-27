@@ -63,7 +63,17 @@ WITH scoped_packages AS (
     FROM commerce_recharge_package p
     WHERE (
             (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
-            OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
+            OR (
+                p.tenant_id = CAST($1 AS TEXT)
+                AND p.organization_id = '0'
+                AND CAST($2 AS TEXT) <> '0'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM commerce_recharge_package org_package
+                    WHERE org_package.tenant_id = CAST($1 AS TEXT)
+                      AND org_package.organization_id = CAST($2 AS TEXT)
+                )
+            )
           )
       AND p.status = 'active'
       AND (p.valid_from IS NULL OR p.valid_from <= $3)
@@ -91,6 +101,12 @@ effective_packages AS (
     SELECT id, price_amount, currency_code, bonus_points, scope_rank, sort_weight
     FROM public_packages
     WHERE NOT EXISTS (SELECT 1 FROM scoped_packages)
+      AND NOT EXISTS (
+          SELECT 1
+          FROM commerce_recharge_package configured
+          WHERE configured.tenant_id = CAST($1 AS TEXT)
+            AND configured.organization_id IN (CAST($2 AS TEXT), '0')
+      )
 )
 SELECT
     id,
@@ -117,7 +133,19 @@ LEFT JOIN commerce_exchange_currency_rate rate_row
     ON rate_row.rule_id = rule.id
 WHERE (
         (rule.tenant_id = CAST($1 AS TEXT) AND rule.organization_id = CAST($2 AS TEXT))
-        OR (rule.tenant_id = CAST($1 AS TEXT) AND rule.organization_id = '0')
+        OR (
+            rule.tenant_id = CAST($1 AS TEXT)
+            AND rule.organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM commerce_exchange_rule org_rule
+                WHERE org_rule.tenant_id = CAST($1 AS TEXT)
+                  AND org_rule.organization_id = CAST($2 AS TEXT)
+                  AND LOWER(org_rule.source_asset_type) = 'cash'
+                  AND LOWER(org_rule.target_asset_type) = 'points'
+            )
+        )
       )
   AND LOWER(rule.source_asset_type) = 'cash'
   AND LOWER(rule.target_asset_type) = 'points'
@@ -175,7 +203,17 @@ SELECT
 FROM commerce_recharge_package p
 WHERE (
         (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
-        OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
+        OR (
+            p.tenant_id = CAST($1 AS TEXT)
+            AND p.organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM commerce_recharge_package org_package
+                WHERE org_package.tenant_id = CAST($1 AS TEXT)
+                  AND org_package.organization_id = CAST($2 AS TEXT)
+            )
+        )
       )
   AND p.status = 'active'
   AND p.id = $3
@@ -222,7 +260,17 @@ SELECT
 FROM commerce_recharge_package p
 WHERE (
         (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
-        OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
+        OR (
+            p.tenant_id = CAST($1 AS TEXT)
+            AND p.organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM commerce_recharge_package org_package
+                WHERE org_package.tenant_id = CAST($1 AS TEXT)
+                  AND org_package.organization_id = CAST($2 AS TEXT)
+            )
+        )
       )
   AND p.status = 'active'
   AND COALESCE(NULLIF(p.currency_code, ''), 'CNY') = $3
@@ -2124,7 +2172,7 @@ async fn load_recharge_settings_from_pool(
     } else {
         let scoped_row = sqlx::query(LOAD_RECHARGE_SETTINGS_SCOPED)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(RECHARGE_RULE_NO)
             .fetch_optional(pool)
             .await
@@ -2132,6 +2180,13 @@ async fn load_recharge_settings_from_pool(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if recharge_settings_organization_configured_pool(pool, tenant_id, organization_id)
+                .await?
+            {
+                return Err(CommerceServiceError::conflict(
+                    "organization recharge settings are configured but not active",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_RECHARGE_SETTINGS_PUBLIC,
             )))
@@ -2164,7 +2219,7 @@ async fn load_recharge_settings_for_transaction(
     } else {
         let scoped_row = sqlx::query(LOAD_RECHARGE_SETTINGS_SCOPED)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(RECHARGE_RULE_NO)
             .fetch_optional(&mut **tx)
             .await
@@ -2172,6 +2227,13 @@ async fn load_recharge_settings_for_transaction(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if recharge_settings_organization_configured_tx(tx, tenant_id, organization_id)
+                .await?
+            {
+                return Err(CommerceServiceError::conflict(
+                    "organization recharge settings are configured but not active",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_RECHARGE_SETTINGS_PUBLIC,
             )))
@@ -2182,6 +2244,76 @@ async fn load_recharge_settings_for_transaction(
     }
     .map_err(|error| store_error("failed to load recharge settings", error))?;
     map_settings_row(row.as_ref())
+}
+
+async fn recharge_settings_organization_configured_pool(
+    pool: &PgPool,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+) -> Result<bool, CommerceServiceError> {
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM commerce_exchange_rule
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND LOWER(source_asset_type) = 'cash'
+              AND LOWER(target_asset_type) = 'points'
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(concrete_organization_scope(organization_id))
+    .fetch_one(pool)
+    .await
+    .map_err(|error| store_error("failed to inspect organization recharge settings", error))
+}
+
+async fn recharge_settings_organization_configured_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+) -> Result<bool, CommerceServiceError> {
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM commerce_exchange_rule
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND LOWER(source_asset_type) = 'cash'
+              AND LOWER(target_asset_type) = 'points'
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(concrete_organization_scope(organization_id))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to inspect organization recharge settings", error))
+}
+
+async fn recharge_package_organization_configured_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+) -> Result<bool, CommerceServiceError> {
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM commerce_recharge_package
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(concrete_organization_scope(organization_id))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to inspect organization recharge package catalog", error))
 }
 
 async fn recharge_settings_projection_exists(pool: &PgPool) -> Result<bool, CommerceServiceError> {
@@ -2331,7 +2463,7 @@ async fn load_recharge_package_for_pricing(
     } else {
         let scoped_row = sqlx::query(LOAD_RECHARGE_PACK_BY_ID)
             .bind(tenant_id)
-            .bind(organization_id)
+            .bind(concrete_organization_scope(organization_id))
             .bind(package_id)
             .bind(&requested_at)
             .fetch_optional(&mut **tx)
@@ -2340,6 +2472,11 @@ async fn load_recharge_package_for_pricing(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if recharge_package_organization_configured_tx(tx, tenant_id, organization_id).await? {
+                return Err(CommerceServiceError::conflict(
+                    "organization recharge package catalog is configured but no active package matched",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_RECHARGE_PACK_BY_ID_PUBLIC,
             )))
@@ -2374,7 +2511,9 @@ async fn load_recharge_pack(
         } else {
             let scoped_row = sqlx::query(LOAD_RECHARGE_PACK_BY_ID)
                 .bind(&command.tenant_id)
-                .bind(command.organization_id.as_deref())
+                .bind(concrete_organization_scope(
+                    command.organization_id.as_deref(),
+                ))
                 .bind(package_id)
                 .bind(&command.requested_at)
                 .fetch_optional(&mut **tx)
@@ -2383,6 +2522,17 @@ async fn load_recharge_pack(
             if scoped_row.is_some() {
                 Ok(scoped_row)
             } else {
+                if recharge_package_organization_configured_tx(
+                    tx,
+                    &command.tenant_id,
+                    command.organization_id.as_deref(),
+                )
+                .await?
+                {
+                    return Err(CommerceServiceError::conflict(
+                        "organization recharge package catalog is configured but no active package matched",
+                    ));
+                }
                 sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                     LOAD_RECHARGE_PACK_BY_ID_PUBLIC,
                 )))
@@ -2419,7 +2569,9 @@ async fn load_recharge_pack(
     } else {
         let scoped_row = sqlx::query(LOAD_RECHARGE_PACK_FOR_AMOUNT)
             .bind(&command.tenant_id)
-            .bind(command.organization_id.as_deref())
+            .bind(concrete_organization_scope(
+                command.organization_id.as_deref(),
+            ))
             .bind(&command.currency_code)
             .bind(command.amount.as_str())
             .bind(&amount_match.compact)
@@ -2432,6 +2584,17 @@ async fn load_recharge_pack(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if recharge_package_organization_configured_tx(
+                tx,
+                &command.tenant_id,
+                command.organization_id.as_deref(),
+            )
+            .await?
+            {
+                return Err(CommerceServiceError::conflict(
+                    "organization recharge package catalog is configured but no active package matched",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_RECHARGE_PACK_FOR_AMOUNT_PUBLIC,
             )))
