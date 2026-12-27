@@ -313,8 +313,31 @@ SELECT method_key, provider_code
 FROM commerce_payment_method
 WHERE (
         (tenant_id = CAST($1 AS TEXT) AND organization_id = CAST($2 AS TEXT))
-        OR (tenant_id = CAST($1 AS TEXT) AND organization_id = '0')
-        OR (tenant_id = '__PLATFORM_TENANT__' AND (organization_id = '0' OR organization_id = '0'))
+        OR (
+            tenant_id = CAST($1 AS TEXT)
+            AND organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM commerce_payment_method org_method
+                WHERE org_method.tenant_id = CAST($1 AS TEXT)
+                  AND org_method.organization_id = CAST($2 AS TEXT)
+                  AND LOWER(org_method.method_key) = $3
+                  AND org_method.deleted_at IS NULL
+            )
+        )
+        OR (
+            tenant_id = '__PLATFORM_TENANT__'
+            AND organization_id = '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM commerce_payment_method configured
+                WHERE configured.tenant_id = CAST($1 AS TEXT)
+                  AND configured.organization_id IN (CAST($2 AS TEXT), '0')
+                  AND LOWER(configured.method_key) = $3
+                  AND configured.deleted_at IS NULL
+            )
+        )
       )
   AND status = 'active'
   AND LOWER(method_key) = $3
@@ -2316,6 +2339,33 @@ async fn recharge_package_organization_configured_tx(
     .map_err(|error| store_error("failed to inspect organization recharge package catalog", error))
 }
 
+async fn recharge_method_organization_configured_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: Option<&str>,
+    method_key: &str,
+) -> Result<bool, CommerceServiceError> {
+    let organization_id = concrete_organization_scope(organization_id);
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM commerce_payment_method
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id IN (CAST($2 AS TEXT), '0')
+              AND LOWER(method_key) = LOWER(CAST($3 AS TEXT))
+              AND deleted_at IS NULL
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(method_key)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| store_error("failed to inspect organization recharge method configuration", error))
+}
+
 async fn recharge_settings_projection_exists(pool: &PgPool) -> Result<bool, CommerceServiceError> {
     sqlx::query_scalar::<_, bool>("SELECT to_regclass($1) IS NOT NULL")
         .bind(RECHARGE_SETTINGS_PROJECTION)
@@ -2417,11 +2467,26 @@ async fn load_recharge_method(
     let requested_method = normalize_method_key(&command.method);
     let row = sqlx::query(sqlx::AssertSqlSafe(catalog_sql(LOAD_RECHARGE_METHOD)))
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(concrete_organization_scope(
+            command.organization_id.as_deref(),
+        ))
         .bind(&requested_method)
         .fetch_optional(&mut **tx)
         .await
         .map_err(|error| store_error("failed to load recharge method", error))?;
+    if row.is_none()
+        && recharge_method_organization_configured_tx(
+            tx,
+            &command.tenant_id,
+            command.organization_id.as_deref(),
+            &requested_method,
+        )
+        .await?
+    {
+        return Err(CommerceServiceError::conflict(
+            "organization recharge payment method is configured but not active",
+        ));
+    }
     let method_key = row
         .as_ref()
         .map(|row| normalize_method_key(&string_cell(row, "method_key")))

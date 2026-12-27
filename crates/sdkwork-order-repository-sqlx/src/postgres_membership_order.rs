@@ -1075,6 +1075,18 @@ async fn load_membership_package(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if membership_package_organization_configured_tx(
+                tx,
+                &command.tenant_id,
+                &organization_id,
+                &command.package_id,
+            )
+            .await?
+            {
+                return Err(CommerceServiceError::conflict(
+                    "membership package is configured but not active",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
             )))
@@ -1089,6 +1101,37 @@ async fn load_membership_package(
     let package = map_membership_package_row(&row)?;
     validate_membership_package_scope(&package, &organization_id)?;
     Ok(package)
+}
+
+async fn membership_package_organization_configured_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: &str,
+    package_external_id: &str,
+) -> Result<bool, CommerceServiceError> {
+    sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM membership_package
+            WHERE tenant_id = CAST($1 AS TEXT)
+              AND organization_id IN (CAST($2 AS TEXT), '0')
+              AND CAST(external_id AS TEXT) = CAST($3 AS TEXT)
+              AND deleted_at IS NULL
+        )
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(organization_id)
+    .bind(package_external_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        store_error(
+            "failed to inspect organization membership package configuration",
+            error,
+        )
+    })
 }
 
 async fn load_current_team_subscription_seats(
@@ -1139,6 +1182,18 @@ async fn load_membership_quota_recharge_package(
         if scoped_row.is_some() {
             Ok(scoped_row)
         } else {
+            if membership_package_organization_configured_tx(
+                tx,
+                &command.tenant_id,
+                &organization_id,
+                &command.package_id,
+            )
+            .await?
+            {
+                return Err(CommerceServiceError::conflict(
+                    "membership recharge package is configured but not active",
+                ));
+            }
             sqlx::query(sqlx::AssertSqlSafe(catalog_sql(
                 LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID_PUBLIC,
             )))
