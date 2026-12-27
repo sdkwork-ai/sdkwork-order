@@ -1,3 +1,4 @@
+import type { JSX } from 'react';
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
@@ -10,7 +11,7 @@ import { VoucherRedeemModal } from "../components/VoucherRedeemModal";
  * affordance), so hosts route here from wallet/scan entries and the shell must
  * not paint a second navigation bar. Closing returns to the entry point.
  */
-export function VoucherCodePage() {
+export function VoucherCodePage() : JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
 

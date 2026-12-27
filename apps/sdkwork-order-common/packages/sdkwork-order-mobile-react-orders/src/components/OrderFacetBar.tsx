@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type JSX, useMemo, useState } from "react";
 import { Filter, X } from "lucide-react";
 
 import type { OrderListFacets } from "../services/OrderService";
@@ -43,7 +43,7 @@ export interface OrderFacetBarProps {
  * reload through the same server-side facet path as the PC surfaces, so the
  * counts and rows always agree across devices.
  */
-export function OrderFacetBar({ facets, labels, onChange, sceneLabel }: OrderFacetBarProps) {
+export function OrderFacetBar({ facets, labels, onChange, sceneLabel }: OrderFacetBarProps) : JSX.Element {
   const [open, setOpen] = useState(false);
   const [tagDraft, setTagDraft] = useState("");
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type JSX, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 import { Loader2, ReceiptText } from "lucide-react";
@@ -36,7 +36,7 @@ const SHIPMENT_TRACKING_STATUSES: readonly string[] = ["fulfilled", "completed"]
 export function OrderDetail({
   orderCashierPath = DEFAULT_ORDER_CASHIER_PATH,
   refundRequestsPath = DEFAULT_REFUND_REQUESTS_PATH,
-}: OrderDetailProps = {}) {
+}: OrderDetailProps = {}) : JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { orderId = "" } = useParams();

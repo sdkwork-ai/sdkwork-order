@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type JSX, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 import { Inbox, RefreshCw } from "lucide-react";
@@ -52,7 +52,7 @@ const DEFAULT_ORDER_CASHIER_PATH = ORDER_MOBILE_ROUTE_DEFINITIONS.orderCashier.p
 export function OrderCenter({
   orderDetailPath = DEFAULT_ORDER_DETAIL_PATH,
   orderCashierPath = DEFAULT_ORDER_CASHIER_PATH,
-}: OrderCenterProps = {}) {
+}: OrderCenterProps = {}) : JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

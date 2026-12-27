@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type JSX, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import { Loader2, ReceiptText } from "lucide-react";
@@ -104,7 +104,7 @@ interface RefundFormState {
   reasonDetail: string;
 }
 
-export function RefundRequestsPage() {
+export function RefundRequestsPage() : JSX.Element {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedOrderId = searchParams.get("orderId") ?? "";

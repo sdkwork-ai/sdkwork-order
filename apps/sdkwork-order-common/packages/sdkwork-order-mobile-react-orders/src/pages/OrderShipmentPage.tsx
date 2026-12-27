@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type JSX, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 import { Package, Truck } from "lucide-react";
@@ -21,7 +21,7 @@ export interface OrderShipmentPageProps {
  * replaces per-host logistics copies and keeps the back action on the host's
  * own order route.
  */
-export function OrderShipmentPage({ orderCenterPath = "/orders" }: OrderShipmentPageProps = {}) {
+export function OrderShipmentPage({ orderCenterPath = "/orders" }: OrderShipmentPageProps = {}) : JSX.Element {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
