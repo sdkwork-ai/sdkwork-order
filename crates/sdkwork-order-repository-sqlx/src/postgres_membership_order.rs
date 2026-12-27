@@ -160,6 +160,7 @@ SELECT
     -- cross-owner row left to join.
     p.name AS product_name,
     p.price_unit,
+    p.audience AS package_audience,
     CAST(p.seat_min AS BIGINT) AS seat_min,
     CAST(p.seat_max AS BIGINT) AS seat_max
     , CAST(p.seat_credit_monthly_amount AS BIGINT) AS seat_credit_monthly_amount
@@ -167,22 +168,33 @@ SELECT
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
-WHERE (
-        (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
-        OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
-      )
+   AND g.tenant_id = p.tenant_id
+   AND g.organization_id = p.organization_id
+WHERE p.tenant_id = CAST($1 AS TEXT)
   AND (
-        (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = CAST($2 AS TEXT))
-        OR (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = '0')
+        p.organization_id = CAST($2 AS TEXT)
+        OR (
+            p.organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM membership_package po
+                WHERE po.tenant_id = CAST($1 AS TEXT)
+                  AND po.organization_id = CAST($2 AS TEXT)
+                  AND CAST(po.external_id AS TEXT) = CAST($3 AS TEXT)
+                  AND po.deleted_at IS NULL
+            )
+        )
       )
   AND CAST(p.external_id AS TEXT) = $3
   AND p.status = 'active'
+  AND p.deleted_at IS NULL
   AND g.status = 'active'
+  AND g.deleted_at IS NULL
 ORDER BY
     CASE
-        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT) THEN 0
-        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0' THEN 1
-        ELSE 2
+        WHEN p.organization_id = CAST($2 AS TEXT) THEN 0
+        ELSE 1
     END ASC,
     COALESCE(p.sort_weight, 0) ASC,
     p.id ASC
@@ -200,6 +212,7 @@ SELECT
     -- See the scoped query above: `product_name` is membership-owned.
     p.name AS product_name,
     p.price_unit,
+    p.audience AS package_audience,
     CAST(p.seat_min AS BIGINT) AS seat_min,
     CAST(p.seat_max AS BIGINT) AS seat_max
     , CAST(p.seat_credit_monthly_amount AS BIGINT) AS seat_credit_monthly_amount
@@ -207,13 +220,17 @@ SELECT
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
+   AND g.tenant_id = p.tenant_id
+   AND g.organization_id = p.organization_id
 WHERE p.tenant_id = '__PLATFORM_TENANT__'
-  AND (p.organization_id = '0' OR p.organization_id = '0')
-  AND (g.tenant_id = '__PLATFORM_TENANT__')
-  AND (g.organization_id = '0' OR g.organization_id = '0')
+  AND p.organization_id = '0'
+  AND g.tenant_id = '__PLATFORM_TENANT__'
+  AND g.organization_id = '0'
   AND CAST(p.external_id AS TEXT) = $1
   AND p.status = 'active'
+  AND p.deleted_at IS NULL
   AND g.status = 'active'
+  AND g.deleted_at IS NULL
 ORDER BY COALESCE(p.sort_weight, 0) ASC, p.id ASC
 LIMIT 1
 "#;
@@ -230,6 +247,7 @@ SELECT
     p.sku_id,
     p.name AS product_name,
     p.price_unit,
+    p.audience AS package_audience,
     (
         SELECT CAST(b.grant_quantity AS TEXT)
         FROM membership_plan_benefit b
@@ -245,22 +263,33 @@ SELECT
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
-WHERE (
-        (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT))
-        OR (p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0')
-      )
+   AND g.tenant_id = p.tenant_id
+   AND g.organization_id = p.organization_id
+WHERE p.tenant_id = CAST($1 AS TEXT)
   AND (
-        (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = CAST($2 AS TEXT))
-        OR (g.tenant_id = CAST($1 AS TEXT) AND g.organization_id = '0')
+        p.organization_id = CAST($2 AS TEXT)
+        OR (
+            p.organization_id = '0'
+            AND CAST($2 AS TEXT) <> '0'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM membership_package po
+                WHERE po.tenant_id = CAST($1 AS TEXT)
+                  AND po.organization_id = CAST($2 AS TEXT)
+                  AND CAST(po.external_id AS TEXT) = CAST($3 AS TEXT)
+                  AND po.deleted_at IS NULL
+            )
+        )
       )
   AND CAST(p.external_id AS TEXT) = $3
   AND p.status = 'active'
+  AND p.deleted_at IS NULL
   AND g.status = 'active'
+  AND g.deleted_at IS NULL
 ORDER BY
     CASE
-        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = CAST($2 AS TEXT) THEN 0
-        WHEN p.tenant_id = CAST($1 AS TEXT) AND p.organization_id = '0' THEN 1
-        ELSE 2
+        WHEN p.organization_id = CAST($2 AS TEXT) THEN 0
+        ELSE 1
     END ASC,
     COALESCE(p.sort_weight, 0) ASC,
     p.id ASC
@@ -277,6 +306,7 @@ SELECT
     p.sku_id,
     p.name AS product_name,
     p.price_unit,
+    p.audience AS package_audience,
     (
         SELECT CAST(b.grant_quantity AS TEXT)
         FROM membership_plan_benefit b
@@ -292,13 +322,17 @@ SELECT
 FROM membership_package p
 JOIN membership_package_group g
     ON g.id = p.package_group_id
+   AND g.tenant_id = p.tenant_id
+   AND g.organization_id = p.organization_id
 WHERE p.tenant_id = '__PLATFORM_TENANT__'
   AND p.organization_id = '0'
   AND g.tenant_id = '__PLATFORM_TENANT__'
   AND g.organization_id = '0'
   AND CAST(p.external_id AS TEXT) = $1
   AND p.status = 'active'
+  AND p.deleted_at IS NULL
   AND g.status = 'active'
+  AND g.deleted_at IS NULL
 ORDER BY COALESCE(p.sort_weight, 0) ASC, p.id ASC
 LIMIT 1
 "#;
@@ -333,11 +367,36 @@ struct MembershipPackageCatalog {
     sku_id: String,
     product_name: String,
     price_unit: String,
+    audience: String,
     quota_grant_quantity: Option<i64>,
     seat_min: Option<i64>,
     seat_max: Option<i64>,
     seat_credit_monthly_amount: Option<i64>,
     seat_credit_policy_version: Option<String>,
+}
+
+/// Tenant-global packages with `team` audience deliver an organization-owned
+/// asset; `personal`, `angel`, and `board` packages deliver user-owned assets.
+/// Organization logins may buy only team-audience packages (tenant-global or
+/// own-organization catalog rows), and tenant logins may not buy team packages.
+/// This enforces the definition beneficiary rule in PAYMENT_SCOPE_SPEC.md section 2.
+fn validate_membership_package_scope(
+    package: &MembershipPackageCatalog,
+    organization_id: &str,
+) -> Result<(), CommerceServiceError> {
+    let organization_scope = organization_id.trim();
+    let is_organization = !organization_scope.is_empty() && organization_scope != "0";
+    if is_organization && !package.audience.eq_ignore_ascii_case("team") {
+        return Err(CommerceServiceError::conflict(
+            "membership package beneficiary is not an organization",
+        ));
+    }
+    if !is_organization && package.audience.eq_ignore_ascii_case("team") {
+        return Err(CommerceServiceError::conflict(
+            "team membership package requires an organization scope",
+        ));
+    }
+    Ok(())
 }
 
 impl PostgresCommerceMembershipOrderStore {
@@ -1023,7 +1082,9 @@ async fn load_membership_package(
     .map_err(|error| store_error("failed to load membership package", error))?
     .ok_or_else(|| CommerceServiceError::conflict("membership package is unavailable"))?;
 
-    map_membership_package_row(&row)
+    let package = map_membership_package_row(&row)?;
+    validate_membership_package_scope(&package, &organization_id)?;
+    Ok(package)
 }
 
 async fn load_current_team_subscription_seats(
@@ -1085,7 +1146,9 @@ async fn load_membership_quota_recharge_package(
     .map_err(|error| store_error("failed to load membership recharge package", error))?
     .ok_or_else(|| CommerceServiceError::conflict("membership recharge package is unavailable"))?;
 
-    map_membership_package_row(&row)
+    let package = map_membership_package_row(&row)?;
+    validate_membership_package_scope(&package, &organization_id)?;
+    Ok(package)
 }
 
 /// The package is the sole authority for recharge price and granted quota.
@@ -1157,6 +1220,10 @@ fn map_membership_package_row(
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "package".to_owned()),
+        audience: optional_string_cell(row, "package_audience")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "personal".to_owned()),
         quota_grant_quantity,
         seat_min: row.try_get::<Option<i64>, _>("seat_min").ok().flatten(),
         seat_max: row.try_get::<Option<i64>, _>("seat_max").ok().flatten(),
@@ -1785,6 +1852,7 @@ mod tests {
             sku_id: "sku-team-1".to_owned(),
             product_name: "Team Seats".to_owned(),
             price_unit: "seat".to_owned(),
+            audience: "team".to_owned(),
             quota_grant_quantity: None,
             seat_min: None,
             seat_max: None,
@@ -1844,6 +1912,7 @@ mod tests {
             sku_id: "sku-team-1".to_owned(),
             product_name: "Team Seats".to_owned(),
             price_unit: "seat".to_owned(),
+            audience: "team".to_owned(),
             quota_grant_quantity: None,
             seat_min: None,
             seat_max: None,
@@ -1901,6 +1970,7 @@ mod tests {
             sku_id: "sku-team-1".to_owned(),
             product_name: "Team Seats".to_owned(),
             price_unit: "seat".to_owned(),
+            audience: "team".to_owned(),
             quota_grant_quantity: None,
             seat_min: Some(3),
             seat_max: Some(200),
@@ -1962,11 +2032,41 @@ mod tests {
             sku_id: "sku-basic-monthly".to_owned(),
             product_name: "Basic Monthly".to_owned(),
             price_unit: "package".to_owned(),
+            audience: "personal".to_owned(),
             quota_grant_quantity: Some(500),
             seat_min: None,
             seat_max: None,
             seat_credit_monthly_amount: None,
             seat_credit_policy_version: None,
+        }
+    }
+
+    #[test]
+    fn membership_package_beneficiary_must_match_payment_scope() {
+        let mut team = recharge_package();
+        team.audience = "team".to_owned();
+        assert!(validate_membership_package_scope(&team, "900001").is_ok());
+        assert!(validate_membership_package_scope(&team, "0").is_err());
+        assert!(validate_membership_package_scope(&team, "").is_err());
+
+        let mut personal = recharge_package();
+        personal.audience = "personal".to_owned();
+        assert!(validate_membership_package_scope(&personal, "0").is_ok());
+        assert!(validate_membership_package_scope(&personal, "").is_ok());
+        assert!(validate_membership_package_scope(&personal, "900001").is_err());
+    }
+
+    #[test]
+    fn membership_package_queries_keep_same_owner_group_and_block_inactive_org_fallback() {
+        for sql in [
+            LOAD_MEMBERSHIP_PACKAGE_BY_EXTERNAL_ID,
+            LOAD_MEMBERSHIP_QUOTA_RECHARGE_PACKAGE_BY_EXTERNAL_ID,
+        ] {
+            assert!(sql.contains("g.tenant_id = p.tenant_id"));
+            assert!(sql.contains("g.organization_id = p.organization_id"));
+            assert!(sql.contains("NOT EXISTS ("));
+            assert!(sql.contains("po.organization_id = CAST($2 AS TEXT)"));
+            assert!(sql.contains("p.audience AS package_audience"));
         }
     }
 
