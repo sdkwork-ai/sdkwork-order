@@ -4968,3 +4968,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_after_sales_return_shipment_scope_idempoten
     ON commerce_after_sales_return_shipment(tenant_id, organization_id, after_sales_id, idempotency_key);
 
 COMMIT;
+
+-- Reference/FK and tenant-scope supporting indexes (DATABASE_SPEC.md section 10.1,
+-- DB180; baseline parity with 0046_order_reference_indexes).
+CREATE INDEX IF NOT EXISTS idx_commerce_after_sales_request_item_tenant_scope
+    ON commerce_after_sales_request_item (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_commerce_after_sales_event_after_sales_id
+    ON commerce_after_sales_event (after_sales_id);
+CREATE INDEX IF NOT EXISTS idx_commerce_after_sales_return_shipment_after_sales_id
+    ON commerce_after_sales_return_shipment (after_sales_id);
+CREATE INDEX IF NOT EXISTS idx_commerce_shipment_tracking_event_tenant_scope
+    ON commerce_shipment_tracking_event (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_commerce_cart_item_tenant_scope
+    ON commerce_cart_item (tenant_id, id);
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_quote_tenant_scope
+    ON commerce_membership_seat_refund_quote (tenant_id);
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_obligation_request_id
+    ON commerce_membership_seat_refund_obligation (request_id);
+CREATE INDEX IF NOT EXISTS idx_commerce_membership_seat_refund_quote_line_request_id
+    ON commerce_membership_seat_refund_quote_line (request_id);
