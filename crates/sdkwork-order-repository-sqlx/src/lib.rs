@@ -6,6 +6,8 @@ mod membership_seat_shrink;
 mod membership_seat_quote;
 mod money_amount;
 mod order_facets;
+mod organization_scope;
+pub(crate) use organization_scope::concrete_organization_scope;
 pub mod order_lifecycle;
 pub mod order_limits;
 pub mod order_payment_settlement;

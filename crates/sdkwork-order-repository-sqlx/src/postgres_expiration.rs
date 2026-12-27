@@ -9,6 +9,7 @@
 use sdkwork_contract_service::CommerceServiceError;
 use sqlx::{PgPool, Row};
 
+use crate::concrete_organization_scope;
 use crate::order_lifecycle::{insert_order_event_postgres, OrderLifecycleAuditInput};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +89,7 @@ pub async fn expire_due_order(
     record: &ExpiringOrderRecord,
     now: &str,
 ) -> Result<bool, CommerceServiceError> {
+    let organization_id = concrete_organization_scope(record.organization_id.as_deref());
     let mut tx = pool.begin().await.map_err(|error| {
         crate::sql_store_error::map_sql_store_error("failed to begin order expiration", error)
     })?;
@@ -96,8 +98,8 @@ pub async fn expire_due_order(
         SELECT status
         FROM commerce_order
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-          AND id = CAST($4 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND id = CAST($3 AS TEXT)
           -- Must match `list_due_expiring_orders`; a narrower set here would
           -- select an abandoned `pending_inventory` order and then no-op.
           AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay', 'pending_inventory')
@@ -114,8 +116,7 @@ pub async fn expire_due_order(
         "#,
     )
     .bind(&record.tenant_id)
-    .bind(record.organization_id.as_deref())
-    .bind(record.organization_id.as_deref())
+    .bind(organization_id)
     .bind(&record.order_id)
     .fetch_optional(&mut *tx)
     .await
@@ -131,15 +132,14 @@ pub async fn expire_due_order(
         UPDATE commerce_order
         SET status = 'expired', payment_status = 'expired', updated_at = CAST($1 AS TIMESTAMPTZ)
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
-          AND id = CAST($5 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND id = CAST($4 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay', 'pending_inventory')
         "#,
     )
     .bind(now)
     .bind(&record.tenant_id)
-    .bind(record.organization_id.as_deref())
-    .bind(record.organization_id.as_deref())
+    .bind(organization_id)
     .bind(&record.order_id)
     .execute(&mut *tx)
     .await
@@ -152,7 +152,7 @@ pub async fn expire_due_order(
     }
     let audit = OrderLifecycleAuditInput {
         tenant_id: record.tenant_id.clone(),
-        organization_id: record.organization_id.clone(),
+        organization_id: Some(organization_id.to_owned()),
         order_id: record.order_id.clone(),
         event_type: "expired",
         from_status,

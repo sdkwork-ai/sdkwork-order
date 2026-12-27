@@ -4,6 +4,7 @@ use sdkwork_order_service::{
 };
 use sqlx::Row;
 
+use crate::concrete_organization_scope;
 use crate::postgres_order::PostgresCommerceOrderStore;
 
 impl PostgresCommerceOrderStore {
@@ -11,21 +12,21 @@ impl PostgresCommerceOrderStore {
         &self,
         query: CarrierListQuery,
     ) -> Result<CarrierPage, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let rows = sqlx::query(
             r#"
             SELECT id, carrier_code, carrier_name, tracking_url_template, status, sort_order,
                    COUNT(*) OVER() AS total_count
             FROM commerce_carrier
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-              AND ($4 IS NULL OR status = CAST($4 AS TEXT))
+              AND organization_id = CAST($2 AS TEXT)
+              AND ($3 IS NULL OR status = CAST($3 AS TEXT))
             ORDER BY sort_order ASC, carrier_code ASC, id ASC
-            LIMIT $5 OFFSET $6
+            LIMIT $4 OFFSET $5
            "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(organization_id)
         .bind(query.status.as_deref())
         .bind(query.limit())
         .bind(query.offset())
@@ -61,10 +62,7 @@ impl PostgresCommerceOrderStore {
             command.organization_id.as_deref(),
             &command.carrier_code,
         );
-        let organization_id = command
-            .organization_id
-            .clone()
-            .unwrap_or_else(|| "0".to_owned());
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
         let now = current_timestamp_string();
 
         sqlx::query(
@@ -79,7 +77,7 @@ impl PostgresCommerceOrderStore {
         )
         .bind(&carrier_id)
         .bind(&command.tenant_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .bind(&command.carrier_code)
         .bind(&command.carrier_name)
         .bind(command.tracking_url_template.as_deref())
@@ -103,7 +101,7 @@ impl PostgresCommerceOrderStore {
         &self,
         command: UpdateCarrierCommand,
     ) -> Result<CarrierView, CommerceServiceError> {
-        let organization_id = command.organization_id.clone().unwrap_or_default();
+        let organization_id = concrete_organization_scope(command.organization_id.as_deref());
         let now = current_timestamp_string();
 
         let outcome = sqlx::query(
@@ -116,7 +114,7 @@ impl PostgresCommerceOrderStore {
                 updated_at = $5
             WHERE tenant_id = CAST($6 AS TEXT)
               AND id = CAST($7 AS TEXT)
-              AND ($8 = '' OR organization_id = CAST($8 AS TEXT))
+              AND organization_id = CAST($8 AS TEXT)
             "#,
         )
         .bind(command.carrier_name.as_deref())
@@ -126,7 +124,7 @@ impl PostgresCommerceOrderStore {
         .bind(&now)
         .bind(&command.tenant_id)
         .bind(&command.carrier_id)
-        .bind(&organization_id)
+        .bind(organization_id)
         .execute(self.pool())
         .await
         .map_err(|error| store_error("failed to update carrier", error))?;
@@ -150,19 +148,19 @@ impl PostgresCommerceOrderStore {
         organization_id: Option<&str>,
         carrier_id: &str,
     ) -> Result<Option<CarrierView>, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(organization_id);
         let row = sqlx::query(
             r#"
             SELECT id, carrier_code, carrier_name, tracking_url_template, status, sort_order
             FROM commerce_carrier
             WHERE tenant_id = CAST($1 AS TEXT)
               AND id = CAST($2 AS TEXT)
-              AND ((organization_id = CAST($3 AS TEXT)) OR (organization_id = '0' AND $4 IS NULL))
+              AND organization_id = CAST($3 AS TEXT)
             LIMIT 1
            "#,
         )
         .bind(tenant_id)
         .bind(carrier_id)
-        .bind(organization_id)
         .bind(organization_id)
         .fetch_optional(self.pool())
         .await
@@ -188,7 +186,7 @@ fn carrier_storage_id(
     organization_id: Option<&str>,
     carrier_code: &str,
 ) -> String {
-    let organization_id = organization_id.unwrap_or("0");
+    let organization_id = concrete_organization_scope(organization_id);
     [tenant_id, organization_id, carrier_code]
         .iter()
         .map(|part| {

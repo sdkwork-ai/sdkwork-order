@@ -5,6 +5,7 @@ use sdkwork_order_service::{
 };
 use sqlx::Row;
 
+use crate::concrete_organization_scope;
 use crate::postgres_order::PostgresCommerceOrderStore;
 
 impl PostgresCommerceOrderStore {
@@ -16,6 +17,7 @@ impl PostgresCommerceOrderStore {
         &self,
         query: FulfillmentManagementListQuery,
     ) -> Result<FulfillmentListPage, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let rows = sqlx::query(
             r#"
             SELECT
@@ -27,16 +29,15 @@ impl PostgresCommerceOrderStore {
                 COUNT(*) OVER() AS total_count
             FROM commerce_fulfillment_order f
             WHERE f.tenant_id = CAST($1 AS TEXT)
-              AND ((f.organization_id = CAST($2 AS TEXT)) OR (f.organization_id = '0' AND $3 IS NULL))
-              AND ($4 IS NULL OR f.order_id = CAST($5 AS TEXT))
-              AND ($6 IS NULL OR LOWER(f.status) = LOWER(CAST($7 AS TEXT)))
+              AND f.organization_id = CAST($2 AS TEXT)
+              AND ($3 IS NULL OR f.order_id = CAST($4 AS TEXT))
+              AND ($5 IS NULL OR LOWER(f.status) = LOWER(CAST($6 AS TEXT)))
             ORDER BY f.created_at DESC, f.id DESC
-            LIMIT $8 OFFSET $9
+            LIMIT $7 OFFSET $8
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(organization_id)
         .bind(query.order_id.as_deref())
         .bind(query.order_id.as_deref())
         .bind(query.status.as_deref())
@@ -80,6 +81,7 @@ impl PostgresCommerceOrderStore {
         &self,
         query: FulfillmentListQuery,
     ) -> Result<FulfillmentListPage, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let rows = sqlx::query(
             r#"
             SELECT
@@ -92,19 +94,19 @@ impl PostgresCommerceOrderStore {
             FROM commerce_fulfillment_order f
             INNER JOIN commerce_order o
                 ON o.tenant_id = f.tenant_id
+               AND o.organization_id = f.organization_id
                AND o.id = f.order_id
             WHERE f.tenant_id = CAST($1 AS TEXT)
-              AND ((f.organization_id = CAST($2 AS TEXT)) OR (f.organization_id = '0' AND $3 IS NULL))
-              AND o.owner_user_id = CAST($4 AS TEXT)
-              AND ($5 IS NULL OR f.order_id = CAST($6 AS TEXT))
-              AND ($7 IS NULL OR LOWER(f.status) = LOWER(CAST($8 AS TEXT)))
+              AND f.organization_id = CAST($2 AS TEXT)
+              AND o.owner_user_id = CAST($3 AS TEXT)
+              AND ($4 IS NULL OR f.order_id = CAST($5 AS TEXT))
+              AND ($6 IS NULL OR LOWER(f.status) = LOWER(CAST($7 AS TEXT)))
             ORDER BY f.created_at DESC, f.id DESC
-            LIMIT $9 OFFSET $10
+            LIMIT $8 OFFSET $9
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&query.owner_user_id)
         .bind(query.order_id.as_deref())
         .bind(query.order_id.as_deref())
@@ -144,23 +146,24 @@ impl PostgresCommerceOrderStore {
         &self,
         query: FulfillmentDetailQuery,
     ) -> Result<Option<FulfillmentView>, CommerceServiceError> {
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let row = sqlx::query(
             r#"
             SELECT f.id, f.fulfillment_no, f.order_id, f.fulfillment_type, f.status
             FROM commerce_fulfillment_order f
             INNER JOIN commerce_order o
                 ON o.tenant_id = f.tenant_id
+               AND o.organization_id = f.organization_id
                AND o.id = f.order_id
             WHERE f.tenant_id = CAST($1 AS TEXT)
-              AND ((f.organization_id = CAST($2 AS TEXT)) OR (f.organization_id = '0' AND $3 IS NULL))
-              AND o.owner_user_id = CAST($4 AS TEXT)
-              AND f.id = CAST($5 AS TEXT)
+              AND f.organization_id = CAST($2 AS TEXT)
+              AND o.owner_user_id = CAST($3 AS TEXT)
+              AND f.id = CAST($4 AS TEXT)
             LIMIT 1
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(query.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&query.owner_user_id)
         .bind(&query.fulfillment_id)
         .fetch_optional(self.pool())

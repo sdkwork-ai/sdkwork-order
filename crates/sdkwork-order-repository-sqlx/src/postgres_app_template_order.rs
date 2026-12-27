@@ -25,6 +25,7 @@ use crate::app_template_order_identity::{
     app_template_order_request_fingerprint, app_template_purchase_intent_key,
     ensure_app_template_request_fingerprint_matches,
 };
+use crate::concrete_organization_scope;
 
 /// Platform scope sentinel used by `commerce_order.organization_id`.
 const PLATFORM_ORGANIZATION_SCOPE_SENTINEL: &str = "0";
@@ -65,7 +66,7 @@ SELECT
 FROM deploy_app_template t
 WHERE t.tenant_id = $1
   AND t.uuid = $2
-  AND t.organization_id = COALESCE($3, 0)
+  AND t.organization_id = $3
   AND t.deleted_at IS NULL
 ORDER BY t.id ASC
 LIMIT 1
@@ -96,7 +97,7 @@ SELECT
 FROM deploy_application_scaffold t
 WHERE t.tenant_id = $1
   AND t.uuid = $2
-  AND t.organization_id = COALESCE($3, 0)
+  AND t.organization_id = $3
   AND t.deleted_at IS NULL
 ORDER BY t.id ASC
 LIMIT 1
@@ -131,15 +132,14 @@ SELECT
 FROM commerce_order o
 LEFT JOIN commerce_order_item oi
     ON oi.tenant_id = o.tenant_id
+   AND oi.organization_id = o.organization_id
    AND oi.order_id = o.id
 LEFT JOIN commerce_order_amount_breakdown ab
     ON ab.tenant_id = o.tenant_id
+   AND ab.organization_id = o.organization_id
    AND ab.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND (
-        (o.organization_id = CAST($2 AS TEXT))
-        OR (o.organization_id = '0' AND $2 IS NULL)
-      )
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND o.subject = $4
   AND (
@@ -179,15 +179,14 @@ SELECT
 FROM commerce_order o
 LEFT JOIN commerce_order_item oi
     ON oi.tenant_id = o.tenant_id
+   AND oi.organization_id = o.organization_id
    AND oi.order_id = o.id
 LEFT JOIN commerce_order_amount_breakdown ab
     ON ab.tenant_id = o.tenant_id
+   AND ab.organization_id = o.organization_id
    AND ab.order_id = o.id
 WHERE o.tenant_id = CAST($1 AS TEXT)
-  AND (
-        (o.organization_id = CAST($2 AS TEXT))
-        OR (o.organization_id = '0' AND $2 IS NULL)
-      )
+  AND o.organization_id = CAST($2 AS TEXT)
   AND o.owner_user_id = CAST($3 AS TEXT)
   AND o.subject = $4
   AND COALESCE(
@@ -384,7 +383,7 @@ impl PostgresCommerceAppTemplateOrderStore {
         &self,
         query: &AppTemplateOrderListQuery,
     ) -> Result<AppTemplateOrderPage, CommerceServiceError> {
-        let organization_id = query.organization_id.as_deref();
+        let organization_id = concrete_organization_scope(query.organization_id.as_deref());
         let rows = sqlx::query(
             r#"
             SELECT
@@ -410,15 +409,14 @@ impl PostgresCommerceAppTemplateOrderStore {
             FROM commerce_order o
             LEFT JOIN commerce_order_item oi
                 ON oi.tenant_id = o.tenant_id
+               AND oi.organization_id = o.organization_id
                AND oi.order_id = o.id
             LEFT JOIN commerce_order_amount_breakdown ab
                 ON ab.tenant_id = o.tenant_id
+               AND ab.organization_id = o.organization_id
                AND ab.order_id = o.id
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND (
-                    (o.organization_id = CAST($2 AS TEXT))
-                    OR (o.organization_id = '0' AND $2 IS NULL)
-                  )
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.owner_user_id = CAST($3 AS TEXT)
               AND o.subject = $4
             ORDER BY o.created_at DESC, o.id DESC
@@ -458,11 +456,10 @@ async fn load_published_template(
     command: &CreateAppTemplateOrderCommand,
 ) -> Result<AppTemplateCatalog, CommerceServiceError> {
     let tenant_id = parse_catalog_id("tenant_id", &command.tenant_id)?;
-    let organization_id = command
-        .organization_id
-        .as_deref()
-        .map(|value| parse_catalog_id("organization_id", value))
-        .transpose()?;
+    let organization_id = parse_catalog_id(
+        "organization_id",
+        concrete_organization_scope(command.organization_id.as_deref()),
+    )?;
 
     let scaffold_present: Option<String> =
         sqlx::query_scalar("SELECT to_regclass('deploy_application_scaffold')::text")
@@ -522,9 +519,10 @@ async fn load_order_in_tx(
     cashier_base_url: Option<&str>,
 ) -> Result<Option<StoredAppTemplateOrder>, CommerceServiceError> {
     let method_key = normalize_method_key(&command.method);
+    let organization_id = concrete_organization_scope(command.organization_id.as_deref());
     let row = sqlx::query(LOAD_ORDER)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.owner_user_id)
         .bind(APP_TEMPLATE_ORDER_SUBJECT)
         .bind(idempotency_key)
@@ -550,9 +548,10 @@ async fn load_settled_order_in_tx(
     cashier_base_url: Option<&str>,
 ) -> Result<Option<StoredAppTemplateOrder>, CommerceServiceError> {
     let method_key = normalize_method_key(&command.method);
+    let organization_id = concrete_organization_scope(command.organization_id.as_deref());
     let row = sqlx::query(LOAD_SETTLED_ORDER)
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(organization_id)
         .bind(&command.owner_user_id)
         .bind(APP_TEMPLATE_ORDER_SUBJECT)
         .bind(template_uuid)
