@@ -198,6 +198,16 @@ pub fn membership_purchase_refund_port_from_database_pool(
     })
 }
 
+/// Builds the purchase fulfillment port on a PostgreSQL pool owned by an
+/// embedding host.
+pub fn membership_purchase_fulfillment_port_from_postgres_pool(
+    pool: sqlx::PgPool,
+) -> Arc<dyn MembershipPurchaseFulfillmentPort> {
+    Arc::new(StoreMembershipFulfillmentAdapter {
+        store: PostgresCommerceMembershipStore::new(pool),
+    })
+}
+
 pub fn membership_purchase_refund_port_from_postgres_pool(
     pool: sqlx::PgPool,
 ) -> Arc<dyn MembershipPurchaseRefundPort> {

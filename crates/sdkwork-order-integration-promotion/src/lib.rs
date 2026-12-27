@@ -33,9 +33,14 @@ impl PromotionCouponRedemptionAdapter {
             DatabasePool::Postgres(pool, _) => pool,
             _ => panic!("authoritative persistence requires a PostgreSQL pool (DATABASE_SPEC: authoritative-server)"),
         };
+        Self::from_postgres_pool(pool.clone())
+    }
+
+    /// Builds the adapter on a PostgreSQL pool owned by an embedding host.
+    pub fn from_postgres_pool(pool: sqlx::PgPool) -> Self {
         Self {
             store: PromotionStore {
-                postgres: PostgresCommercePromotionStore::new(pool.clone()),
+                postgres: PostgresCommercePromotionStore::new(pool),
             },
         }
     }

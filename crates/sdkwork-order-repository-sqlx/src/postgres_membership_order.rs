@@ -701,6 +701,116 @@ impl PostgresCommerceMembershipOrderStore {
             cashier_base_url.as_deref(),
         )
     }
+
+    /// Loads one membership order's immutable purchase metadata by order number
+    /// for the order's owning user. Used by relay surfaces that poll an order
+    /// after creation and must keep returning its package and action facts.
+    pub async fn load_membership_order_by_order_no(
+        &self,
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        owner_user_id: &str,
+        order_no: &str,
+    ) -> Result<Option<CreateMembershipOrderOutcome>, CommerceServiceError> {
+        let cashier_base_url = crate::payment_domain_bridge::resolve_h5_cashier_base_url(
+            &self.pool,
+            tenant_id,
+            organization_id,
+        )
+        .await?;
+        let organization_id = normalize_organization_scope(organization_id);
+        let row = sqlx::query(
+            r#"
+            SELECT
+                o.id AS order_id,
+                o.order_no,
+                COALESCE(NULLIF(o.request_no, ''), o.order_no) AS out_trade_no,
+                COALESCE(NULLIF(o.membership_action, ''), 'purchase') AS membership_action,
+                TO_CHAR(o.expired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
+                CAST(COALESCE(ab.payable_amount, oi.total_amount, 0) AS TEXT) AS amount,
+                COALESCE(NULLIF(ab.currency_code, ''), 'CNY') AS currency_code,
+                COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'packageId', ''),
+                    ''
+                ) AS package_id,
+                COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'productName', ''),
+                    NULLIF(to_jsonb(oi) ->> 'title', ''),
+                    NULLIF(to_jsonb(oi) ->> 'item_title', ''),
+                    'Membership package'
+                ) AS package_name,
+                CAST(COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'durationDays', ''),
+                    '0'
+                ) AS BIGINT) AS duration_days,
+                CAST(COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'quantity', ''),
+                    '1'
+                ) AS BIGINT) AS quantity,
+                COALESCE(
+                    NULLIF(COALESCE(to_jsonb(oi) ->> 'sku_snapshot_json', '{}')::jsonb ->> 'paymentMethod', ''),
+                    'wechat_pay'
+                ) AS payment_method,
+                o.status AS order_status
+            FROM commerce_order o
+            LEFT JOIN commerce_order_item oi
+                ON oi.tenant_id = o.tenant_id
+               AND oi.order_id = o.id
+            LEFT JOIN commerce_order_amount_breakdown ab
+                ON ab.tenant_id = o.tenant_id
+               AND ab.order_id = o.id
+               AND ab.allocation_type = 'order_total'
+            WHERE o.tenant_id = CAST($1 AS TEXT)
+              AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $2 IS NULL))
+              AND o.owner_user_id = CAST($3 AS TEXT)
+              AND o.subject = 'membership'
+              AND o.order_no = CAST($4 AS TEXT)
+            ORDER BY oi.created_at ASC NULLS LAST, oi.id ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(&organization_id)
+        .bind(owner_user_id)
+        .bind(order_no.trim())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to load membership order", error))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let action = string_cell(&row, "membership_action");
+        let duration_days = if action == "recharge" {
+            0
+        } else {
+            required_positive_integer_cell(&row, "duration_days")?
+        };
+        let amount = persisted_money_cell(&row, "amount", "membership order amount")?;
+        let order_no = string_cell(&row, "order_no");
+        let out_trade_no = string_cell(&row, "out_trade_no");
+        let outcome = CreateMembershipOrderOutcome::new(
+            &string_cell(&row, "order_id"),
+            &action,
+            &order_no,
+            &out_trade_no,
+            amount,
+            &string_cell(&row, "currency_code"),
+            &string_cell(&row, "package_id"),
+            &string_cell(&row, "package_name"),
+            duration_days,
+            &string_cell(&row, "expires_at"),
+            &string_cell(&row, "payment_method"),
+            membership_order_status_label(&string_cell(&row, "order_status")),
+            false,
+            &membership_cashier_url(
+                &string_cell(&row, "order_id"),
+                &out_trade_no,
+                cashier_base_url.as_deref(),
+            ),
+            row.try_get::<i64, _>("quantity").unwrap_or(1).max(1),
+        )?;
+        Ok(Some(outcome))
+    }
 }
 
 struct StoredMembershipOrderOutcome {

@@ -2648,6 +2648,7 @@ dependencies = [
  "sdkwork-contract-service",
  "sdkwork-database-sqlx",
  "sdkwork-order-service",
+ "sqlx",
 ]
 
 [[package]]
