@@ -84,7 +84,11 @@ impl PhysicalCheckoutAdapter {
                 ));
             }
             let sku = self
-                .retrieve_sku(&request.tenant_id, &requested.sku_id)
+                .retrieve_sku(
+                    &request.tenant_id,
+                    &request.organization_id,
+                    &requested.sku_id,
+                )
                 .await?
                 .ok_or_else(|| CommerceServiceError::not_found("checkout SKU was not found"))?;
             validate_sku(&sku, &request.currency_code, currency_unit.rounding())?;
@@ -96,6 +100,11 @@ impl PhysicalCheckoutAdapter {
                 ));
             }
             let seller = sku.organization_id.to_string();
+            if seller != request.organization_id {
+                return Err(CommerceServiceError::not_found(
+                    "physical SKU belongs to another organization scope",
+                ));
+            }
             if merchant_organization_id
                 .as_deref()
                 .is_some_and(|existing| existing != seller.as_str())
@@ -110,7 +119,11 @@ impl PhysicalCheckoutAdapter {
             // (API_SPEC §13.6: int64 crosses every boundary as a string).
             let spu_id = sku.spu_id.to_string();
             let spu = self
-                .retrieve_spu(&request.tenant_id, &spu_id)
+                .retrieve_spu(
+                    &request.tenant_id,
+                    &request.organization_id,
+                    &spu_id,
+                )
                 .await?
                 .ok_or_else(|| CommerceServiceError::not_found("checkout product was not found"))?;
             if !spu.status.eq_ignore_ascii_case("active") {
@@ -209,10 +222,12 @@ impl PhysicalCheckoutAdapter {
     async fn retrieve_sku(
         &self,
         tenant_id: &str,
+        organization_id: &str,
         sku_id: &str,
     ) -> Result<Option<SkuRecord>, CommerceServiceError> {
         let query = ProductSkuRetrieveQuery {
             tenant_id: tenant_id.to_owned(),
+            organization_id: organization_id.to_owned(),
             sku_id: sku_id.to_owned(),
             // The resolver reads structural fields only; `None` keeps the base
             // locale row, which is what the checkout snapshot stores.
@@ -226,10 +241,12 @@ impl PhysicalCheckoutAdapter {
     async fn retrieve_spu(
         &self,
         tenant_id: &str,
+        organization_id: &str,
         spu_id: &str,
     ) -> Result<Option<sdkwork_merchandise_service::SpuRecord>, CommerceServiceError> {
         let query = ProductSpuRetrieveQuery {
             tenant_id: tenant_id.to_owned(),
+            organization_id: organization_id.to_owned(),
             spu_id: spu_id.to_owned(),
             // See `retrieve_sku`: the resolver needs the structural record, not a
             // translated rendering.

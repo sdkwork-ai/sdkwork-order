@@ -61,6 +61,9 @@ pub struct ResolvePhysicalCheckoutLine {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvePhysicalCheckoutRequest {
     pub tenant_id: String,
+    /// Verified organization scope of the buyer/request; the catalog lookup must
+    /// resolve SKU/SPU rows under this exact owner scope (PAYMENT_SCOPE_SPEC §5).
+    pub organization_id: String,
     pub owner_user_id: String,
     pub currency_code: String,
     pub lines: Vec<ResolvePhysicalCheckoutLine>,
