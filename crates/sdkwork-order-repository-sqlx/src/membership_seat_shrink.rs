@@ -1508,7 +1508,7 @@ async fn record_membership_shrink_receipt(
              AND l.request_id = r.id
              AND l.id = $5
             WHERE r.id = $3
-            ON CONFLICT (tenant_id, quote_line_id) WHERE quote_line_id IS NOT NULL DO NOTHING
+            ON CONFLICT (tenant_id, organization_id, quote_line_id) WHERE quote_line_id IS NOT NULL DO NOTHING
             "#,
         )
         .bind(&id)

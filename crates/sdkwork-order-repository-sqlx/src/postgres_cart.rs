@@ -592,7 +592,7 @@ async fn upsert_cart_line(
              product_title, sku_name, unit_price_minor, price_scale, currency_code)
         VALUES
             ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $9, $10, $11, $12)
-        ON CONFLICT (cart_id, sku_id) DO UPDATE
+        ON CONFLICT (tenant_id, organization_id, cart_id, sku_id) DO UPDATE
         SET quantity = commerce_cart_item.quantity + EXCLUDED.quantity,
             spu_id = COALESCE(EXCLUDED.spu_id, commerce_cart_item.spu_id),
             product_title = EXCLUDED.product_title,
