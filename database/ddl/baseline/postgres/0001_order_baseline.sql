@@ -981,6 +981,55 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_item (
 
 
 --
+-- Name: commerce_order_late_payment; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
+--
+
+CREATE TABLE sdkwork_ai_prod.commerce_order_late_payment (
+    tenant_id text NOT NULL,
+    organization_id text DEFAULT '0'::text NOT NULL,
+    order_id text NOT NULL,
+    owner_user_id text NOT NULL,
+    payment_attempt_id text,
+    out_trade_no text,
+    payment_status text NOT NULL,
+    order_status text NOT NULL,
+    collected_amount numeric(20,0),
+    currency_code text,
+    settlement_amount_source text DEFAULT 'unresolved'::text NOT NULL,
+    disposition text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    leased_until timestamp with time zone,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_action text,
+    resolution_evidence jsonb DEFAULT '{}'::jsonb NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT commerce_order_late_payment_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT commerce_order_late_payment_check CHECK (((settlement_amount_source = 'unresolved'::text) = (collected_amount IS NULL))),
+    CONSTRAINT commerce_order_late_payment_check1 CHECK (((collected_amount IS NULL) = (currency_code IS NULL))),
+    CONSTRAINT commerce_order_late_payment_collected_amount_check CHECK ((collected_amount >= (0)::numeric)),
+    CONSTRAINT commerce_order_late_payment_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'refund_required'::text, 'fulfillment_required'::text, 'resolved'::text, 'abandoned'::text]))),
+    CONSTRAINT commerce_order_late_payment_resolution_evidence_check CHECK ((jsonb_typeof(resolution_evidence) = 'object'::text)),
+    CONSTRAINT commerce_order_late_payment_settlement_amount_source_check CHECK ((settlement_amount_source = ANY (ARRAY['order_total'::text, 'payment_attempt'::text, 'unresolved'::text])))
+);
+
+
+--
+-- Name: TABLE commerce_order_late_payment; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
+--
+
+COMMENT ON TABLE sdkwork_ai_prod.commerce_order_late_payment IS 'Durable disposition queue for payments confirmed after the order reached a negative terminal state.';
+
+
+--
+-- Name: COLUMN commerce_order_late_payment.collected_amount; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
+--
+
+COMMENT ON COLUMN sdkwork_ai_prod.commerce_order_late_payment.collected_amount IS 'Collected amount in integer minor units, copied from the succeeded payment attempt.';
+
+
+--
 -- Name: commerce_order_promotion_settlement_retry; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
@@ -1445,6 +1494,14 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_item
 
 
 --
+-- Name: commerce_order_late_payment commerce_order_late_payment_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
+--
+
+ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_late_payment
+    ADD CONSTRAINT commerce_order_late_payment_pkey PRIMARY KEY (tenant_id, organization_id, order_id);
+
+
+--
 -- Name: commerce_order commerce_order_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
@@ -1899,6 +1956,20 @@ CREATE INDEX idx_order_expiration_due ON sdkwork_ai_prod.commerce_order USING bt
 --
 
 CREATE INDEX idx_order_item_order ON sdkwork_ai_prod.commerce_order_item USING btree (tenant_id, order_id, created_at, id);
+
+
+--
+-- Name: idx_order_late_payment_due; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
+--
+
+CREATE INDEX idx_order_late_payment_due ON sdkwork_ai_prod.commerce_order_late_payment USING btree (next_attempt_at, tenant_id, organization_id, order_id) WHERE (disposition = ANY (ARRAY['pending'::text, 'refund_required'::text, 'fulfillment_required'::text]));
+
+
+--
+-- Name: idx_order_late_payment_owner; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
+--
+
+CREATE INDEX idx_order_late_payment_owner ON sdkwork_ai_prod.commerce_order_late_payment USING btree (tenant_id, organization_id, owner_user_id, created_at DESC, order_id);
 
 
 --
