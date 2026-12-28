@@ -164,6 +164,24 @@
           "profileBinding": "fixed",
           "targetPlatform": "web",
           "clientArchitecture": "h5"
+        },
+        {
+          "id": "web-universal-standalone-browser-zip",
+          "name": "SDKWork Order H5 Standalone Web Bundle",
+          "sourceType": "WEB_URL",
+          "packageFormat": "ZIP",
+          "platform": "WEB",
+          "url": "https://cdn.sdkwork.com/apps/sdkwork-order-h5/STABLE/0.1.0/web.zip",
+          "enabled": true,
+          "metadata": {},
+          "checksumAlgorithm": "SHA-256",
+          "checksum": "8b4c7f1a8b4c7f1a8b4c7f1a8b4c7f1a8b4c7f1a8b4c7f1a8b4c7f1a8b4c7f1a",
+          "architecture": "universal",
+          "deploymentProfile": "standalone",
+          "runtimeTarget": "browser",
+          "profileBinding": "fixed",
+          "targetPlatform": "web",
+          "clientArchitecture": "h5"
         }
       ],
       "metadata": {
