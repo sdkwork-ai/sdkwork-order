@@ -82,13 +82,17 @@ ON CONFLICT (id) DO UPDATE SET
     updated_at = EXCLUDED.updated_at;
 
 INSERT INTO commerce_exchange_currency_rate (
-    id, rule_id, currency_code, rate, created_at, updated_at
+    id, tenant_id, organization_id, rule_id, currency_code, rate, created_at, updated_at
 ) VALUES
-    ('platform-rate-cash-points-CNY', 'platform-exchange-rule-cash-points', 'CNY', '1',
+    ('platform-rate-cash-points-CNY', '100001', '0',
+     'platform-exchange-rule-cash-points', 'CNY', '1',
      CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('platform-rate-cash-points-USD', 'platform-exchange-rule-cash-points', 'USD', '7',
+    ('platform-rate-cash-points-USD', '100001', '0',
+     'platform-exchange-rule-cash-points', 'USD', '7',
      CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-ON CONFLICT (rule_id, currency_code) DO UPDATE SET
+ON CONFLICT (id) DO UPDATE SET
+    tenant_id = EXCLUDED.tenant_id,
+    organization_id = EXCLUDED.organization_id,
     rate = EXCLUDED.rate,
     updated_at = EXCLUDED.updated_at;
 
