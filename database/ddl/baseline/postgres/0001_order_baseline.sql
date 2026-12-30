@@ -25,7 +25,7 @@ SET default_table_access_method = heap;
 -- Name: commerce_account_value_package; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_account_value_package (
+CREATE TABLE commerce_account_value_package (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -55,7 +55,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_account_value_package (
 -- Name: commerce_after_sales_event; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_after_sales_event (
+CREATE TABLE commerce_after_sales_event (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -76,7 +76,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_after_sales_event (
 -- Name: commerce_after_sales_request; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_after_sales_request (
+CREATE TABLE commerce_after_sales_request (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -108,7 +108,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_after_sales_request (
 -- Name: commerce_after_sales_request_item; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_after_sales_request_item (
+CREATE TABLE commerce_after_sales_request_item (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -126,7 +126,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_after_sales_request_item (
 -- Name: commerce_after_sales_return_shipment; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_after_sales_return_shipment (
+CREATE TABLE commerce_after_sales_return_shipment (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -146,7 +146,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_after_sales_return_shipment (
 -- Name: commerce_carrier; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_carrier (
+CREATE TABLE commerce_carrier (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -164,7 +164,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_carrier (
 -- Name: commerce_cart; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_cart (
+CREATE TABLE commerce_cart (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -182,7 +182,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_cart (
 -- Name: commerce_cart_item; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_cart_item (
+CREATE TABLE commerce_cart_item (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -210,7 +210,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_cart_item (
 -- Name: commerce_checkout_line; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_checkout_line (
+CREATE TABLE commerce_checkout_line (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -236,7 +236,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_checkout_line (
 -- Name: commerce_checkout_quote; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_checkout_quote (
+CREATE TABLE commerce_checkout_quote (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -259,7 +259,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_checkout_quote (
 -- Name: commerce_checkout_session; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_checkout_session (
+CREATE TABLE commerce_checkout_session (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -287,7 +287,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_checkout_session (
 -- Name: commerce_demand_claim; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_demand_claim (
+CREATE TABLE commerce_demand_claim (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -337,7 +337,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_demand_claim (
 -- Name: commerce_demand_claim_event; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_demand_claim_event (
+CREATE TABLE commerce_demand_claim_event (
     id text NOT NULL,
     tenant_id text NOT NULL,
     claim_id text NOT NULL,
@@ -360,7 +360,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_demand_claim_event (
 -- Name: commerce_dispatch_earning; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_earning (
+CREATE TABLE commerce_dispatch_earning (
     id text NOT NULL,
     tenant_id text NOT NULL,
     task_id text NOT NULL,
@@ -389,7 +389,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_earning (
 -- Name: commerce_dispatch_event; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_event (
+CREATE TABLE commerce_dispatch_event (
     id text NOT NULL,
     tenant_id text NOT NULL,
     task_id text NOT NULL,
@@ -411,7 +411,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_event (
 -- Name: commerce_dispatch_material; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_material (
+CREATE TABLE commerce_dispatch_material (
     id text NOT NULL,
     tenant_id text NOT NULL,
     task_id text NOT NULL,
@@ -440,7 +440,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_material (
 -- Name: commerce_dispatch_offer; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_offer (
+CREATE TABLE commerce_dispatch_offer (
     id text NOT NULL,
     tenant_id text NOT NULL,
     task_id text NOT NULL,
@@ -466,7 +466,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_offer (
 -- Name: commerce_dispatch_policy; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_policy (
+CREATE TABLE commerce_dispatch_policy (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -501,7 +501,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_policy (
 -- Name: commerce_dispatch_stage_template; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_stage_template (
+CREATE TABLE commerce_dispatch_stage_template (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -520,7 +520,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_stage_template (
 -- Name: commerce_dispatch_stage_template_item; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_stage_template_item (
+CREATE TABLE commerce_dispatch_stage_template_item (
     id text NOT NULL,
     tenant_id text NOT NULL,
     template_id text NOT NULL,
@@ -548,7 +548,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_stage_template_item (
 -- Name: commerce_dispatch_task; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_task (
+CREATE TABLE commerce_dispatch_task (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -623,7 +623,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_task (
 -- Name: commerce_dispatch_task_stage; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_task_stage (
+CREATE TABLE commerce_dispatch_task_stage (
     id text NOT NULL,
     tenant_id text NOT NULL,
     task_id text NOT NULL,
@@ -657,7 +657,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_task_stage (
 -- Name: commerce_dispatch_worker; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_worker (
+CREATE TABLE commerce_dispatch_worker (
     id text NOT NULL,
     tenant_id text NOT NULL,
     user_id text NOT NULL,
@@ -691,7 +691,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_worker (
 -- Name: commerce_dispatch_worker_credential; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_dispatch_worker_credential (
+CREATE TABLE commerce_dispatch_worker_credential (
     id text NOT NULL,
     tenant_id text NOT NULL,
     worker_id text NOT NULL,
@@ -715,7 +715,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_dispatch_worker_credential (
 -- Name: commerce_exchange_currency_rate; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_exchange_currency_rate (
+CREATE TABLE commerce_exchange_currency_rate (
     id text NOT NULL,
     rule_id text NOT NULL,
     currency_code text NOT NULL,
@@ -733,7 +733,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_exchange_currency_rate (
 -- Name: commerce_exchange_rule; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_exchange_rule (
+CREATE TABLE commerce_exchange_rule (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -757,7 +757,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_exchange_rule (
 -- Name: commerce_fulfillment_order; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_fulfillment_order (
+CREATE TABLE commerce_fulfillment_order (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -778,7 +778,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_fulfillment_order (
 -- Name: commerce_idempotency_key; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_idempotency_key (
+CREATE TABLE commerce_idempotency_key (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -798,7 +798,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_idempotency_key (
 -- Name: commerce_order; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order (
+CREATE TABLE commerce_order (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -851,28 +851,28 @@ CREATE TABLE sdkwork_ai_prod.commerce_order (
 -- Name: COLUMN commerce_order.scene_code; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-COMMENT ON COLUMN sdkwork_ai_prod.commerce_order.scene_code IS 'Commerce scenario the order was placed in (checkout entry surface / business scenario).';
+COMMENT ON COLUMN commerce_order.scene_code IS 'Commerce scenario the order was placed in (checkout entry surface / business scenario).';
 
 
 --
 -- Name: COLUMN commerce_order.tags; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-COMMENT ON COLUMN sdkwork_ai_prod.commerce_order.tags IS 'Canonical lowercase order label set for operator cohorts, risk flags, and campaign attribution.';
+COMMENT ON COLUMN commerce_order.tags IS 'Canonical lowercase order label set for operator cohorts, risk flags, and campaign attribution.';
 
 
 --
 -- Name: COLUMN commerce_order.remark; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-COMMENT ON COLUMN sdkwork_ai_prod.commerce_order.remark IS 'Operator note captured alongside the tag/classification decision.';
+COMMENT ON COLUMN commerce_order.remark IS 'Operator note captured alongside the tag/classification decision.';
 
 
 --
 -- Name: commerce_order_amount_breakdown; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_amount_breakdown (
+CREATE TABLE commerce_order_amount_breakdown (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -894,7 +894,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_amount_breakdown (
 -- Name: commerce_order_asset_refund_reversal; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_asset_refund_reversal (
+CREATE TABLE commerce_order_asset_refund_reversal (
     refund_id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -915,7 +915,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_asset_refund_reversal (
 -- Name: commerce_order_cancellation; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_cancellation (
+CREATE TABLE commerce_order_cancellation (
     id text NOT NULL,
     tenant_id text NOT NULL,
     order_id text NOT NULL,
@@ -931,7 +931,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_cancellation (
 -- Name: commerce_order_event; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_event (
+CREATE TABLE commerce_order_event (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -955,7 +955,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_event (
 -- Name: commerce_order_item; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_item (
+CREATE TABLE commerce_order_item (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -984,7 +984,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_item (
 -- Name: commerce_order_late_payment; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_late_payment (
+CREATE TABLE commerce_order_late_payment (
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
     order_id text NOT NULL,
@@ -1019,21 +1019,21 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_late_payment (
 -- Name: TABLE commerce_order_late_payment; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-COMMENT ON TABLE sdkwork_ai_prod.commerce_order_late_payment IS 'Durable disposition queue for payments confirmed after the order reached a negative terminal state.';
+COMMENT ON TABLE commerce_order_late_payment IS 'Durable disposition queue for payments confirmed after the order reached a negative terminal state.';
 
 
 --
 -- Name: COLUMN commerce_order_late_payment.collected_amount; Type: COMMENT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-COMMENT ON COLUMN sdkwork_ai_prod.commerce_order_late_payment.collected_amount IS 'Collected amount in integer minor units, copied from the succeeded payment attempt.';
+COMMENT ON COLUMN commerce_order_late_payment.collected_amount IS 'Collected amount in integer minor units, copied from the succeeded payment attempt.';
 
 
 --
 -- Name: commerce_order_promotion_settlement_retry; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_promotion_settlement_retry (
+CREATE TABLE commerce_order_promotion_settlement_retry (
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text CONSTRAINT commerce_order_promotion_settlement_re_organization_id_not_null NOT NULL,
     order_id text NOT NULL,
@@ -1055,7 +1055,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_promotion_settlement_retry (
 -- Name: commerce_order_refund_request; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_refund_request (
+CREATE TABLE commerce_order_refund_request (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1090,7 +1090,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_refund_request (
 -- Name: commerce_order_withdrawal_request; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_order_withdrawal_request (
+CREATE TABLE commerce_order_withdrawal_request (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1120,7 +1120,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_order_withdrawal_request (
 -- Name: commerce_recharge_package; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_recharge_package (
+CREATE TABLE commerce_recharge_package (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1149,7 +1149,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_recharge_package (
 -- Name: commerce_shipment; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_shipment (
+CREATE TABLE commerce_shipment (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1169,7 +1169,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_shipment (
 -- Name: commerce_shipment_package; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_shipment_package (
+CREATE TABLE commerce_shipment_package (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1186,7 +1186,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_shipment_package (
 -- Name: commerce_shipment_tracking_event; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_shipment_tracking_event (
+CREATE TABLE commerce_shipment_tracking_event (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1204,7 +1204,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_shipment_tracking_event (
 -- Name: commerce_token_bank_plan; Type: TABLE; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE TABLE sdkwork_ai_prod.commerce_token_bank_plan (
+CREATE TABLE commerce_token_bank_plan (
     id text NOT NULL,
     tenant_id text NOT NULL,
     organization_id text DEFAULT '0'::text NOT NULL,
@@ -1233,7 +1233,7 @@ CREATE TABLE sdkwork_ai_prod.commerce_token_bank_plan (
 -- Name: commerce_account_value_package commerce_account_value_package_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_account_value_package
+ALTER TABLE ONLY commerce_account_value_package
     ADD CONSTRAINT commerce_account_value_package_pkey PRIMARY KEY (id);
 
 
@@ -1241,7 +1241,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_account_value_package
 -- Name: commerce_after_sales_event commerce_after_sales_event_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_event
+ALTER TABLE ONLY commerce_after_sales_event
     ADD CONSTRAINT commerce_after_sales_event_pkey PRIMARY KEY (id);
 
 
@@ -1249,7 +1249,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_event
 -- Name: commerce_after_sales_request_item commerce_after_sales_request_item_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_request_item
+ALTER TABLE ONLY commerce_after_sales_request_item
     ADD CONSTRAINT commerce_after_sales_request_item_pkey PRIMARY KEY (id);
 
 
@@ -1257,7 +1257,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_request_item
 -- Name: commerce_after_sales_request commerce_after_sales_request_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_request
+ALTER TABLE ONLY commerce_after_sales_request
     ADD CONSTRAINT commerce_after_sales_request_pkey PRIMARY KEY (id);
 
 
@@ -1265,7 +1265,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_request
 -- Name: commerce_after_sales_return_shipment commerce_after_sales_return_shipment_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_return_shipment
+ALTER TABLE ONLY commerce_after_sales_return_shipment
     ADD CONSTRAINT commerce_after_sales_return_shipment_pkey PRIMARY KEY (id);
 
 
@@ -1273,7 +1273,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_return_shipment
 -- Name: commerce_carrier commerce_carrier_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_carrier
+ALTER TABLE ONLY commerce_carrier
     ADD CONSTRAINT commerce_carrier_pkey PRIMARY KEY (id);
 
 
@@ -1281,7 +1281,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_carrier
 -- Name: commerce_cart_item commerce_cart_item_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_cart_item
+ALTER TABLE ONLY commerce_cart_item
     ADD CONSTRAINT commerce_cart_item_pkey PRIMARY KEY (id);
 
 
@@ -1289,7 +1289,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_cart_item
 -- Name: commerce_cart commerce_cart_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_cart
+ALTER TABLE ONLY commerce_cart
     ADD CONSTRAINT commerce_cart_pkey PRIMARY KEY (id);
 
 
@@ -1297,7 +1297,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_cart
 -- Name: commerce_checkout_line commerce_checkout_line_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_line
+ALTER TABLE ONLY commerce_checkout_line
     ADD CONSTRAINT commerce_checkout_line_pkey PRIMARY KEY (id);
 
 
@@ -1305,7 +1305,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_line
 -- Name: commerce_checkout_quote commerce_checkout_quote_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_quote
+ALTER TABLE ONLY commerce_checkout_quote
     ADD CONSTRAINT commerce_checkout_quote_pkey PRIMARY KEY (id);
 
 
@@ -1313,7 +1313,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_quote
 -- Name: commerce_checkout_session commerce_checkout_session_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_session
+ALTER TABLE ONLY commerce_checkout_session
     ADD CONSTRAINT commerce_checkout_session_pkey PRIMARY KEY (id);
 
 
@@ -1321,7 +1321,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_checkout_session
 -- Name: commerce_demand_claim_event commerce_demand_claim_event_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_demand_claim_event
+ALTER TABLE ONLY commerce_demand_claim_event
     ADD CONSTRAINT commerce_demand_claim_event_pkey PRIMARY KEY (id);
 
 
@@ -1329,7 +1329,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_demand_claim_event
 -- Name: commerce_demand_claim commerce_demand_claim_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_demand_claim
+ALTER TABLE ONLY commerce_demand_claim
     ADD CONSTRAINT commerce_demand_claim_pkey PRIMARY KEY (id);
 
 
@@ -1337,7 +1337,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_demand_claim
 -- Name: commerce_dispatch_earning commerce_dispatch_earning_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_earning
+ALTER TABLE ONLY commerce_dispatch_earning
     ADD CONSTRAINT commerce_dispatch_earning_pkey PRIMARY KEY (id);
 
 
@@ -1345,7 +1345,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_earning
 -- Name: commerce_dispatch_event commerce_dispatch_event_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_event
+ALTER TABLE ONLY commerce_dispatch_event
     ADD CONSTRAINT commerce_dispatch_event_pkey PRIMARY KEY (id);
 
 
@@ -1353,7 +1353,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_event
 -- Name: commerce_dispatch_material commerce_dispatch_material_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_material
+ALTER TABLE ONLY commerce_dispatch_material
     ADD CONSTRAINT commerce_dispatch_material_pkey PRIMARY KEY (id);
 
 
@@ -1361,7 +1361,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_material
 -- Name: commerce_dispatch_offer commerce_dispatch_offer_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_offer
+ALTER TABLE ONLY commerce_dispatch_offer
     ADD CONSTRAINT commerce_dispatch_offer_pkey PRIMARY KEY (id);
 
 
@@ -1369,7 +1369,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_offer
 -- Name: commerce_dispatch_policy commerce_dispatch_policy_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_policy
+ALTER TABLE ONLY commerce_dispatch_policy
     ADD CONSTRAINT commerce_dispatch_policy_pkey PRIMARY KEY (id);
 
 
@@ -1377,7 +1377,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_policy
 -- Name: commerce_dispatch_stage_template_item commerce_dispatch_stage_template_item_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_stage_template_item
+ALTER TABLE ONLY commerce_dispatch_stage_template_item
     ADD CONSTRAINT commerce_dispatch_stage_template_item_pkey PRIMARY KEY (id);
 
 
@@ -1385,7 +1385,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_stage_template_item
 -- Name: commerce_dispatch_stage_template commerce_dispatch_stage_template_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_stage_template
+ALTER TABLE ONLY commerce_dispatch_stage_template
     ADD CONSTRAINT commerce_dispatch_stage_template_pkey PRIMARY KEY (id);
 
 
@@ -1393,7 +1393,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_stage_template
 -- Name: commerce_dispatch_task commerce_dispatch_task_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_task
+ALTER TABLE ONLY commerce_dispatch_task
     ADD CONSTRAINT commerce_dispatch_task_pkey PRIMARY KEY (id);
 
 
@@ -1401,7 +1401,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_task
 -- Name: commerce_dispatch_task_stage commerce_dispatch_task_stage_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_task_stage
+ALTER TABLE ONLY commerce_dispatch_task_stage
     ADD CONSTRAINT commerce_dispatch_task_stage_pkey PRIMARY KEY (id);
 
 
@@ -1409,7 +1409,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_task_stage
 -- Name: commerce_dispatch_worker_credential commerce_dispatch_worker_credential_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_worker_credential
+ALTER TABLE ONLY commerce_dispatch_worker_credential
     ADD CONSTRAINT commerce_dispatch_worker_credential_pkey PRIMARY KEY (id);
 
 
@@ -1417,7 +1417,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_worker_credential
 -- Name: commerce_dispatch_worker commerce_dispatch_worker_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_worker
+ALTER TABLE ONLY commerce_dispatch_worker
     ADD CONSTRAINT commerce_dispatch_worker_pkey PRIMARY KEY (id);
 
 
@@ -1425,7 +1425,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_dispatch_worker
 -- Name: commerce_exchange_currency_rate commerce_exchange_currency_rate_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_exchange_currency_rate
+ALTER TABLE ONLY commerce_exchange_currency_rate
     ADD CONSTRAINT commerce_exchange_currency_rate_pkey PRIMARY KEY (id);
 
 
@@ -1433,7 +1433,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_exchange_currency_rate
 -- Name: commerce_exchange_rule commerce_exchange_rule_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_exchange_rule
+ALTER TABLE ONLY commerce_exchange_rule
     ADD CONSTRAINT commerce_exchange_rule_pkey PRIMARY KEY (id);
 
 
@@ -1441,7 +1441,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_exchange_rule
 -- Name: commerce_fulfillment_order commerce_fulfillment_order_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_fulfillment_order
+ALTER TABLE ONLY commerce_fulfillment_order
     ADD CONSTRAINT commerce_fulfillment_order_pkey PRIMARY KEY (id);
 
 
@@ -1449,7 +1449,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_fulfillment_order
 -- Name: commerce_idempotency_key commerce_idempotency_key_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_idempotency_key
+ALTER TABLE ONLY commerce_idempotency_key
     ADD CONSTRAINT commerce_idempotency_key_pkey PRIMARY KEY (id);
 
 
@@ -1457,7 +1457,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_idempotency_key
 -- Name: commerce_order_amount_breakdown commerce_order_amount_breakdown_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_amount_breakdown
+ALTER TABLE ONLY commerce_order_amount_breakdown
     ADD CONSTRAINT commerce_order_amount_breakdown_pkey PRIMARY KEY (id);
 
 
@@ -1465,7 +1465,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_amount_breakdown
 -- Name: commerce_order_asset_refund_reversal commerce_order_asset_refund_reversal_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_asset_refund_reversal
+ALTER TABLE ONLY commerce_order_asset_refund_reversal
     ADD CONSTRAINT commerce_order_asset_refund_reversal_pkey PRIMARY KEY (refund_id);
 
 
@@ -1473,7 +1473,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_asset_refund_reversal
 -- Name: commerce_order_cancellation commerce_order_cancellation_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_cancellation
+ALTER TABLE ONLY commerce_order_cancellation
     ADD CONSTRAINT commerce_order_cancellation_pkey PRIMARY KEY (id);
 
 
@@ -1481,7 +1481,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_cancellation
 -- Name: commerce_order_event commerce_order_event_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_event
+ALTER TABLE ONLY commerce_order_event
     ADD CONSTRAINT commerce_order_event_pkey PRIMARY KEY (id);
 
 
@@ -1489,7 +1489,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_event
 -- Name: commerce_order_item commerce_order_item_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_item
+ALTER TABLE ONLY commerce_order_item
     ADD CONSTRAINT commerce_order_item_pkey PRIMARY KEY (id);
 
 
@@ -1497,7 +1497,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_item
 -- Name: commerce_order_late_payment commerce_order_late_payment_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_late_payment
+ALTER TABLE ONLY commerce_order_late_payment
     ADD CONSTRAINT commerce_order_late_payment_pkey PRIMARY KEY (tenant_id, organization_id, order_id);
 
 
@@ -1505,7 +1505,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_late_payment
 -- Name: commerce_order commerce_order_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order
+ALTER TABLE ONLY commerce_order
     ADD CONSTRAINT commerce_order_pkey PRIMARY KEY (id);
 
 
@@ -1513,7 +1513,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order
 -- Name: commerce_order_promotion_settlement_retry commerce_order_promotion_settlement_retry_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_promotion_settlement_retry
+ALTER TABLE ONLY commerce_order_promotion_settlement_retry
     ADD CONSTRAINT commerce_order_promotion_settlement_retry_pkey PRIMARY KEY (tenant_id, organization_id, order_id);
 
 
@@ -1521,7 +1521,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_promotion_settlement_retry
 -- Name: commerce_order_refund_request commerce_order_refund_request_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_refund_request
+ALTER TABLE ONLY commerce_order_refund_request
     ADD CONSTRAINT commerce_order_refund_request_pkey PRIMARY KEY (id);
 
 
@@ -1529,7 +1529,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_refund_request
 -- Name: commerce_order_withdrawal_request commerce_order_withdrawal_request_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_withdrawal_request
+ALTER TABLE ONLY commerce_order_withdrawal_request
     ADD CONSTRAINT commerce_order_withdrawal_request_pkey PRIMARY KEY (id);
 
 
@@ -1537,7 +1537,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_order_withdrawal_request
 -- Name: commerce_recharge_package commerce_recharge_package_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_recharge_package
+ALTER TABLE ONLY commerce_recharge_package
     ADD CONSTRAINT commerce_recharge_package_pkey PRIMARY KEY (id);
 
 
@@ -1545,7 +1545,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_recharge_package
 -- Name: commerce_shipment_package commerce_shipment_package_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment_package
+ALTER TABLE ONLY commerce_shipment_package
     ADD CONSTRAINT commerce_shipment_package_pkey PRIMARY KEY (id);
 
 
@@ -1553,7 +1553,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment_package
 -- Name: commerce_shipment commerce_shipment_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment
+ALTER TABLE ONLY commerce_shipment
     ADD CONSTRAINT commerce_shipment_pkey PRIMARY KEY (id);
 
 
@@ -1561,7 +1561,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment
 -- Name: commerce_shipment_tracking_event commerce_shipment_tracking_event_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment_tracking_event
+ALTER TABLE ONLY commerce_shipment_tracking_event
     ADD CONSTRAINT commerce_shipment_tracking_event_pkey PRIMARY KEY (id);
 
 
@@ -1569,7 +1569,7 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_shipment_tracking_event
 -- Name: commerce_token_bank_plan commerce_token_bank_plan_pkey; Type: CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_token_bank_plan
+ALTER TABLE ONLY commerce_token_bank_plan
     ADD CONSTRAINT commerce_token_bank_plan_pkey PRIMARY KEY (id);
 
 
@@ -1577,796 +1577,796 @@ ALTER TABLE ONLY sdkwork_ai_prod.commerce_token_bank_plan
 -- Name: idx_account_value_package_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_account_value_package_list ON sdkwork_ai_prod.commerce_account_value_package USING btree (tenant_id, organization_id, target_asset, status, sort_weight, id);
+CREATE INDEX idx_account_value_package_list ON commerce_account_value_package USING btree (tenant_id, organization_id, target_asset, status, sort_weight, id);
 
 
 --
 -- Name: idx_after_sales_event_request; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_after_sales_event_request ON sdkwork_ai_prod.commerce_after_sales_event USING btree (tenant_id, after_sales_id, created_at);
+CREATE INDEX idx_after_sales_event_request ON commerce_after_sales_event USING btree (tenant_id, after_sales_id, created_at);
 
 
 --
 -- Name: idx_after_sales_request_item_request; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_after_sales_request_item_request ON sdkwork_ai_prod.commerce_after_sales_request_item USING btree (after_sales_id);
+CREATE INDEX idx_after_sales_request_item_request ON commerce_after_sales_request_item USING btree (after_sales_id);
 
 
 --
 -- Name: idx_after_sales_request_refund_request; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_after_sales_request_refund_request ON sdkwork_ai_prod.commerce_after_sales_request USING btree (tenant_id, refund_request_id);
+CREATE INDEX idx_after_sales_request_refund_request ON commerce_after_sales_request USING btree (tenant_id, refund_request_id);
 
 
 --
 -- Name: idx_after_sales_request_tenant_owner; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_after_sales_request_tenant_owner ON sdkwork_ai_prod.commerce_after_sales_request USING btree (tenant_id, owner_user_id, created_at DESC);
+CREATE INDEX idx_after_sales_request_tenant_owner ON commerce_after_sales_request USING btree (tenant_id, owner_user_id, created_at DESC);
 
 
 --
 -- Name: idx_checkout_line_session; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_checkout_line_session ON sdkwork_ai_prod.commerce_checkout_line USING btree (tenant_id, checkout_session_id, created_at, id);
+CREATE INDEX idx_checkout_line_session ON commerce_checkout_line USING btree (tenant_id, checkout_session_id, created_at, id);
 
 
 --
 -- Name: idx_checkout_quote_session; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_checkout_quote_session ON sdkwork_ai_prod.commerce_checkout_quote USING btree (tenant_id, checkout_session_id, created_at DESC, id DESC);
+CREATE INDEX idx_checkout_quote_session ON commerce_checkout_quote USING btree (tenant_id, checkout_session_id, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_after_sales_event_after_sales_id; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_after_sales_event_after_sales_id ON sdkwork_ai_prod.commerce_after_sales_event USING btree (after_sales_id);
+CREATE INDEX idx_commerce_after_sales_event_after_sales_id ON commerce_after_sales_event USING btree (after_sales_id);
 
 
 --
 -- Name: idx_commerce_after_sales_request_item_tenant_scope; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_after_sales_request_item_tenant_scope ON sdkwork_ai_prod.commerce_after_sales_request_item USING btree (tenant_id, id);
+CREATE INDEX idx_commerce_after_sales_request_item_tenant_scope ON commerce_after_sales_request_item USING btree (tenant_id, id);
 
 
 --
 -- Name: idx_commerce_after_sales_return_shipment_after_sales_id; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_after_sales_return_shipment_after_sales_id ON sdkwork_ai_prod.commerce_after_sales_return_shipment USING btree (after_sales_id);
+CREATE INDEX idx_commerce_after_sales_return_shipment_after_sales_id ON commerce_after_sales_return_shipment USING btree (after_sales_id);
 
 
 --
 -- Name: idx_commerce_carrier_tenant_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_carrier_tenant_status ON sdkwork_ai_prod.commerce_carrier USING btree (tenant_id, status, sort_order);
+CREATE INDEX idx_commerce_carrier_tenant_status ON commerce_carrier USING btree (tenant_id, status, sort_order);
 
 
 --
 -- Name: idx_commerce_cart_item_cart; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_cart_item_cart ON sdkwork_ai_prod.commerce_cart_item USING btree (cart_id, created_at, id);
+CREATE INDEX idx_commerce_cart_item_cart ON commerce_cart_item USING btree (cart_id, created_at, id);
 
 
 --
 -- Name: idx_commerce_cart_item_tenant_scope; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_cart_item_tenant_scope ON sdkwork_ai_prod.commerce_cart_item USING btree (tenant_id, id);
+CREATE INDEX idx_commerce_cart_item_tenant_scope ON commerce_cart_item USING btree (tenant_id, id);
 
 
 --
 -- Name: idx_commerce_cart_status_updated; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_cart_status_updated ON sdkwork_ai_prod.commerce_cart USING btree (status, updated_at);
+CREATE INDEX idx_commerce_cart_status_updated ON commerce_cart USING btree (status, updated_at);
 
 
 --
 -- Name: idx_commerce_demand_claim_app_forms; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_app_forms ON sdkwork_ai_prod.commerce_demand_claim USING gin (app_forms);
+CREATE INDEX idx_commerce_demand_claim_app_forms ON commerce_demand_claim USING gin (app_forms);
 
 
 --
 -- Name: idx_commerce_demand_claim_bidder_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_bidder_status ON sdkwork_ai_prod.commerce_demand_claim USING btree (tenant_id, bidder_user_id, status, updated_at DESC, id DESC);
+CREATE INDEX idx_commerce_demand_claim_bidder_status ON commerce_demand_claim USING btree (tenant_id, bidder_user_id, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_demand_claim_demand; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_demand ON sdkwork_ai_prod.commerce_demand_claim USING btree (tenant_id, demand_id, created_at DESC, id DESC);
+CREATE INDEX idx_commerce_demand_claim_demand ON commerce_demand_claim USING btree (tenant_id, demand_id, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_demand_claim_event_claim; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_event_claim ON sdkwork_ai_prod.commerce_demand_claim_event USING btree (tenant_id, organization_id, claim_id, created_at, id);
+CREATE INDEX idx_commerce_demand_claim_event_claim ON commerce_demand_claim_event USING btree (tenant_id, organization_id, claim_id, created_at, id);
 
 
 --
 -- Name: idx_commerce_demand_claim_event_tenant_type; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_event_tenant_type ON sdkwork_ai_prod.commerce_demand_claim_event USING btree (tenant_id, organization_id, event_type, created_at DESC, id DESC);
+CREATE INDEX idx_commerce_demand_claim_event_tenant_type ON commerce_demand_claim_event USING btree (tenant_id, organization_id, event_type, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_demand_claim_publisher_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_demand_claim_publisher_status ON sdkwork_ai_prod.commerce_demand_claim USING btree (tenant_id, publisher_user_id, status, updated_at DESC, id DESC);
+CREATE INDEX idx_commerce_demand_claim_publisher_status ON commerce_demand_claim USING btree (tenant_id, publisher_user_id, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_idempotency_key_scope; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX idx_commerce_idempotency_key_scope ON sdkwork_ai_prod.commerce_idempotency_key USING btree (tenant_id, organization_id, scope, idempotency_key);
+CREATE UNIQUE INDEX idx_commerce_idempotency_key_scope ON commerce_idempotency_key USING btree (tenant_id, organization_id, scope, idempotency_key);
 
 
 --
 -- Name: idx_commerce_order_failed_fulfillment; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_order_failed_fulfillment ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, subject, fulfillment_failed_at DESC) WHERE (fulfillment_status = 'failed'::text);
+CREATE INDEX idx_commerce_order_failed_fulfillment ON commerce_order USING btree (tenant_id, organization_id, subject, fulfillment_failed_at DESC) WHERE (fulfillment_status = 'failed'::text);
 
 
 --
 -- Name: idx_commerce_order_scene_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_order_scene_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, scene_code, created_at DESC, id DESC);
+CREATE INDEX idx_commerce_order_scene_list ON commerce_order USING btree (tenant_id, organization_id, scene_code, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_order_scene_status_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_order_scene_status_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, scene_code, status, created_at DESC, id DESC);
+CREATE INDEX idx_commerce_order_scene_status_list ON commerce_order USING btree (tenant_id, organization_id, scene_code, status, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_commerce_order_tags_gin; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_order_tags_gin ON sdkwork_ai_prod.commerce_order USING gin (tags jsonb_path_ops);
+CREATE INDEX idx_commerce_order_tags_gin ON commerce_order USING gin (tags jsonb_path_ops);
 
 
 --
 -- Name: idx_commerce_shipment_package_shipment; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_shipment_package_shipment ON sdkwork_ai_prod.commerce_shipment_package USING btree (tenant_id, shipment_id, created_at);
+CREATE INDEX idx_commerce_shipment_package_shipment ON commerce_shipment_package USING btree (tenant_id, shipment_id, created_at);
 
 
 --
 -- Name: idx_commerce_shipment_tenant_created; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_shipment_tenant_created ON sdkwork_ai_prod.commerce_shipment USING btree (tenant_id, created_at DESC);
+CREATE INDEX idx_commerce_shipment_tenant_created ON commerce_shipment USING btree (tenant_id, created_at DESC);
 
 
 --
 -- Name: idx_commerce_shipment_tracking_event_tenant_scope; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_commerce_shipment_tracking_event_tenant_scope ON sdkwork_ai_prod.commerce_shipment_tracking_event USING btree (tenant_id, id);
+CREATE INDEX idx_commerce_shipment_tracking_event_tenant_scope ON commerce_shipment_tracking_event USING btree (tenant_id, id);
 
 
 --
 -- Name: idx_dispatch_credential_review_queue; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_credential_review_queue ON sdkwork_ai_prod.commerce_dispatch_worker_credential USING btree (tenant_id, status, created_at, id);
+CREATE INDEX idx_dispatch_credential_review_queue ON commerce_dispatch_worker_credential USING btree (tenant_id, status, created_at, id);
 
 
 --
 -- Name: idx_dispatch_credential_valid; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_credential_valid ON sdkwork_ai_prod.commerce_dispatch_worker_credential USING btree (tenant_id, worker_id, credential_type, expires_at) WHERE (status = 'verified'::text);
+CREATE INDEX idx_dispatch_credential_valid ON commerce_dispatch_worker_credential USING btree (tenant_id, worker_id, credential_type, expires_at) WHERE (status = 'verified'::text);
 
 
 --
 -- Name: idx_dispatch_earning_task; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_earning_task ON sdkwork_ai_prod.commerce_dispatch_earning USING btree (tenant_id, task_id, id);
+CREATE INDEX idx_dispatch_earning_task ON commerce_dispatch_earning USING btree (tenant_id, task_id, id);
 
 
 --
 -- Name: idx_dispatch_earning_worker; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_earning_worker ON sdkwork_ai_prod.commerce_dispatch_earning USING btree (tenant_id, worker_id, status, created_at DESC, id DESC);
+CREATE INDEX idx_dispatch_earning_worker ON commerce_dispatch_earning USING btree (tenant_id, worker_id, status, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_event_task; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_event_task ON sdkwork_ai_prod.commerce_dispatch_event USING btree (tenant_id, task_id, created_at, id);
+CREATE INDEX idx_dispatch_event_task ON commerce_dispatch_event USING btree (tenant_id, task_id, created_at, id);
 
 
 --
 -- Name: idx_dispatch_event_tenant_type; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_event_tenant_type ON sdkwork_ai_prod.commerce_dispatch_event USING btree (tenant_id, event_type, created_at DESC, id DESC);
+CREATE INDEX idx_dispatch_event_tenant_type ON commerce_dispatch_event USING btree (tenant_id, event_type, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_material_task_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_material_task_status ON sdkwork_ai_prod.commerce_dispatch_material USING btree (tenant_id, task_id, status, id);
+CREATE INDEX idx_dispatch_material_task_status ON commerce_dispatch_material USING btree (tenant_id, task_id, status, id);
 
 
 --
 -- Name: idx_dispatch_offer_worker; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_offer_worker ON sdkwork_ai_prod.commerce_dispatch_offer USING btree (tenant_id, worker_id, status, updated_at DESC, id DESC);
+CREATE INDEX idx_dispatch_offer_worker ON commerce_dispatch_offer USING btree (tenant_id, worker_id, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_task_expiry; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_expiry ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, offer_expires_at, id) WHERE (status = 'offering'::text);
+CREATE INDEX idx_dispatch_task_expiry ON commerce_dispatch_task USING btree (tenant_id, offer_expires_at, id) WHERE (status = 'offering'::text);
 
 
 --
 -- Name: idx_dispatch_task_hall; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_hall ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, profile, service_type, pickup_geohash, offer_expires_at, id) WHERE (status = 'offering'::text);
+CREATE INDEX idx_dispatch_task_hall ON commerce_dispatch_task USING btree (tenant_id, profile, service_type, pickup_geohash, offer_expires_at, id) WHERE (status = 'offering'::text);
 
 
 --
 -- Name: idx_dispatch_task_profile_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_profile_status ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, profile, service_type, status, updated_at DESC, id DESC);
+CREATE INDEX idx_dispatch_task_profile_status ON commerce_dispatch_task USING btree (tenant_id, profile, service_type, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_task_requester; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_requester ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, requester_user_id, status, updated_at DESC, id DESC);
+CREATE INDEX idx_dispatch_task_requester ON commerce_dispatch_task USING btree (tenant_id, requester_user_id, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_task_stage_overdue; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_stage_overdue ON sdkwork_ai_prod.commerce_dispatch_task_stage USING btree (tenant_id, due_at, id) WHERE (status = ANY (ARRAY['active'::text, 'blocked'::text, 'submitted'::text]));
+CREATE INDEX idx_dispatch_task_stage_overdue ON commerce_dispatch_task_stage USING btree (tenant_id, due_at, id) WHERE (status = ANY (ARRAY['active'::text, 'blocked'::text, 'submitted'::text]));
 
 
 --
 -- Name: idx_dispatch_task_stage_task; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_stage_task ON sdkwork_ai_prod.commerce_dispatch_task_stage USING btree (tenant_id, task_id, seq, id);
+CREATE INDEX idx_dispatch_task_stage_task ON commerce_dispatch_task_stage USING btree (tenant_id, task_id, seq, id);
 
 
 --
 -- Name: idx_dispatch_task_stage_worker; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_stage_worker ON sdkwork_ai_prod.commerce_dispatch_task_stage USING btree (tenant_id, worker_id, status, due_at, id);
+CREATE INDEX idx_dispatch_task_stage_worker ON commerce_dispatch_task_stage USING btree (tenant_id, worker_id, status, due_at, id);
 
 
 --
 -- Name: idx_dispatch_task_worker; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_task_worker ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, assigned_worker_id, status, updated_at DESC, id DESC);
+CREATE INDEX idx_dispatch_task_worker ON commerce_dispatch_task USING btree (tenant_id, assigned_worker_id, status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_dispatch_worker_status_area; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_dispatch_worker_status_area ON sdkwork_ai_prod.commerce_dispatch_worker USING btree (tenant_id, status, online_status, last_heartbeat_at, id);
+CREATE INDEX idx_dispatch_worker_status_area ON commerce_dispatch_worker USING btree (tenant_id, status, online_status, last_heartbeat_at, id);
 
 
 --
 -- Name: idx_exchange_currency_rate_rule; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_exchange_currency_rate_rule ON sdkwork_ai_prod.commerce_exchange_currency_rate USING btree (tenant_id, organization_id, rule_id);
+CREATE INDEX idx_exchange_currency_rate_rule ON commerce_exchange_currency_rate USING btree (tenant_id, organization_id, rule_id);
 
 
 --
 -- Name: idx_exchange_rule_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_exchange_rule_list ON sdkwork_ai_prod.commerce_exchange_rule USING btree (tenant_id, organization_id, status, updated_at, id);
+CREATE INDEX idx_exchange_rule_list ON commerce_exchange_rule USING btree (tenant_id, organization_id, status, updated_at, id);
 
 
 --
 -- Name: idx_order_amount_breakdown_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_amount_breakdown_order ON sdkwork_ai_prod.commerce_order_amount_breakdown USING btree (tenant_id, order_id, allocation_type, id);
+CREATE INDEX idx_order_amount_breakdown_order ON commerce_order_amount_breakdown USING btree (tenant_id, order_id, allocation_type, id);
 
 
 --
 -- Name: idx_order_asset_refund_reversal_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_asset_refund_reversal_order ON sdkwork_ai_prod.commerce_order_asset_refund_reversal USING btree (tenant_id, organization_id, order_id, status);
+CREATE INDEX idx_order_asset_refund_reversal_order ON commerce_order_asset_refund_reversal USING btree (tenant_id, organization_id, order_id, status);
 
 
 --
 -- Name: idx_order_cancellation_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_cancellation_order ON sdkwork_ai_prod.commerce_order_cancellation USING btree (tenant_id, organization_id, order_id, status, created_at DESC, id DESC);
+CREATE INDEX idx_order_cancellation_order ON commerce_order_cancellation USING btree (tenant_id, organization_id, order_id, status, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_dispatch_status; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_dispatch_status ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, dispatch_status, updated_at DESC, id DESC);
+CREATE INDEX idx_order_dispatch_status ON commerce_order USING btree (tenant_id, dispatch_status, updated_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_event_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_event_order ON sdkwork_ai_prod.commerce_order_event USING btree (tenant_id, order_id, event_type, created_at DESC, id DESC);
+CREATE INDEX idx_order_event_order ON commerce_order_event USING btree (tenant_id, order_id, event_type, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_event_tenant_type; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_event_tenant_type ON sdkwork_ai_prod.commerce_order_event USING btree (tenant_id, event_type, created_at DESC, id DESC);
+CREATE INDEX idx_order_event_tenant_type ON commerce_order_event USING btree (tenant_id, event_type, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_expiration_due; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_expiration_due ON sdkwork_ai_prod.commerce_order USING btree (expired_at, id) WHERE (lower(COALESCE(status, ''::text)) = ANY (ARRAY['draft'::text, 'pending'::text, 'pending_payment'::text, 'unpaid'::text, 'wait_pay'::text]));
+CREATE INDEX idx_order_expiration_due ON commerce_order USING btree (expired_at, id) WHERE (lower(COALESCE(status, ''::text)) = ANY (ARRAY['draft'::text, 'pending'::text, 'pending_payment'::text, 'unpaid'::text, 'wait_pay'::text]));
 
 
 --
 -- Name: idx_order_item_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_item_order ON sdkwork_ai_prod.commerce_order_item USING btree (tenant_id, order_id, created_at, id);
+CREATE INDEX idx_order_item_order ON commerce_order_item USING btree (tenant_id, order_id, created_at, id);
 
 
 --
 -- Name: idx_order_late_payment_due; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_late_payment_due ON sdkwork_ai_prod.commerce_order_late_payment USING btree (next_attempt_at, tenant_id, organization_id, order_id) WHERE (disposition = ANY (ARRAY['pending'::text, 'refund_required'::text, 'fulfillment_required'::text]));
+CREATE INDEX idx_order_late_payment_due ON commerce_order_late_payment USING btree (next_attempt_at, tenant_id, organization_id, order_id) WHERE (disposition = ANY (ARRAY['pending'::text, 'refund_required'::text, 'fulfillment_required'::text]));
 
 
 --
 -- Name: idx_order_late_payment_owner; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_late_payment_owner ON sdkwork_ai_prod.commerce_order_late_payment USING btree (tenant_id, organization_id, owner_user_id, created_at DESC, order_id);
+CREATE INDEX idx_order_late_payment_owner ON commerce_order_late_payment USING btree (tenant_id, organization_id, owner_user_id, created_at DESC, order_id);
 
 
 --
 -- Name: idx_order_management_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_management_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, created_at DESC, id DESC);
+CREATE INDEX idx_order_management_list ON commerce_order USING btree (tenant_id, organization_id, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_owner_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_owner_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, owner_user_id, created_at DESC, id DESC);
+CREATE INDEX idx_order_owner_list ON commerce_order USING btree (tenant_id, organization_id, owner_user_id, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_owner_scene_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_owner_scene_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, owner_user_id, scene_code, created_at DESC, id DESC);
+CREATE INDEX idx_order_owner_scene_list ON commerce_order USING btree (tenant_id, organization_id, owner_user_id, scene_code, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_partner_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_partner_list ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, partner_id, created_at DESC, id DESC);
+CREATE INDEX idx_order_partner_list ON commerce_order USING btree (tenant_id, organization_id, partner_id, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_promotion_retry_due; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_promotion_retry_due ON sdkwork_ai_prod.commerce_order_promotion_settlement_retry USING btree (next_attempt_at, tenant_id, organization_id, order_id);
+CREATE INDEX idx_order_promotion_retry_due ON commerce_order_promotion_settlement_retry USING btree (next_attempt_at, tenant_id, organization_id, order_id);
 
 
 --
 -- Name: idx_order_refund_request_original; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_refund_request_original ON sdkwork_ai_prod.commerce_order_refund_request USING btree (tenant_id, original_order_id, status);
+CREATE INDEX idx_order_refund_request_original ON commerce_order_refund_request USING btree (tenant_id, original_order_id, status);
 
 
 --
 -- Name: idx_order_refund_request_owner; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_refund_request_owner ON sdkwork_ai_prod.commerce_order_refund_request USING btree (tenant_id, organization_id, owner_user_id, status, created_at DESC, id DESC);
+CREATE INDEX idx_order_refund_request_owner ON commerce_order_refund_request USING btree (tenant_id, organization_id, owner_user_id, status, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_order_stale_account_value_credit; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_stale_account_value_credit ON sdkwork_ai_prod.commerce_order USING btree (updated_at, id) WHERE (fulfillment_status = ANY (ARRAY['credit_started'::text, 'compensating'::text]));
+CREATE INDEX idx_order_stale_account_value_credit ON commerce_order USING btree (updated_at, id) WHERE (fulfillment_status = ANY (ARRAY['credit_started'::text, 'compensating'::text]));
 
 
 --
 -- Name: idx_order_withdrawal_request_owner; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_order_withdrawal_request_owner ON sdkwork_ai_prod.commerce_order_withdrawal_request USING btree (tenant_id, organization_id, owner_user_id, status, created_at DESC, id DESC);
+CREATE INDEX idx_order_withdrawal_request_owner ON commerce_order_withdrawal_request USING btree (tenant_id, organization_id, owner_user_id, status, created_at DESC, id DESC);
 
 
 --
 -- Name: idx_recharge_package_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_recharge_package_list ON sdkwork_ai_prod.commerce_recharge_package USING btree (tenant_id, organization_id, status, sort_weight, id);
+CREATE INDEX idx_recharge_package_list ON commerce_recharge_package USING btree (tenant_id, organization_id, status, sort_weight, id);
 
 
 --
 -- Name: idx_recharge_package_sku; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_recharge_package_sku ON sdkwork_ai_prod.commerce_recharge_package USING btree (tenant_id, sku_id);
+CREATE INDEX idx_recharge_package_sku ON commerce_recharge_package USING btree (tenant_id, sku_id);
 
 
 --
 -- Name: idx_token_bank_plan_list; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE INDEX idx_token_bank_plan_list ON sdkwork_ai_prod.commerce_token_bank_plan USING btree (tenant_id, organization_id, status, sort_weight, plan_code);
+CREATE INDEX idx_token_bank_plan_list ON commerce_token_bank_plan USING btree (tenant_id, organization_id, status, sort_weight, plan_code);
 
 
 --
 -- Name: uk_account_value_package_code; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_account_value_package_code ON sdkwork_ai_prod.commerce_account_value_package USING btree (tenant_id, organization_id, package_code);
+CREATE UNIQUE INDEX uk_account_value_package_code ON commerce_account_value_package USING btree (tenant_id, organization_id, package_code);
 
 
 --
 -- Name: uk_account_value_package_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_account_value_package_idempotency ON sdkwork_ai_prod.commerce_account_value_package USING btree (tenant_id, organization_id, idempotency_key);
+CREATE UNIQUE INDEX uk_account_value_package_idempotency ON commerce_account_value_package USING btree (tenant_id, organization_id, idempotency_key);
 
 
 --
 -- Name: uk_after_sales_request_scope_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_after_sales_request_scope_idempotency ON sdkwork_ai_prod.commerce_after_sales_request USING btree (tenant_id, organization_id, order_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+CREATE UNIQUE INDEX uk_after_sales_request_scope_idempotency ON commerce_after_sales_request USING btree (tenant_id, organization_id, order_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
 
 --
 -- Name: uk_after_sales_return_shipment_scope_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_after_sales_return_shipment_scope_idempotency ON sdkwork_ai_prod.commerce_after_sales_return_shipment USING btree (tenant_id, organization_id, after_sales_id, idempotency_key);
+CREATE UNIQUE INDEX uk_after_sales_return_shipment_scope_idempotency ON commerce_after_sales_return_shipment USING btree (tenant_id, organization_id, after_sales_id, idempotency_key);
 
 
 --
 -- Name: uk_checkout_session_scope_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_checkout_session_scope_idempotency ON sdkwork_ai_prod.commerce_checkout_session USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
+CREATE UNIQUE INDEX uk_checkout_session_scope_idempotency ON commerce_checkout_session USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
 
 
 --
 -- Name: uk_commerce_carrier_code; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_commerce_carrier_code ON sdkwork_ai_prod.commerce_carrier USING btree (tenant_id, organization_id, carrier_code);
+CREATE UNIQUE INDEX uk_commerce_carrier_code ON commerce_carrier USING btree (tenant_id, organization_id, carrier_code);
 
 
 --
 -- Name: uk_commerce_cart_item_cart_sku; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_commerce_cart_item_cart_sku ON sdkwork_ai_prod.commerce_cart_item USING btree (tenant_id, organization_id, cart_id, sku_id);
+CREATE UNIQUE INDEX uk_commerce_cart_item_cart_sku ON commerce_cart_item USING btree (tenant_id, organization_id, cart_id, sku_id);
 
 
 --
 -- Name: uk_commerce_cart_owner_scope_active; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_commerce_cart_owner_scope_active ON sdkwork_ai_prod.commerce_cart USING btree (tenant_id, organization_id, owner_user_id) WHERE (status = 'active'::text);
+CREATE UNIQUE INDEX uk_commerce_cart_owner_scope_active ON commerce_cart USING btree (tenant_id, organization_id, owner_user_id) WHERE (status = 'active'::text);
 
 
 --
 -- Name: uk_commerce_cart_scope_id; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_commerce_cart_scope_id ON sdkwork_ai_prod.commerce_cart USING btree (tenant_id, organization_id, id);
+CREATE UNIQUE INDEX uk_commerce_cart_scope_id ON commerce_cart USING btree (tenant_id, organization_id, id);
 
 
 --
 -- Name: uk_dispatch_credential_cert; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_credential_cert ON sdkwork_ai_prod.commerce_dispatch_worker_credential USING btree (tenant_id, worker_id, credential_type, cert_no);
+CREATE UNIQUE INDEX uk_dispatch_credential_cert ON commerce_dispatch_worker_credential USING btree (tenant_id, worker_id, credential_type, cert_no);
 
 
 --
 -- Name: uk_dispatch_earning_task_stage; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_earning_task_stage ON sdkwork_ai_prod.commerce_dispatch_earning USING btree (tenant_id, task_id, COALESCE(stage_id, ''::text));
+CREATE UNIQUE INDEX uk_dispatch_earning_task_stage ON commerce_dispatch_earning USING btree (tenant_id, task_id, COALESCE(stage_id, ''::text));
 
 
 --
 -- Name: uk_dispatch_event_idem; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_event_idem ON sdkwork_ai_prod.commerce_dispatch_event USING btree (tenant_id, idempotency_key);
+CREATE UNIQUE INDEX uk_dispatch_event_idem ON commerce_dispatch_event USING btree (tenant_id, idempotency_key);
 
 
 --
 -- Name: uk_dispatch_material_task_code; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_material_task_code ON sdkwork_ai_prod.commerce_dispatch_material USING btree (tenant_id, task_id, material_code);
+CREATE UNIQUE INDEX uk_dispatch_material_task_code ON commerce_dispatch_material USING btree (tenant_id, task_id, material_code);
 
 
 --
 -- Name: uk_dispatch_offer_accepted_task; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_offer_accepted_task ON sdkwork_ai_prod.commerce_dispatch_offer USING btree (tenant_id, task_id) WHERE (status = 'accepted'::text);
+CREATE UNIQUE INDEX uk_dispatch_offer_accepted_task ON commerce_dispatch_offer USING btree (tenant_id, task_id) WHERE (status = 'accepted'::text);
 
 
 --
 -- Name: uk_dispatch_offer_task_worker_round; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_offer_task_worker_round ON sdkwork_ai_prod.commerce_dispatch_offer USING btree (tenant_id, task_id, worker_id, round_no);
+CREATE UNIQUE INDEX uk_dispatch_offer_task_worker_round ON commerce_dispatch_offer USING btree (tenant_id, task_id, worker_id, round_no);
 
 
 --
 -- Name: uk_dispatch_policy_scope; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_policy_scope ON sdkwork_ai_prod.commerce_dispatch_policy USING btree (tenant_id, organization_id, service_type, profile);
+CREATE UNIQUE INDEX uk_dispatch_policy_scope ON commerce_dispatch_policy USING btree (tenant_id, organization_id, service_type, profile);
 
 
 --
 -- Name: uk_dispatch_stage_item_code; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_stage_item_code ON sdkwork_ai_prod.commerce_dispatch_stage_template_item USING btree (tenant_id, template_id, stage_code);
+CREATE UNIQUE INDEX uk_dispatch_stage_item_code ON commerce_dispatch_stage_template_item USING btree (tenant_id, template_id, stage_code);
 
 
 --
 -- Name: uk_dispatch_stage_item_seq; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_stage_item_seq ON sdkwork_ai_prod.commerce_dispatch_stage_template_item USING btree (tenant_id, template_id, seq);
+CREATE UNIQUE INDEX uk_dispatch_stage_item_seq ON commerce_dispatch_stage_template_item USING btree (tenant_id, template_id, seq);
 
 
 --
 -- Name: uk_dispatch_stage_template_active; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_stage_template_active ON sdkwork_ai_prod.commerce_dispatch_stage_template USING btree (tenant_id, organization_id, service_type) WHERE (status = 'active'::text);
+CREATE UNIQUE INDEX uk_dispatch_stage_template_active ON commerce_dispatch_stage_template USING btree (tenant_id, organization_id, service_type) WHERE (status = 'active'::text);
 
 
 --
 -- Name: uk_dispatch_stage_template_version; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_stage_template_version ON sdkwork_ai_prod.commerce_dispatch_stage_template USING btree (tenant_id, organization_id, service_type, version);
+CREATE UNIQUE INDEX uk_dispatch_stage_template_version ON commerce_dispatch_stage_template USING btree (tenant_id, organization_id, service_type, version);
 
 
 --
 -- Name: uk_dispatch_task_create_idem; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_task_create_idem ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+CREATE UNIQUE INDEX uk_dispatch_task_create_idem ON commerce_dispatch_task USING btree (tenant_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
 
 --
 -- Name: uk_dispatch_task_no; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_task_no ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, dispatch_no);
+CREATE UNIQUE INDEX uk_dispatch_task_no ON commerce_dispatch_task USING btree (tenant_id, dispatch_no);
 
 
 --
 -- Name: uk_dispatch_task_order; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_task_order ON sdkwork_ai_prod.commerce_dispatch_task USING btree (tenant_id, order_id);
+CREATE UNIQUE INDEX uk_dispatch_task_order ON commerce_dispatch_task USING btree (tenant_id, order_id);
 
 
 --
 -- Name: uk_dispatch_task_stage_seq; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_task_stage_seq ON sdkwork_ai_prod.commerce_dispatch_task_stage USING btree (tenant_id, task_id, seq);
+CREATE UNIQUE INDEX uk_dispatch_task_stage_seq ON commerce_dispatch_task_stage USING btree (tenant_id, task_id, seq);
 
 
 --
 -- Name: uk_dispatch_worker_user; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_dispatch_worker_user ON sdkwork_ai_prod.commerce_dispatch_worker USING btree (tenant_id, user_id);
+CREATE UNIQUE INDEX uk_dispatch_worker_user ON commerce_dispatch_worker USING btree (tenant_id, user_id);
 
 
 --
 -- Name: uk_exchange_currency_rate_pair; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_exchange_currency_rate_pair ON sdkwork_ai_prod.commerce_exchange_currency_rate USING btree (tenant_id, organization_id, rule_id, currency_code);
+CREATE UNIQUE INDEX uk_exchange_currency_rate_pair ON commerce_exchange_currency_rate USING btree (tenant_id, organization_id, rule_id, currency_code);
 
 
 --
 -- Name: uk_exchange_rule_pair; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_exchange_rule_pair ON sdkwork_ai_prod.commerce_exchange_rule USING btree (tenant_id, organization_id, source_asset_type, target_asset_type);
+CREATE UNIQUE INDEX uk_exchange_rule_pair ON commerce_exchange_rule USING btree (tenant_id, organization_id, source_asset_type, target_asset_type);
 
 
 --
 -- Name: uk_fulfillment_order_type; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_fulfillment_order_type ON sdkwork_ai_prod.commerce_fulfillment_order USING btree (tenant_id, organization_id, order_id, fulfillment_type);
+CREATE UNIQUE INDEX uk_fulfillment_order_type ON commerce_fulfillment_order USING btree (tenant_id, organization_id, order_id, fulfillment_type);
 
 
 --
 -- Name: uk_membership_order_active_purchase_intent; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_membership_order_active_purchase_intent ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, owner_user_id, subject, purchase_intent_key) WHERE ((purchase_intent_key IS NOT NULL) AND (status = ANY (ARRAY['draft'::text, 'pending'::text, 'pending_payment'::text, 'unpaid'::text, 'wait_pay'::text, 'created'::text])));
+CREATE UNIQUE INDEX uk_membership_order_active_purchase_intent ON commerce_order USING btree (tenant_id, organization_id, owner_user_id, subject, purchase_intent_key) WHERE ((purchase_intent_key IS NOT NULL) AND (status = ANY (ARRAY['draft'::text, 'pending'::text, 'pending_payment'::text, 'unpaid'::text, 'wait_pay'::text, 'created'::text])));
 
 
 --
 -- Name: uk_order_owner_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_order_owner_idempotency ON sdkwork_ai_prod.commerce_order USING btree (tenant_id, organization_id, owner_user_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+CREATE UNIQUE INDEX uk_order_owner_idempotency ON commerce_order USING btree (tenant_id, organization_id, owner_user_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
 
 
 --
 -- Name: uk_order_refund_request_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_order_refund_request_idempotency ON sdkwork_ai_prod.commerce_order_refund_request USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
+CREATE UNIQUE INDEX uk_order_refund_request_idempotency ON commerce_order_refund_request USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
 
 
 --
 -- Name: uk_order_refund_request_seat_shrink_obligation; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_order_refund_request_seat_shrink_obligation ON sdkwork_ai_prod.commerce_order_refund_request USING btree (tenant_id, organization_id, membership_seat_refund_obligation_id) WHERE (membership_seat_refund_obligation_id IS NOT NULL);
+CREATE UNIQUE INDEX uk_order_refund_request_seat_shrink_obligation ON commerce_order_refund_request USING btree (tenant_id, organization_id, membership_seat_refund_obligation_id) WHERE (membership_seat_refund_obligation_id IS NOT NULL);
 
 
 --
 -- Name: uk_order_withdrawal_request_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_order_withdrawal_request_idempotency ON sdkwork_ai_prod.commerce_order_withdrawal_request USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
+CREATE UNIQUE INDEX uk_order_withdrawal_request_idempotency ON commerce_order_withdrawal_request USING btree (tenant_id, organization_id, owner_user_id, idempotency_key);
 
 
 --
 -- Name: uk_recharge_package_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_recharge_package_idempotency ON sdkwork_ai_prod.commerce_recharge_package USING btree (tenant_id, organization_id, idempotency_key);
+CREATE UNIQUE INDEX uk_recharge_package_idempotency ON commerce_recharge_package USING btree (tenant_id, organization_id, idempotency_key);
 
 
 --
 -- Name: uk_recharge_package_no; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_recharge_package_no ON sdkwork_ai_prod.commerce_recharge_package USING btree (tenant_id, organization_id, package_no);
+CREATE UNIQUE INDEX uk_recharge_package_no ON commerce_recharge_package USING btree (tenant_id, organization_id, package_no);
 
 
 --
 -- Name: uk_token_bank_plan_code; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_token_bank_plan_code ON sdkwork_ai_prod.commerce_token_bank_plan USING btree (tenant_id, organization_id, plan_code);
+CREATE UNIQUE INDEX uk_token_bank_plan_code ON commerce_token_bank_plan USING btree (tenant_id, organization_id, plan_code);
 
 
 --
 -- Name: uk_token_bank_plan_idempotency; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_token_bank_plan_idempotency ON sdkwork_ai_prod.commerce_token_bank_plan USING btree (tenant_id, organization_id, idempotency_key);
+CREATE UNIQUE INDEX uk_token_bank_plan_idempotency ON commerce_token_bank_plan USING btree (tenant_id, organization_id, idempotency_key);
 
 
 --
 -- Name: uq_commerce_demand_claim_awarded_demand; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uq_commerce_demand_claim_awarded_demand ON sdkwork_ai_prod.commerce_demand_claim USING btree (tenant_id, organization_id, demand_id) WHERE (status = ANY (ARRAY['accepted'::text, 'in_delivery'::text, 'delivered'::text, 'completed'::text]));
+CREATE UNIQUE INDEX uq_commerce_demand_claim_awarded_demand ON commerce_demand_claim USING btree (tenant_id, organization_id, demand_id) WHERE (status = ANY (ARRAY['accepted'::text, 'in_delivery'::text, 'delivered'::text, 'completed'::text]));
 
 
 --
 -- Name: uq_commerce_demand_claim_bidder_demand; Type: INDEX; Schema: sdkwork_ai_prod; Owner: -
 --
 
-CREATE UNIQUE INDEX uq_commerce_demand_claim_bidder_demand ON sdkwork_ai_prod.commerce_demand_claim USING btree (tenant_id, organization_id, demand_id, bidder_user_id);
+CREATE UNIQUE INDEX uq_commerce_demand_claim_bidder_demand ON commerce_demand_claim USING btree (tenant_id, organization_id, demand_id, bidder_user_id);
 
 
 --
 -- Name: commerce_after_sales_event commerce_after_sales_event_after_sales_id_fkey; Type: FK CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_event
-    ADD CONSTRAINT commerce_after_sales_event_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES sdkwork_ai_prod.commerce_after_sales_request(id) ON DELETE CASCADE;
+ALTER TABLE ONLY commerce_after_sales_event
+    ADD CONSTRAINT commerce_after_sales_event_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES commerce_after_sales_request(id) ON DELETE CASCADE;
 
 
 --
 -- Name: commerce_after_sales_request_item commerce_after_sales_request_item_after_sales_id_fkey; Type: FK CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_request_item
-    ADD CONSTRAINT commerce_after_sales_request_item_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES sdkwork_ai_prod.commerce_after_sales_request(id) ON DELETE CASCADE;
+ALTER TABLE ONLY commerce_after_sales_request_item
+    ADD CONSTRAINT commerce_after_sales_request_item_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES commerce_after_sales_request(id) ON DELETE CASCADE;
 
 
 --
 -- Name: commerce_after_sales_return_shipment commerce_after_sales_return_shipment_after_sales_id_fkey; Type: FK CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_after_sales_return_shipment
-    ADD CONSTRAINT commerce_after_sales_return_shipment_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES sdkwork_ai_prod.commerce_after_sales_request(id) ON DELETE CASCADE;
+ALTER TABLE ONLY commerce_after_sales_return_shipment
+    ADD CONSTRAINT commerce_after_sales_return_shipment_after_sales_id_fkey FOREIGN KEY (after_sales_id) REFERENCES commerce_after_sales_request(id) ON DELETE CASCADE;
 
 
 --
 -- Name: commerce_exchange_currency_rate commerce_exchange_currency_rate_rule_id_fkey; Type: FK CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_exchange_currency_rate
-    ADD CONSTRAINT commerce_exchange_currency_rate_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES sdkwork_ai_prod.commerce_exchange_rule(id) ON DELETE CASCADE;
+ALTER TABLE ONLY commerce_exchange_currency_rate
+    ADD CONSTRAINT commerce_exchange_currency_rate_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES commerce_exchange_rule(id) ON DELETE CASCADE;
 
 
 --
 -- Name: commerce_cart_item fk_commerce_cart_item_cart; Type: FK CONSTRAINT; Schema: sdkwork_ai_prod; Owner: -
 --
 
-ALTER TABLE ONLY sdkwork_ai_prod.commerce_cart_item
-    ADD CONSTRAINT fk_commerce_cart_item_cart FOREIGN KEY (tenant_id, organization_id, cart_id) REFERENCES sdkwork_ai_prod.commerce_cart(tenant_id, organization_id, id) ON DELETE CASCADE;
+ALTER TABLE ONLY commerce_cart_item
+    ADD CONSTRAINT fk_commerce_cart_item_cart FOREIGN KEY (tenant_id, organization_id, cart_id) REFERENCES commerce_cart(tenant_id, organization_id, id) ON DELETE CASCADE;
 
 
 --

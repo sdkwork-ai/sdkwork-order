@@ -9,9 +9,6 @@ engines:
   - postgres
 table_prefix: commerce_
 tables:
-  - name: commerce_account_value_package
-    write_owner: sdkwork-order
-    reference_only: false
   - name: commerce_after_sales_event
     write_owner: sdkwork-order
     reference_only: false
@@ -24,28 +21,16 @@ tables:
   - name: commerce_after_sales_return_shipment
     write_owner: sdkwork-order
     reference_only: false
-  - name: commerce_checkout_line
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_checkout_quote
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_checkout_session
-    write_owner: sdkwork-order
-    reference_only: false
+  - name: commerce_cart
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_cart_item
+    lifecycle_status: active
+    owner: sdkwork-order
   - name: commerce_exchange_currency_rate
     write_owner: sdkwork-order
     reference_only: false
   - name: commerce_exchange_rule
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_fulfillment_order
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_order
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_order_amount_breakdown
     write_owner: sdkwork-order
     reference_only: false
   - name: commerce_order_cancellation
@@ -54,18 +39,9 @@ tables:
   - name: commerce_order_event
     write_owner: sdkwork-order
     reference_only: false
-  - name: commerce_order_item
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_order_refund_request
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_order_withdrawal_request
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_recharge_package
-    write_owner: sdkwork-order
-    reference_only: false
+  - name: commerce_order_late_payment
+    lifecycle_status: active
+    owner: sdkwork-order
   - name: commerce_shipment
     write_owner: sdkwork-order
     reference_only: false
@@ -73,9 +49,6 @@ tables:
     write_owner: sdkwork-order
     reference_only: false
   - name: commerce_shipment_tracking_event
-    write_owner: sdkwork-order
-    reference_only: false
-  - name: commerce_token_bank_plan
     write_owner: sdkwork-order
     reference_only: false
   - name: commerce_idempotency_key
@@ -88,12 +61,6 @@ tables:
     lifecycle_status: active
     owner: sdkwork-order
   - name: commerce_carrier
-    lifecycle_status: active
-    owner: sdkwork-order
-  - name: commerce_cart
-    lifecycle_status: active
-    owner: sdkwork-order
-  - name: commerce_cart_item
     lifecycle_status: active
     owner: sdkwork-order
   - name: commerce_order_asset_refund_reversal
@@ -135,3 +102,54 @@ tables:
   - name: commerce_dispatch_worker_credential
     lifecycle_status: active
     owner: sdkwork-order
+  - name: commerce_membership_seat_quote
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_membership_seat_shrink_request
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_membership_seat_refund_quote
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_membership_seat_refund_obligation
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_membership_seat_refund_quote_line
+    lifecycle_status: active
+    owner: sdkwork-order
+  - name: commerce_account_value_package
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_checkout_line
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_checkout_quote
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_checkout_session
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_fulfillment_order
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_order
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_order_amount_breakdown
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_order_item
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_order_refund_request
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_order_withdrawal_request
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_recharge_package
+    write_owner: sdkwork-order
+    reference_only: false
+  - name: commerce_token_bank_plan
+    write_owner: sdkwork-order
+    reference_only: false
