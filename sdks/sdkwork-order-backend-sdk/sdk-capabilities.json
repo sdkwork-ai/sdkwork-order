@@ -1,0 +1,834 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:64ba17d2ba15902b90766d3dda8e56f4b8a033caee79796196fae657d75093ae",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-order-backend-sdk",
+  "sdkName": "sdkwork-order-backend-sdk",
+  "title": "SDKWork Order Backend API",
+  "sdkOwner": "sdkwork-order",
+  "apiAuthority": "sdkwork-order-backend-api",
+  "apiPrefix": "/backend/v3/api",
+  "surface": "backend-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": "SdkworkOrderBackendClient",
+  "packageName": "@sdkwork/order-backend-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/order-backend-sdk",
+      "transportPackageName": "sdkwork-order-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-order-backend-sdk-typescript",
+      "generatedOutput": "sdkwork-order-backend-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-order-backend-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/order-backend-sdk",
+      "status": "materialized",
+      "version": "0.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "orderAdminAfterSales.afterSales.management",
+      "tag": "orderAdminAfterSales",
+      "operations": [
+        {
+          "operationId": "afterSales.management.list",
+          "callPath": "orderAdminAfterSales.afterSales.management.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/after_sales/requests",
+          "auth": "dual-token",
+          "summary": "List after-sales requests for operator review"
+        },
+        {
+          "operationId": "afterSales.management.retrieve",
+          "callPath": "orderAdminAfterSales.afterSales.management.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/after_sales/requests/{afterSalesRequestId}",
+          "auth": "dual-token",
+          "summary": "Retrieve after-sales request for operator review"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminAfterSales.afterSales.reviews",
+      "tag": "orderAdminAfterSales",
+      "operations": [
+        {
+          "operationId": "afterSales.reviews.create",
+          "callPath": "orderAdminAfterSales.afterSales.reviews.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/after_sales/requests/{afterSalesRequestId}/reviews",
+          "auth": "dual-token",
+          "summary": "Review after-sales request"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminBackend.backend.accountValuePackages",
+      "tag": "orderAdminBackend",
+      "operations": [
+        {
+          "operationId": "backend.accountValuePackages.list",
+          "callPath": "orderAdminBackend.backend.accountValuePackages.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/account_value_packages",
+          "auth": "dual-token",
+          "summary": "Account value packages list."
+        },
+        {
+          "operationId": "backend.accountValuePackages.create",
+          "callPath": "orderAdminBackend.backend.accountValuePackages.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/account_value_packages",
+          "auth": "dual-token",
+          "summary": "Account value packages create."
+        },
+        {
+          "operationId": "backend.accountValuePackages.update",
+          "callPath": "orderAdminBackend.backend.accountValuePackages.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/account_value_packages/{packageId}",
+          "auth": "dual-token",
+          "summary": "Account value packages update."
+        },
+        {
+          "operationId": "backend.accountValuePackages.retire",
+          "callPath": "orderAdminBackend.backend.accountValuePackages.retire",
+          "action": "retire",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/account_value_packages/{packageId}/retire",
+          "auth": "dual-token",
+          "summary": "Account value packages retire."
+        }
+      ]
+    },
+    {
+      "name": "orderAdminBackend.backend.refundRequests",
+      "tag": "orderAdminBackend",
+      "operations": [
+        {
+          "operationId": "backend.refundRequests.list",
+          "callPath": "orderAdminBackend.backend.refundRequests.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/refund_requests",
+          "auth": "dual-token",
+          "summary": "Refund requests list."
+        },
+        {
+          "operationId": "backend.refundRequests.approve",
+          "callPath": "orderAdminBackend.backend.refundRequests.approve",
+          "action": "approve",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/refund_requests/{refundRequestId}/approve",
+          "auth": "dual-token",
+          "summary": "Refund requests approve."
+        },
+        {
+          "operationId": "backend.refundRequests.reject",
+          "callPath": "orderAdminBackend.backend.refundRequests.reject",
+          "action": "reject",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/refund_requests/{refundRequestId}/reject",
+          "auth": "dual-token",
+          "summary": "Refund requests reject."
+        },
+        {
+          "operationId": "backend.refundRequests.retry",
+          "callPath": "orderAdminBackend.backend.refundRequests.retry",
+          "action": "retry",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/refund_requests/{refundRequestId}/retry",
+          "auth": "dual-token",
+          "summary": "Refund requests retry."
+        }
+      ]
+    },
+    {
+      "name": "orderAdminBackend.backend.tokenBankPlans",
+      "tag": "orderAdminBackend",
+      "operations": [
+        {
+          "operationId": "backend.tokenBankPlans.list",
+          "callPath": "orderAdminBackend.backend.tokenBankPlans.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/token_bank_plans",
+          "auth": "dual-token",
+          "summary": "Token Bank plans list."
+        },
+        {
+          "operationId": "backend.tokenBankPlans.create",
+          "callPath": "orderAdminBackend.backend.tokenBankPlans.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/token_bank_plans",
+          "auth": "dual-token",
+          "summary": "Token Bank plans create."
+        },
+        {
+          "operationId": "backend.tokenBankPlans.update",
+          "callPath": "orderAdminBackend.backend.tokenBankPlans.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/token_bank_plans/{planCode}",
+          "auth": "dual-token",
+          "summary": "Token Bank plans update."
+        },
+        {
+          "operationId": "backend.tokenBankPlans.retire",
+          "callPath": "orderAdminBackend.backend.tokenBankPlans.retire",
+          "action": "retire",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/token_bank_plans/{planCode}/retire",
+          "auth": "dual-token",
+          "summary": "Token Bank plans retire."
+        }
+      ]
+    },
+    {
+      "name": "orderAdminBackend.backend.withdrawalRequests",
+      "tag": "orderAdminBackend",
+      "operations": [
+        {
+          "operationId": "backend.withdrawalRequests.list",
+          "callPath": "orderAdminBackend.backend.withdrawalRequests.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/withdrawal_requests",
+          "auth": "dual-token",
+          "summary": "Withdrawal requests list."
+        },
+        {
+          "operationId": "backend.withdrawalRequests.approve",
+          "callPath": "orderAdminBackend.backend.withdrawalRequests.approve",
+          "action": "approve",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/approve",
+          "auth": "dual-token",
+          "summary": "Withdrawal requests approve."
+        },
+        {
+          "operationId": "backend.withdrawalRequests.reject",
+          "callPath": "orderAdminBackend.backend.withdrawalRequests.reject",
+          "action": "reject",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/reject",
+          "auth": "dual-token",
+          "summary": "Withdrawal requests reject."
+        },
+        {
+          "operationId": "backend.withdrawalRequests.retry",
+          "callPath": "orderAdminBackend.backend.withdrawalRequests.retry",
+          "action": "retry",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/withdrawal_requests/{withdrawalRequestId}/retry",
+          "auth": "dual-token",
+          "summary": "Withdrawal requests retry."
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.list",
+          "callPath": "orderAdminOrders.orders.admin.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders",
+          "auth": "dual-token",
+          "summary": "List orders for operator review"
+        },
+        {
+          "operationId": "orders.admin.retrieve",
+          "callPath": "orderAdminOrders.orders.admin.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/{orderId}",
+          "auth": "dual-token",
+          "summary": "Retrieve order detail for operator review"
+        },
+        {
+          "operationId": "orders.admin.cancel",
+          "callPath": "orderAdminOrders.orders.admin.cancel",
+          "action": "cancel",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/cancel",
+          "auth": "dual-token",
+          "summary": "Cancel an order from the admin surface"
+        },
+        {
+          "operationId": "orders.admin.close",
+          "callPath": "orderAdminOrders.orders.admin.close",
+          "action": "close",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/close",
+          "auth": "dual-token",
+          "summary": "Close an order from the admin surface"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.cancellations",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.cancellations.list",
+          "callPath": "orderAdminOrders.orders.admin.cancellations.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/cancellations",
+          "auth": "dual-token",
+          "summary": "List order cancellation audit records"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.classification",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.classification.update",
+          "callPath": "orderAdminOrders.orders.admin.classification.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/orders/{orderId}/classification",
+          "auth": "dual-token",
+          "summary": "Replace an order's tag and scene classification"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.events",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.events.list",
+          "callPath": "orderAdminOrders.orders.admin.events.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/{orderId}/events",
+          "auth": "dual-token",
+          "summary": "List order lifecycle events"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.facets",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.facets.list",
+          "callPath": "orderAdminOrders.orders.admin.facets.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/facets",
+          "auth": "dual-token",
+          "summary": "List order scene and tag facet buckets"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.refundRequests",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.refundRequests.create",
+          "callPath": "orderAdminOrders.orders.admin.refundRequests.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/refund_requests",
+          "auth": "dual-token",
+          "summary": "Create an order refund request from the admin surface"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.admin.tags",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.admin.tags.create",
+          "callPath": "orderAdminOrders.orders.admin.tags.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/tags",
+          "auth": "dual-token",
+          "summary": "Add tags to an order"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminOrders.orders.paymentConfirmations",
+      "tag": "orderAdminOrders",
+      "operations": [
+        {
+          "operationId": "orders.paymentConfirmations.create",
+          "callPath": "orderAdminOrders.orders.paymentConfirmations.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/payment_confirmations",
+          "auth": "dual-token",
+          "summary": "Reconcile provider payment and run the shared order settlement saga"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.carriers",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "carriers.list",
+          "callPath": "orderAdminShipments.carriers.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/carriers",
+          "auth": "dual-token",
+          "summary": "List carriers"
+        },
+        {
+          "operationId": "carriers.create",
+          "callPath": "orderAdminShipments.carriers.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/carriers",
+          "auth": "dual-token",
+          "summary": "Create a carrier"
+        },
+        {
+          "operationId": "carriers.update",
+          "callPath": "orderAdminShipments.carriers.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/carriers/{carrierId}",
+          "auth": "dual-token",
+          "summary": "Update a carrier"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.fulfillments.management",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "fulfillments.management.list",
+          "callPath": "orderAdminShipments.fulfillments.management.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/fulfillments",
+          "auth": "dual-token",
+          "summary": "List fulfillments for operators"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.shipments",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "shipments.list",
+          "callPath": "orderAdminShipments.shipments.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/shipments",
+          "auth": "dual-token",
+          "summary": "List shipments for operator review"
+        },
+        {
+          "operationId": "shipments.create",
+          "callPath": "orderAdminShipments.shipments.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/shipments",
+          "auth": "dual-token",
+          "summary": "Create a shipment for a fulfillment"
+        },
+        {
+          "operationId": "shipments.retrieve",
+          "callPath": "orderAdminShipments.shipments.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/shipments/{shipmentId}",
+          "auth": "dual-token",
+          "summary": "Retrieve shipment for operator review"
+        },
+        {
+          "operationId": "shipments.markShipped",
+          "callPath": "orderAdminShipments.shipments.markShipped",
+          "action": "markShipped",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/shipments/{shipmentId}/mark_shipped",
+          "auth": "dual-token",
+          "summary": "Mark a shipment as shipped and advance its fulfillment and order"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.shipments.packages",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "shipments.packages.create",
+          "callPath": "orderAdminShipments.shipments.packages.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/shipments/{shipmentId}/packages",
+          "auth": "dual-token",
+          "summary": "Create shipment package"
+        },
+        {
+          "operationId": "shipments.packages.update",
+          "callPath": "orderAdminShipments.shipments.packages.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/shipments/{shipmentId}/packages/{packageId}",
+          "auth": "dual-token",
+          "summary": "Update shipment package"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.shipments.packages.management",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "shipments.packages.management.list",
+          "callPath": "orderAdminShipments.shipments.packages.management.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/shipments/{shipmentId}/packages",
+          "auth": "dual-token",
+          "summary": "List shipment packages"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.shipments.trackingEvents",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "shipments.trackingEvents.create",
+          "callPath": "orderAdminShipments.shipments.trackingEvents.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/shipments/{shipmentId}/tracking_events",
+          "auth": "dual-token",
+          "summary": "Append a shipment tracking event"
+        }
+      ]
+    },
+    {
+      "name": "orderAdminShipments.shipments.trackingEvents.management",
+      "tag": "orderAdminShipments",
+      "operations": [
+        {
+          "operationId": "shipments.trackingEvents.management.list",
+          "callPath": "orderAdminShipments.shipments.trackingEvents.management.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/shipments/{shipmentId}/tracking_events",
+          "auth": "dual-token",
+          "summary": "List shipment tracking events"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchCredentials.backend.dispatchCredentials",
+      "tag": "orderDispatchCredentials",
+      "operations": [
+        {
+          "operationId": "backend.dispatchCredentials.list",
+          "callPath": "orderDispatchCredentials.backend.dispatchCredentials.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_workers/credentials",
+          "auth": "dual-token",
+          "summary": "List pending credential reviews"
+        },
+        {
+          "operationId": "backend.dispatchCredentials.verify",
+          "callPath": "orderDispatchCredentials.backend.dispatchCredentials.verify",
+          "action": "verify",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_workers/{workerId}/credentials/{credentialId}/verify",
+          "auth": "dual-token",
+          "summary": "Verify a worker credential"
+        },
+        {
+          "operationId": "backend.dispatchCredentials.reject",
+          "callPath": "orderDispatchCredentials.backend.dispatchCredentials.reject",
+          "action": "reject",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_workers/{workerId}/credentials/{credentialId}/reject",
+          "auth": "dual-token",
+          "summary": "Reject a worker credential"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchEarnings.backend.dispatchEarnings",
+      "tag": "orderDispatchEarnings",
+      "operations": [
+        {
+          "operationId": "backend.dispatchEarnings.list",
+          "callPath": "orderDispatchEarnings.backend.dispatchEarnings.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_earnings",
+          "auth": "dual-token",
+          "summary": "List dispatch earnings"
+        },
+        {
+          "operationId": "backend.dispatchEarnings.settle",
+          "callPath": "orderDispatchEarnings.backend.dispatchEarnings.settle",
+          "action": "settle",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_earnings/{earningId}/settle",
+          "auth": "dual-token",
+          "summary": "Release a dispatch earning for settlement"
+        },
+        {
+          "operationId": "backend.dispatchEarnings.freeze",
+          "callPath": "orderDispatchEarnings.backend.dispatchEarnings.freeze",
+          "action": "freeze",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_earnings/{earningId}/freeze",
+          "auth": "dual-token",
+          "summary": "Freeze a dispatch earning"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchPolicies.backend.dispatchPolicies",
+      "tag": "orderDispatchPolicies",
+      "operations": [
+        {
+          "operationId": "backend.dispatchPolicies.list",
+          "callPath": "orderDispatchPolicies.backend.dispatchPolicies.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_policies",
+          "auth": "dual-token",
+          "summary": "List dispatch policies"
+        },
+        {
+          "operationId": "backend.dispatchPolicies.create",
+          "callPath": "orderDispatchPolicies.backend.dispatchPolicies.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_policies",
+          "auth": "dual-token",
+          "summary": "Create or update a dispatch policy"
+        },
+        {
+          "operationId": "backend.dispatchPolicies.update",
+          "callPath": "orderDispatchPolicies.backend.dispatchPolicies.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/orders/dispatch_policies/{policyId}",
+          "auth": "dual-token",
+          "summary": "Update a dispatch policy"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchStageTemplates.backend.dispatchStageTemplates",
+      "tag": "orderDispatchStageTemplates",
+      "operations": [
+        {
+          "operationId": "backend.dispatchStageTemplates.list",
+          "callPath": "orderDispatchStageTemplates.backend.dispatchStageTemplates.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_stage_templates",
+          "auth": "dual-token",
+          "summary": "List stage templates"
+        },
+        {
+          "operationId": "backend.dispatchStageTemplates.create",
+          "callPath": "orderDispatchStageTemplates.backend.dispatchStageTemplates.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_stage_templates",
+          "auth": "dual-token",
+          "summary": "Create a draft stage template"
+        },
+        {
+          "operationId": "backend.dispatchStageTemplates.update",
+          "callPath": "orderDispatchStageTemplates.backend.dispatchStageTemplates.update",
+          "action": "update",
+          "httpMethod": "PUT",
+          "path": "/backend/v3/api/orders/dispatch_stage_templates/{templateId}",
+          "auth": "dual-token",
+          "summary": "Update a draft stage template"
+        },
+        {
+          "operationId": "backend.dispatchStageTemplates.activate",
+          "callPath": "orderDispatchStageTemplates.backend.dispatchStageTemplates.activate",
+          "action": "activate",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_stage_templates/{templateId}/activate",
+          "auth": "dual-token",
+          "summary": "Activate a stage template"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchTasks.backend.dispatchTasks",
+      "tag": "orderDispatchTasks",
+      "operations": [
+        {
+          "operationId": "backend.dispatchTasks.list",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_tasks",
+          "auth": "dual-token",
+          "summary": "List dispatch tasks for operators"
+        },
+        {
+          "operationId": "backend.dispatchTasks.create",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/{orderId}/dispatch_tasks",
+          "auth": "dual-token",
+          "summary": "Create a dispatch task for a paid order"
+        },
+        {
+          "operationId": "backend.dispatchTasks.retrieve",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_tasks/{taskId}",
+          "auth": "dual-token",
+          "summary": "Retrieve a dispatch task"
+        },
+        {
+          "operationId": "backend.dispatchTasks.assign",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.assign",
+          "action": "assign",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_tasks/{taskId}/assign",
+          "auth": "dual-token",
+          "summary": "Assign a dispatch task to a worker"
+        },
+        {
+          "operationId": "backend.dispatchTasks.reassign",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.reassign",
+          "action": "reassign",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_tasks/{taskId}/reassign",
+          "auth": "dual-token",
+          "summary": "Reassign a dispatch task to another worker"
+        },
+        {
+          "operationId": "backend.dispatchTasks.reopen",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.reopen",
+          "action": "reopen",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_tasks/{taskId}/reopen",
+          "auth": "dual-token",
+          "summary": "Reopen an expired dispatch task"
+        },
+        {
+          "operationId": "backend.dispatchTasks.cancel",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.cancel",
+          "action": "cancel",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_tasks/{taskId}/cancel",
+          "auth": "dual-token",
+          "summary": "Cancel a dispatch task as operator"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchTasks.backend.dispatchTasks.claimHandoffs",
+      "tag": "orderDispatchTasks",
+      "operations": [
+        {
+          "operationId": "backend.dispatchTasks.claimHandoffs.create",
+          "callPath": "orderDispatchTasks.backend.dispatchTasks.claimHandoffs.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_claim_handoffs",
+          "auth": "dual-token",
+          "summary": "Create the demand-claim handoff order for an awarded claim"
+        }
+      ]
+    },
+    {
+      "name": "orderDispatchWorkers.backend.dispatchWorkers",
+      "tag": "orderDispatchWorkers",
+      "operations": [
+        {
+          "operationId": "backend.dispatchWorkers.list",
+          "callPath": "orderDispatchWorkers.backend.dispatchWorkers.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/orders/dispatch_workers",
+          "auth": "dual-token",
+          "summary": "List dispatch workers"
+        },
+        {
+          "operationId": "backend.dispatchWorkers.approve",
+          "callPath": "orderDispatchWorkers.backend.dispatchWorkers.approve",
+          "action": "approve",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_workers/{workerId}/approve",
+          "auth": "dual-token",
+          "summary": "Approve a dispatch worker"
+        },
+        {
+          "operationId": "backend.dispatchWorkers.suspend",
+          "callPath": "orderDispatchWorkers.backend.dispatchWorkers.suspend",
+          "action": "suspend",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/orders/dispatch_workers/{workerId}/suspend",
+          "auth": "dual-token",
+          "summary": "Suspend a dispatch worker"
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/order-backend-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-order-backend-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": "node sdks/sdkwork-order-backend-sdk/bin/generate-sdk.mjs",
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": []
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}
