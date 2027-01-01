@@ -10,8 +10,8 @@
     "appType": "APP_FLUTTER",
     "versionSource": "pubspec.yaml",
     "identifiers": {
-      "packageName": "com.sdkwork.order.flutter",
-      "bundleId": "com.sdkwork.order.flutter",
+      "packageName": "com.sdkwork.order.mobile",
+      "bundleId": "com.sdkwork.order.mobile",
       "desktopAppId": null,
       "containerImage": null
     }

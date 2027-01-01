@@ -10,7 +10,7 @@
     "appType": "APP_REACT",
     "versionSource": "package.json",
     "identifiers": {
-      "desktopAppId": "com.sdkwork.order.pc.desktop",
+      "desktopAppId": "com.sdkwork.order.pc",
       "containerImage": "registry.sdkwork.com/apps/sdkwork-order-pc"
     },
     "officialWebsiteUrl": "https://sdkwork.com/apps/sdkwork-order-pc"
